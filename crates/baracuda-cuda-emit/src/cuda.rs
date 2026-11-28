@@ -55,14 +55,90 @@ fn unary_f64(op: UnaryOp, x: String) -> Result<String, SpellError> {
     }
 }
 
+/// The 15 `UnaryOp` members unpopped 0.66 adds (the CUDA libm set, U44). This backend does not lower them yet: CUDA has most of them
+/// (`erfinvf`, `normcdff`, `tgammaf`, `sinpif`, the Bessel functions, ...) and lowering is a later row; until then each is a typed decline
+/// naming the op, never a panic and never a spelling `cfamily` happens to have (it spells the C99 ones, which would lower them by accident).
+fn unlowered_libm_unary(op: UnaryOp) -> bool {
+    matches!(
+        op,
+        UnaryOp::Erfinv
+            | UnaryOp::Erfcinv
+            | UnaryOp::Erfcx
+            | UnaryOp::Normcdf
+            | UnaryOp::Normcdfinv
+            | UnaryOp::Tgamma
+            | UnaryOp::Sinpi
+            | UnaryOp::Cospi
+            | UnaryOp::J0
+            | UnaryOp::J1
+            | UnaryOp::Y0
+            | UnaryOp::Y1
+            | UnaryOp::CylBesselI0
+            | UnaryOp::CylBesselI1
+            | UnaryOp::RoundAway
+    )
+}
+
+/// The decline for an [`unlowered_libm_unary`] member: names the op and the dtype.
+fn declined_libm_unary(op: UnaryOp, dtype: ElementKind) -> Spelling {
+    Spelling::Declined(Decline::UnsupportedDtypeForOp {
+        op: DeclinedOp::Unary(op),
+        dtype,
+        why: format!("cuda backend: {op:?} (unpopped 0.66 libm set) is not lowered yet"),
+    })
+}
+
+/// The decline for an [`unlowered_libm_binary`] member: names the op and the dtype.
+fn declined_libm_binary(op: BinaryOp, dtype: ElementKind) -> Spelling {
+    Spelling::Declined(Decline::UnsupportedDtypeForOp {
+        op: DeclinedOp::Binary(op),
+        dtype,
+        why: format!("cuda backend: {op:?} (unpopped 0.66 libm set) is not lowered yet"),
+    })
+}
+
+/// The 7 `BinaryOp` members unpopped 0.66 adds (see [`unlowered_libm_unary`]).
+fn unlowered_libm_binary(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Hypot
+            | BinaryOp::Rhypot
+            | BinaryOp::Ldexp
+            | BinaryOp::RemIeee
+            | BinaryOp::Fdim
+            | BinaryOp::Jn
+            | BinaryOp::Yn
+    )
+}
+
 /// A float unary spelling as a [`Spelling`]: the spelled text, or (unpopped 0.65) the typed [`SpellError`] `cfamily` returns for an integer
 /// bit operation (`Popc`, `Clz`, `Brev`) on a float, as a dtype decline naming the op. Before 0.65 `cfamily` panicked there; the typing gate
 /// and [`first_bit_op`] still refuse such a plan first, so this is the backstop at every spelling site, never a path real plans take.
 fn spelled_unary(op: UnaryOp, dtype: ElementKind, r: Result<String, SpellError>) -> Spelling {
+    if unlowered_libm_unary(op) {
+        return declined_libm_unary(op, dtype);
+    }
     match r {
         Ok(text) => Spelling::Spelled(text),
         Err(e) => Spelling::Declined(Decline::UnsupportedDtypeForOp {
             op: DeclinedOp::Unary(op),
+            dtype,
+            why: format!("cuda backend: {e}"),
+        }),
+    }
+}
+
+/// A float binary spelling as a [`Spelling`]: the spelled text, or (unpopped 0.66, as `cfamily::unary_f32`/`_f64` since 0.65) the typed
+/// [`SpellError`] `cfamily::binary_f32`/`binary_f64` return for an operation they do not spell (an integer-only operation on a float, a
+/// member with no portable C spelling), as a dtype decline naming the op. They panicked there before 0.66.
+fn spelled_binary(op: BinaryOp, dtype: ElementKind, r: Result<String, SpellError>) -> Spelling {
+    if unlowered_libm_binary(op) {
+        return declined_libm_binary(op, dtype);
+    }
+    match r {
+        Ok(text) => Spelling::Spelled(text),
+        Err(e) => Spelling::Declined(Decline::UnsupportedDtypeForOp {
+            op: DeclinedOp::Binary(op),
             dtype,
             why: format!("cuda backend: {e}"),
         }),
@@ -2841,9 +2917,9 @@ fn emit_reduction(
                     if bit_move {
                         cuda_binary(op, a, b, plan.dtype, true)
                     } else if dbl {
-                        Ok(Spelling::Spelled(binary_f64(op, a, b)))
+                        Ok(spelled_binary(op, plan.dtype, binary_f64(op, a, b)))
                     } else {
-                        Ok(Spelling::Spelled(binary_f32(op, a, b)))
+                        Ok(spelled_binary(op, plan.dtype, binary_f32(op, a, b)))
                     }
                 },
                 &|c, a, b| {
@@ -2984,9 +3060,9 @@ fn emit_reduction(
                         if bit_move {
                             cuda_binary(op, a, b, plan.dtype, true)
                         } else if dbl {
-                            Ok(Spelling::Spelled(binary_f64(op, a, b)))
+                            Ok(spelled_binary(op, plan.dtype, binary_f64(op, a, b)))
                         } else {
-                            Ok(Spelling::Spelled(binary_f32(op, a, b)))
+                            Ok(spelled_binary(op, plan.dtype, binary_f32(op, a, b)))
                         }
                     },
                     &|c, a, b| {
@@ -3644,11 +3720,15 @@ fn reduction_splitk_variant(plan: &KernelPlan<'_>) -> Option<Variant> {
                 ))
             },
             &|op, a, b| {
-                Ok(Spelling::Spelled(if dbl {
-                    binary_f64(op, a, b)
-                } else {
-                    binary_f32(op, a, b)
-                }))
+                Ok(spelled_binary(
+                    op,
+                    plan.dtype,
+                    if dbl {
+                        binary_f64(op, a, b)
+                    } else {
+                        binary_f32(op, a, b)
+                    },
+                ))
             },
             &|c, a, b| {
                 Ok(Spelling::Spelled(if dbl {
@@ -4006,11 +4086,15 @@ fn emit_contraction(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKerne
                 ))
             },
             &|op, a, b| {
-                Ok(Spelling::Spelled(if dbl {
-                    binary_f64(op, a, b)
-                } else {
-                    binary_f32(op, a, b)
-                }))
+                Ok(spelled_binary(
+                    op,
+                    plan.dtype,
+                    if dbl {
+                        binary_f64(op, a, b)
+                    } else {
+                        binary_f32(op, a, b)
+                    },
+                ))
             },
             &|c, a, b| {
                 Ok(Spelling::Spelled(if dbl {
@@ -4257,11 +4341,15 @@ fn contraction_splitk_variant(plan: &KernelPlan<'_>) -> Option<Variant> {
                 ))
             },
             &|op, a, b| {
-                Ok(Spelling::Spelled(if dbl {
-                    binary_f64(op, a, b)
-                } else {
-                    binary_f32(op, a, b)
-                }))
+                Ok(spelled_binary(
+                    op,
+                    plan.dtype,
+                    if dbl {
+                        binary_f64(op, a, b)
+                    } else {
+                        binary_f32(op, a, b)
+                    },
+                ))
             },
             &|c, a, b| {
                 Ok(Spelling::Spelled(if dbl {
@@ -4751,11 +4839,15 @@ fn emit_row_reduce_impl(
                     if bit_move {
                         return cuda_binary(op, a, b, plan.dtype, true);
                     }
-                    Ok(Spelling::Spelled(if dbl {
-                        binary_f64(op, a, b)
-                    } else {
-                        binary_f32(op, a, b)
-                    }))
+                    Ok(spelled_binary(
+                        op,
+                        plan.dtype,
+                        if dbl {
+                            binary_f64(op, a, b)
+                        } else {
+                            binary_f32(op, a, b)
+                        },
+                    ))
                 },
                 // A bit-move Select routes through `cuda_select`, the SAME
                 // dtype-aware speller the seven elementwise sites use. Its
@@ -5490,9 +5582,9 @@ fn emit_scan_impl(
                 if bit_move {
                     cuda_binary(op, a, b, plan.dtype, true)
                 } else if dbl {
-                    Ok(Spelling::Spelled(binary_f64(op, a, b)))
+                    Ok(spelled_binary(op, plan.dtype, binary_f64(op, a, b)))
                 } else {
-                    Ok(Spelling::Spelled(binary_f32(op, a, b)))
+                    Ok(spelled_binary(op, plan.dtype, binary_f32(op, a, b)))
                 }
             },
             &|c, a, b| {
@@ -5561,9 +5653,9 @@ fn emit_scan_impl(
                 if bit_move {
                     cuda_binary(op, a, b, plan.dtype, true)
                 } else if dbl {
-                    Ok(Spelling::Spelled(binary_f64(op, a, b)))
+                    Ok(spelled_binary(op, plan.dtype, binary_f64(op, a, b)))
                 } else {
-                    Ok(Spelling::Spelled(binary_f32(op, a, b)))
+                    Ok(spelled_binary(op, plan.dtype, binary_f32(op, a, b)))
                 }
             },
             &|c, a, b| {
@@ -6152,9 +6244,9 @@ fn emit_window(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel, Lo
                 if bit_move {
                     cuda_binary(op, a, b, plan.dtype, true)
                 } else if dbl {
-                    Ok(Spelling::Spelled(binary_f64(op, a, b)))
+                    Ok(spelled_binary(op, plan.dtype, binary_f64(op, a, b)))
                 } else {
-                    Ok(Spelling::Spelled(binary_f32(op, a, b)))
+                    Ok(spelled_binary(op, plan.dtype, binary_f32(op, a, b)))
                 }
             },
             &|c, a, b| {
@@ -6222,9 +6314,9 @@ fn emit_window(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel, Lo
                 if bit_move {
                     cuda_binary(op, a, b, plan.dtype, true)
                 } else if dbl {
-                    Ok(Spelling::Spelled(binary_f64(op, a, b)))
+                    Ok(spelled_binary(op, plan.dtype, binary_f64(op, a, b)))
                 } else {
-                    Ok(Spelling::Spelled(binary_f32(op, a, b)))
+                    Ok(spelled_binary(op, plan.dtype, binary_f32(op, a, b)))
                 }
             },
             &|c, a, b| {
@@ -8019,6 +8111,9 @@ fn cuda_unary(
             }
         };
     }
+    if unlowered_libm_unary(op) {
+        return Ok(declined_libm_unary(op, dtype));
+    }
     Ok(Spelling::Spelled(match dtype {
         ElementKind::F32 | ElementKind::F32Strict => spell!(unary_f32(op, x)),
         ElementKind::F64 => spell!(unary_f64(op, x)),
@@ -8147,24 +8242,36 @@ fn cuda_binary(
             ),
         }));
     }
+    // unpopped 0.66: `cfamily`'s float spellers return a typed error for an operation they do not spell (they panicked); it is a dtype decline.
+    macro_rules! spell {
+        ($r:expr) => {
+            match $r {
+                Ok(text) => text,
+                Err(e) => return Ok(spelled_binary(op, dtype, Err(e))),
+            }
+        };
+    }
+    if unlowered_libm_binary(op) {
+        return Ok(declined_libm_binary(op, dtype));
+    }
     Ok(Spelling::Spelled(match dtype {
-        ElementKind::F32 | ElementKind::F32Strict => binary_f32(op, a, b),
-        ElementKind::F64 => binary_f64(op, a, b),
+        ElementKind::F32 | ElementKind::F32Strict => spell!(binary_f32(op, a, b)),
+        ElementKind::F64 => spell!(binary_f64(op, a, b)),
         ElementKind::F16 => format!(
             "__float2half({})",
-            binary_f32(
+            spell!(binary_f32(
                 op,
                 format!("__half2float({a})"),
                 format!("__half2float({b})")
-            )
+            ))
         ),
         ElementKind::Bf16 => format!(
             "__float2bfloat16({})",
-            binary_f32(
+            spell!(binary_f32(
                 op,
                 format!("__bfloat162float({a})"),
                 format!("__bfloat162float({b})")
-            )
+            ))
         ),
         // Increment 0c: the integer compute dtypes route to the C-operator
         // speller — legal for the bitwise/shift/logical vocabulary only
@@ -8560,6 +8667,190 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    // ---- unpopped 0.66: `cfamily::binary_f32`/`binary_f64` return `Result<String, SpellError>` (they panicked on integer-only ops) ----
+
+    use super::cuda_binary;
+
+    /// Every `BinaryOp` of unpopped 0.65.1 (the 22 members 0.66 adds are pinned apart, by name, below).
+    const PRE_0_66_BINARY: &[BinaryOp] = &[
+        BinaryOp::Max,
+        BinaryOp::Min,
+        BinaryOp::Pow,
+        BinaryOp::Rem,
+        BinaryOp::Atan2,
+        BinaryOp::Copysign,
+        BinaryOp::Nextafter,
+        BinaryOp::FmaxIeee,
+        BinaryOp::FminIeee,
+        BinaryOp::RemTrunc,
+        BinaryOp::CmpEq,
+        BinaryOp::CmpNe,
+        BinaryOp::CmpLt,
+        BinaryOp::CmpLe,
+        BinaryOp::CmpGt,
+        BinaryOp::CmpGe,
+        BinaryOp::BitAnd,
+        BinaryOp::BitOr,
+        BinaryOp::BitXor,
+        BinaryOp::Shl,
+        BinaryOp::Shr,
+        BinaryOp::LogicalAnd,
+        BinaryOp::LogicalOr,
+        BinaryOp::LogicalXor,
+    ];
+
+    const BINARY_DTYPES: &[ElementKind] = &[
+        ElementKind::F32,
+        ElementKind::F32Strict,
+        ElementKind::F64,
+        ElementKind::F16,
+        ElementKind::Bf16,
+        ElementKind::I32,
+        ElementKind::I64,
+        ElementKind::I8,
+        ElementKind::U8,
+    ];
+
+    /// One line per (op, dtype, bit_move): the `Debug` form of `cuda_binary`'s result, or `PANICKED` where the 0.65 spellers panic on an
+    /// operation they do not spell (an integer-only op on a float, a float-only op on an integer).
+    fn binary_corpus() -> String {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let mut out = String::new();
+        for &op in PRE_0_66_BINARY {
+            for &dt in BINARY_DTYPES {
+                for bit_move in [false, true] {
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        cuda_binary(op, "a".to_string(), "b".to_string(), dt, bit_move)
+                    }));
+                    match r {
+                        Ok(v) => {
+                            out.push_str(&format!("{op:?} {dt:?} bit_move={bit_move}: {v:?}\n"))
+                        }
+                        Err(_) => {
+                            out.push_str(&format!("{op:?} {dt:?} bit_move={bit_move}: PANICKED\n"))
+                        }
+                    }
+                }
+            }
+        }
+        std::panic::set_hook(prev);
+        out
+    }
+
+    /// Every binary spelling the 0.65 tree produced is byte-equal now: the corpus (24 ops x 9 dtypes x both bit-move flags = 432 lines) was
+    /// generated by the SAME function against origin/main b4f00f93 (unpopped 0.65.1). Where 0.65 panicked (`PANICKED`: an integer-only op on a
+    /// float, a float op on an integer) there is nothing to compare, and the line is skipped: the point of 0.66 is that those are typed now.
+    /// `BARACUDA_WRITE_BINARY_GOLDEN=<path>` writes the corpus instead of comparing (how the golden was produced, on the 0.65 tree).
+    #[test]
+    fn every_binary_spelling_that_did_not_panic_is_byte_equal_to_the_pre_0_66_corpus() {
+        let got = binary_corpus();
+        if let Some(path) = std::env::var_os("BARACUDA_WRITE_BINARY_GOLDEN") {
+            std::fs::write(path, &got).expect("write the golden");
+            return;
+        }
+        let want = include_str!("../tests/golden/cuda_binary_spelling.txt");
+        assert_eq!(want.lines().count(), 432, "the golden changed shape");
+        assert_eq!(got.lines().count(), 432, "the corpus changed shape");
+        let (mut compared, mut skipped) = (0usize, 0usize);
+        for (i, (g, w)) in got.lines().zip(want.lines()).enumerate() {
+            if w.ends_with("PANICKED") {
+                skipped += 1;
+                continue;
+            }
+            assert_eq!(g, w, "line {} differs from the pre-0.66 corpus", i + 1);
+            compared += 1;
+        }
+        // The 0.65 panics on a FLOAT dtype are typed declines now (an integer-only op on a float); only `binary_int`'s own backstop is left.
+        for g in got.lines() {
+            let float_dtype = [" F32 ", " F32Strict ", " F64 ", " F16 ", " Bf16 "]
+                .iter()
+                .any(|d| g.contains(d));
+            assert!(
+                !(float_dtype && g.ends_with("PANICKED")),
+                "a float binary spelling still panics: {g}"
+            );
+        }
+        // Control: the comparison is not vacuous (most of the non-panicking lines are real spellings), and the skip is the 0.65 panics only.
+        assert_eq!(compared, 206, "spelled + declined lines compared");
+        assert_eq!(skipped, 226, "lines the 0.65 spellers panicked on");
+        assert!(
+            want.lines().filter(|l| l.contains("Spelled(")).count() >= 200,
+            "control: the golden holds real spellings"
+        );
+    }
+
+    /// The 22 libm members unpopped 0.66 adds (15 `UnaryOp`, 7 `BinaryOp`) are each a typed decline naming the op and the dtype, at every
+    /// float dtype and both bit-move flags: never a panic and never a spelling `cfamily` has for them by accident. Lowering them is a later row.
+    #[test]
+    fn the_22_libm_members_are_declined_by_name_and_never_panic() {
+        let unary = [
+            UnaryOp::Erfinv,
+            UnaryOp::Erfcinv,
+            UnaryOp::Erfcx,
+            UnaryOp::Normcdf,
+            UnaryOp::Normcdfinv,
+            UnaryOp::Tgamma,
+            UnaryOp::Sinpi,
+            UnaryOp::Cospi,
+            UnaryOp::J0,
+            UnaryOp::J1,
+            UnaryOp::Y0,
+            UnaryOp::Y1,
+            UnaryOp::CylBesselI0,
+            UnaryOp::CylBesselI1,
+            UnaryOp::RoundAway,
+        ];
+        let binary = [
+            BinaryOp::Hypot,
+            BinaryOp::Rhypot,
+            BinaryOp::Ldexp,
+            BinaryOp::RemIeee,
+            BinaryOp::Fdim,
+            BinaryOp::Jn,
+            BinaryOp::Yn,
+        ];
+        assert_eq!(unary.len() + binary.len(), 22, "the census is 22 members");
+        let mut checked = 0usize;
+        for &dt in FLOAT_DTYPES {
+            for bit_move in [false, true] {
+                for &op in &unary {
+                    match cuda_unary(op, "x".to_string(), dt, bit_move) {
+                        Ok(Spelling::Declined(Decline::UnsupportedDtypeForOp {
+                            op: DeclinedOp::Unary(o),
+                            dtype,
+                            why,
+                        })) => {
+                            assert_eq!((o, dtype), (op, dt));
+                            assert!(why.contains(&format!("{op:?}")), "{op:?}: {why}");
+                        }
+                        other => panic!(
+                            "{op:?} {dt:?} bit_move={bit_move}: expected a typed decline, got {other:?}"
+                        ),
+                    }
+                    checked += 1;
+                }
+                for &op in &binary {
+                    match cuda_binary(op, "a".to_string(), "b".to_string(), dt, bit_move) {
+                        Ok(Spelling::Declined(Decline::UnsupportedDtypeForOp {
+                            op: DeclinedOp::Binary(o),
+                            dtype,
+                            why,
+                        })) => {
+                            assert_eq!((o, dtype), (op, dt));
+                            assert!(why.contains(&format!("{op:?}")), "{op:?}: {why}");
+                        }
+                        other => panic!(
+                            "{op:?} {dt:?} bit_move={bit_move}: expected a typed decline, got {other:?}"
+                        ),
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 22 * FLOAT_DTYPES.len() * 2);
     }
 
     fn binary_key(dt: ElementKind) -> unpopped_vocab::StructureKey {
@@ -13836,8 +14127,9 @@ got:
     // speller itself refuses even if a future schedule change bypasses
     // build_plan).
 
+    /// An integer-only op at a float dtype, constructed past the plan gate: `cfamily::binary_f32` panicked here ("has no f32 lowering")
+    /// before unpopped 0.66; it is a typed `Err` naming the op now.
     #[test]
-    #[should_panic(expected = "has no f32 lowering")]
     fn int_only_op_at_float_is_refused_by_the_emitter_backstop() {
         use unpopped::backend::Backend;
         use unpopped::plan::{KernelPlan, Schedule};
@@ -13861,7 +14153,15 @@ got:
             base_offsets: &[],
             out_base_offset: unpopped::ir::BaseOffset::Zero,
         };
-        let _ = Cuda.lower(&plan).unwrap();
+        let err = Cuda
+            .lower(&plan)
+            .err()
+            .expect("an integer-only op at F32 is refused, not lowered");
+        let text = format!("{err:?}");
+        assert!(
+            text.contains("BitAnd") && text.contains("F32"),
+            "the refusal must name the op and the dtype: {text}"
+        );
     }
 
     #[test]

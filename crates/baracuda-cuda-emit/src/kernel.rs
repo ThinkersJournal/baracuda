@@ -996,6 +996,10 @@ impl Cx<'_> {
             // A value fact (unpopped 0.64, U50): the IR lets an emitter use it as an optimiser hint and forbids relying on it for anything else,
             // so it is OMITTED: the emitted source of the rest of the kernel is byte-for-byte the same with or without it (a test pins that).
             Stmt::Assume { .. } => {}
+            // A scheduling hint (unpopped 0.66, U55) means nothing: the IR says ignoring it is always correct and it is never a fence or a
+            // barrier, so it is OMITTED, byte-for-byte as with `Assume` (a test pins that). It is NOT lowered to anything (no read of the
+            // patents for a target scheduling-control lowering: that is the patents lane's before any emitter lowers one).
+            Stmt::ScheduleHint { .. } => {}
             Stmt::Barrier { scope, kind } => {
                 // The kind decides the PTX. A named barrier waits for `count` threads, not the block, so it is never a
                 // `__syncthreads()`; a kind this crate does not lower is refused, never approximated.

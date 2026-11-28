@@ -1005,3 +1005,59 @@ fn an_assume_never_changes_the_emitted_source_of_the_rest_of_the_kernel() {
         "control: a barrier must change the source"
     );
 }
+
+/// `Stmt::ScheduleHint` (unpopped 0.66) is a scheduling hint the IR says an emitter may ignore: the emitted source is byte-equal with and
+/// without it (both kinds), at the start, in the middle and at the end of a body. It is never lowered to a barrier or a fence. Control:
+/// a statement that does lower (`Barrier`) DOES change the source, so the comparison can tell two sources apart.
+#[test]
+fn a_schedule_hint_never_changes_the_emitted_source_of_the_rest_of_the_kernel() {
+    use unpopped::kernel::ScheduleHint;
+    let base = scale();
+    check_kernel(&base).expect("well-formed");
+    let want = Cuda.lower_kernel(&base).expect("the base lowers").source;
+    let hints = || {
+        [
+            Stmt::ScheduleHint {
+                hint: ScheduleHint::Barrier { mask: 0 },
+            },
+            Stmt::ScheduleHint {
+                hint: ScheduleHint::GroupBarrier {
+                    mask: 1,
+                    size: 1,
+                    id: 0,
+                },
+            },
+        ]
+    };
+    let n = base.body.0.len();
+    assert!(n >= 1, "control: the base kernel has statements");
+    for (i, hint) in hints().into_iter().enumerate() {
+        for at in [0, n / 2, n] {
+            let mut k = base.clone();
+            k.body.0.insert(at, hint.clone());
+            check_kernel(&k).expect("a kernel with a ScheduleHint is well-formed");
+            let got = Cuda
+                .lower_kernel(&k)
+                .expect("a ScheduleHint lowers (omitted)")
+                .source;
+            assert_eq!(
+                got, want,
+                "ScheduleHint #{i} at {at} changed the emitted source"
+            );
+        }
+    }
+    let mut k = base.clone();
+    k.body.0.insert(
+        0,
+        Stmt::Barrier {
+            scope: unpopped::exec::Scope::Block,
+            kind: unpopped::kernel::BarrierKind::Full,
+        },
+    );
+    check_kernel(&k).expect("well-formed");
+    let with_barrier = Cuda.lower_kernel(&k).expect("a Barrier lowers").source;
+    assert_ne!(
+        with_barrier, want,
+        "control: a lowered statement changes the source"
+    );
+}

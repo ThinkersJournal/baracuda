@@ -1,0 +1,432 @@
+Max F32 bit_move=false: Ok(Spelled("(a != a ? a : (b != b ? b : (a >= b ? a : b)))"))
+Max F32 bit_move=true: Ok(Spelled("(a != a ? a : (b != b ? b : (a >= b ? a : b)))"))
+Max F32Strict bit_move=false: Ok(Spelled("(a != a ? a : (b != b ? b : (a >= b ? a : b)))"))
+Max F32Strict bit_move=true: Ok(Spelled("(a != a ? a : (b != b ? b : (a >= b ? a : b)))"))
+Max F64 bit_move=false: Ok(Spelled("(a != a ? a : (b != b ? b : (a >= b ? a : b)))"))
+Max F64 bit_move=true: Ok(Spelled("(a != a ? a : (b != b ? b : (a >= b ? a : b)))"))
+Max F16 bit_move=false: Ok(Spelled("__float2half((__half2float(a) != __half2float(a) ? __half2float(a) : (__half2float(b) != __half2float(b) ? __half2float(b) : (__half2float(a) >= __half2float(b) ? __half2float(a) : __half2float(b)))))"))
+Max F16 bit_move=true: Ok(Spelled("(__half2float(a) != __half2float(a) ? a : (__half2float(b) != __half2float(b) ? b : (__half2float(a) >= __half2float(b) ? a : b)))"))
+Max Bf16 bit_move=false: Ok(Spelled("__float2bfloat16((__bfloat162float(a) != __bfloat162float(a) ? __bfloat162float(a) : (__bfloat162float(b) != __bfloat162float(b) ? __bfloat162float(b) : (__bfloat162float(a) >= __bfloat162float(b) ? __bfloat162float(a) : __bfloat162float(b)))))"))
+Max Bf16 bit_move=true: Ok(Spelled("(__bfloat162float(a) != __bfloat162float(a) ? a : (__bfloat162float(b) != __bfloat162float(b) ? b : (__bfloat162float(a) >= __bfloat162float(b) ? a : b)))"))
+Max I32 bit_move=false: PANICKED
+Max I32 bit_move=true: PANICKED
+Max I64 bit_move=false: PANICKED
+Max I64 bit_move=true: PANICKED
+Max I8 bit_move=false: PANICKED
+Max I8 bit_move=true: PANICKED
+Max U8 bit_move=false: PANICKED
+Max U8 bit_move=true: PANICKED
+Min F32 bit_move=false: Ok(Spelled("(a != a ? a : (b != b ? b : (a <= b ? a : b)))"))
+Min F32 bit_move=true: Ok(Spelled("(a != a ? a : (b != b ? b : (a <= b ? a : b)))"))
+Min F32Strict bit_move=false: Ok(Spelled("(a != a ? a : (b != b ? b : (a <= b ? a : b)))"))
+Min F32Strict bit_move=true: Ok(Spelled("(a != a ? a : (b != b ? b : (a <= b ? a : b)))"))
+Min F64 bit_move=false: Ok(Spelled("(a != a ? a : (b != b ? b : (a <= b ? a : b)))"))
+Min F64 bit_move=true: Ok(Spelled("(a != a ? a : (b != b ? b : (a <= b ? a : b)))"))
+Min F16 bit_move=false: Ok(Spelled("__float2half((__half2float(a) != __half2float(a) ? __half2float(a) : (__half2float(b) != __half2float(b) ? __half2float(b) : (__half2float(a) <= __half2float(b) ? __half2float(a) : __half2float(b)))))"))
+Min F16 bit_move=true: Ok(Spelled("(__half2float(a) != __half2float(a) ? a : (__half2float(b) != __half2float(b) ? b : (__half2float(a) <= __half2float(b) ? a : b)))"))
+Min Bf16 bit_move=false: Ok(Spelled("__float2bfloat16((__bfloat162float(a) != __bfloat162float(a) ? __bfloat162float(a) : (__bfloat162float(b) != __bfloat162float(b) ? __bfloat162float(b) : (__bfloat162float(a) <= __bfloat162float(b) ? __bfloat162float(a) : __bfloat162float(b)))))"))
+Min Bf16 bit_move=true: Ok(Spelled("(__bfloat162float(a) != __bfloat162float(a) ? a : (__bfloat162float(b) != __bfloat162float(b) ? b : (__bfloat162float(a) <= __bfloat162float(b) ? a : b)))"))
+Min I32 bit_move=false: PANICKED
+Min I32 bit_move=true: PANICKED
+Min I64 bit_move=false: PANICKED
+Min I64 bit_move=true: PANICKED
+Min I8 bit_move=false: PANICKED
+Min I8 bit_move=true: PANICKED
+Min U8 bit_move=false: PANICKED
+Min U8 bit_move=true: PANICKED
+Pow F32 bit_move=false: Ok(Spelled("powf(a, b)"))
+Pow F32 bit_move=true: Ok(Spelled("powf(a, b)"))
+Pow F32Strict bit_move=false: Ok(Spelled("powf(a, b)"))
+Pow F32Strict bit_move=true: Ok(Spelled("powf(a, b)"))
+Pow F64 bit_move=false: Ok(Spelled("pow(a, b)"))
+Pow F64 bit_move=true: Ok(Spelled("pow(a, b)"))
+Pow F16 bit_move=false: Ok(Spelled("__float2half(powf(__half2float(a), __half2float(b)))"))
+Pow F16 bit_move=true: Ok(Spelled("__float2half(powf(__half2float(a), __half2float(b)))"))
+Pow Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(powf(__bfloat162float(a), __bfloat162float(b)))"))
+Pow Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(powf(__bfloat162float(a), __bfloat162float(b)))"))
+Pow I32 bit_move=false: PANICKED
+Pow I32 bit_move=true: PANICKED
+Pow I64 bit_move=false: PANICKED
+Pow I64 bit_move=true: PANICKED
+Pow I8 bit_move=false: PANICKED
+Pow I8 bit_move=true: PANICKED
+Pow U8 bit_move=false: PANICKED
+Pow U8 bit_move=true: PANICKED
+Rem F32 bit_move=false: Ok(Spelled("(a - floorf(a / b) * b)"))
+Rem F32 bit_move=true: Ok(Spelled("(a - floorf(a / b) * b)"))
+Rem F32Strict bit_move=false: Ok(Spelled("(a - floorf(a / b) * b)"))
+Rem F32Strict bit_move=true: Ok(Spelled("(a - floorf(a / b) * b)"))
+Rem F64 bit_move=false: Ok(Spelled("(a - floor(a / b) * b)"))
+Rem F64 bit_move=true: Ok(Spelled("(a - floor(a / b) * b)"))
+Rem F16 bit_move=false: Ok(Spelled("__float2half((__half2float(a) - floorf(__half2float(a) / __half2float(b)) * __half2float(b)))"))
+Rem F16 bit_move=true: Ok(Spelled("__float2half((__half2float(a) - floorf(__half2float(a) / __half2float(b)) * __half2float(b)))"))
+Rem Bf16 bit_move=false: Ok(Spelled("__float2bfloat16((__bfloat162float(a) - floorf(__bfloat162float(a) / __bfloat162float(b)) * __bfloat162float(b)))"))
+Rem Bf16 bit_move=true: Ok(Spelled("__float2bfloat16((__bfloat162float(a) - floorf(__bfloat162float(a) / __bfloat162float(b)) * __bfloat162float(b)))"))
+Rem I32 bit_move=false: PANICKED
+Rem I32 bit_move=true: PANICKED
+Rem I64 bit_move=false: PANICKED
+Rem I64 bit_move=true: PANICKED
+Rem I8 bit_move=false: PANICKED
+Rem I8 bit_move=true: PANICKED
+Rem U8 bit_move=false: PANICKED
+Rem U8 bit_move=true: PANICKED
+Atan2 F32 bit_move=false: Ok(Spelled("atan2f(a, b)"))
+Atan2 F32 bit_move=true: Ok(Spelled("atan2f(a, b)"))
+Atan2 F32Strict bit_move=false: Ok(Spelled("atan2f(a, b)"))
+Atan2 F32Strict bit_move=true: Ok(Spelled("atan2f(a, b)"))
+Atan2 F64 bit_move=false: Ok(Spelled("atan2(a, b)"))
+Atan2 F64 bit_move=true: Ok(Spelled("atan2(a, b)"))
+Atan2 F16 bit_move=false: Ok(Spelled("__float2half(atan2f(__half2float(a), __half2float(b)))"))
+Atan2 F16 bit_move=true: Ok(Spelled("__float2half(atan2f(__half2float(a), __half2float(b)))"))
+Atan2 Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(atan2f(__bfloat162float(a), __bfloat162float(b)))"))
+Atan2 Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(atan2f(__bfloat162float(a), __bfloat162float(b)))"))
+Atan2 I32 bit_move=false: PANICKED
+Atan2 I32 bit_move=true: PANICKED
+Atan2 I64 bit_move=false: PANICKED
+Atan2 I64 bit_move=true: PANICKED
+Atan2 I8 bit_move=false: PANICKED
+Atan2 I8 bit_move=true: PANICKED
+Atan2 U8 bit_move=false: PANICKED
+Atan2 U8 bit_move=true: PANICKED
+Copysign F32 bit_move=false: Ok(Spelled("copysignf(a, b)"))
+Copysign F32 bit_move=true: Ok(Spelled("copysignf(a, b)"))
+Copysign F32Strict bit_move=false: Ok(Spelled("copysignf(a, b)"))
+Copysign F32Strict bit_move=true: Ok(Spelled("copysignf(a, b)"))
+Copysign F64 bit_move=false: Ok(Spelled("copysign(a, b)"))
+Copysign F64 bit_move=true: Ok(Spelled("copysign(a, b)"))
+Copysign F16 bit_move=false: Ok(Spelled("__float2half(copysignf(__half2float(a), __half2float(b)))"))
+Copysign F16 bit_move=true: Ok(Spelled("__ushort_as_half((unsigned short)((__half_as_ushort(a) & 0x7fffu) | (__half_as_ushort(b) & 0x8000u)))"))
+Copysign Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(copysignf(__bfloat162float(a), __bfloat162float(b)))"))
+Copysign Bf16 bit_move=true: Ok(Spelled("__ushort_as_bfloat16((unsigned short)((__bfloat16_as_ushort(a) & 0x7fffu) | (__bfloat16_as_ushort(b) & 0x8000u)))"))
+Copysign I32 bit_move=false: PANICKED
+Copysign I32 bit_move=true: PANICKED
+Copysign I64 bit_move=false: PANICKED
+Copysign I64 bit_move=true: PANICKED
+Copysign I8 bit_move=false: PANICKED
+Copysign I8 bit_move=true: PANICKED
+Copysign U8 bit_move=false: PANICKED
+Copysign U8 bit_move=true: PANICKED
+Nextafter F32 bit_move=false: Ok(Spelled("nextafterf(a, b)"))
+Nextafter F32 bit_move=true: Ok(Spelled("nextafterf(a, b)"))
+Nextafter F32Strict bit_move=false: Ok(Spelled("nextafterf(a, b)"))
+Nextafter F32Strict bit_move=true: Ok(Spelled("nextafterf(a, b)"))
+Nextafter F64 bit_move=false: Ok(Spelled("nextafter(a, b)"))
+Nextafter F64 bit_move=true: Ok(Spelled("nextafter(a, b)"))
+Nextafter F16 bit_move=false: Ok(Declined(UnsupportedDtypeForOp { op: Binary(Nextafter), dtype: F16, why: "cuda backend: Nextafter has no half-precision lowering — the promote-to-f32 path would step the f32 lattice, not the F16 one (declare f32/f64 only, or miss honestly)" }))
+Nextafter F16 bit_move=true: Ok(Declined(UnsupportedDtypeForOp { op: Binary(Nextafter), dtype: F16, why: "cuda backend: Nextafter has no half-precision lowering — the promote-to-f32 path would step the f32 lattice, not the F16 one (declare f32/f64 only, or miss honestly)" }))
+Nextafter Bf16 bit_move=false: Ok(Declined(UnsupportedDtypeForOp { op: Binary(Nextafter), dtype: Bf16, why: "cuda backend: Nextafter has no half-precision lowering — the promote-to-f32 path would step the f32 lattice, not the Bf16 one (declare f32/f64 only, or miss honestly)" }))
+Nextafter Bf16 bit_move=true: Ok(Declined(UnsupportedDtypeForOp { op: Binary(Nextafter), dtype: Bf16, why: "cuda backend: Nextafter has no half-precision lowering — the promote-to-f32 path would step the f32 lattice, not the Bf16 one (declare f32/f64 only, or miss honestly)" }))
+Nextafter I32 bit_move=false: PANICKED
+Nextafter I32 bit_move=true: PANICKED
+Nextafter I64 bit_move=false: PANICKED
+Nextafter I64 bit_move=true: PANICKED
+Nextafter I8 bit_move=false: PANICKED
+Nextafter I8 bit_move=true: PANICKED
+Nextafter U8 bit_move=false: PANICKED
+Nextafter U8 bit_move=true: PANICKED
+FmaxIeee F32 bit_move=false: Ok(Spelled("fmaxf(a, b)"))
+FmaxIeee F32 bit_move=true: Ok(Spelled("fmaxf(a, b)"))
+FmaxIeee F32Strict bit_move=false: Ok(Spelled("fmaxf(a, b)"))
+FmaxIeee F32Strict bit_move=true: Ok(Spelled("fmaxf(a, b)"))
+FmaxIeee F64 bit_move=false: Ok(Spelled("fmax(a, b)"))
+FmaxIeee F64 bit_move=true: Ok(Spelled("fmax(a, b)"))
+FmaxIeee F16 bit_move=false: Ok(Spelled("__float2half(fmaxf(__half2float(a), __half2float(b)))"))
+FmaxIeee F16 bit_move=true: Ok(Spelled("__float2half(fmaxf(__half2float(a), __half2float(b)))"))
+FmaxIeee Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(fmaxf(__bfloat162float(a), __bfloat162float(b)))"))
+FmaxIeee Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(fmaxf(__bfloat162float(a), __bfloat162float(b)))"))
+FmaxIeee I32 bit_move=false: PANICKED
+FmaxIeee I32 bit_move=true: PANICKED
+FmaxIeee I64 bit_move=false: PANICKED
+FmaxIeee I64 bit_move=true: PANICKED
+FmaxIeee I8 bit_move=false: PANICKED
+FmaxIeee I8 bit_move=true: PANICKED
+FmaxIeee U8 bit_move=false: PANICKED
+FmaxIeee U8 bit_move=true: PANICKED
+FminIeee F32 bit_move=false: Ok(Spelled("fminf(a, b)"))
+FminIeee F32 bit_move=true: Ok(Spelled("fminf(a, b)"))
+FminIeee F32Strict bit_move=false: Ok(Spelled("fminf(a, b)"))
+FminIeee F32Strict bit_move=true: Ok(Spelled("fminf(a, b)"))
+FminIeee F64 bit_move=false: Ok(Spelled("fmin(a, b)"))
+FminIeee F64 bit_move=true: Ok(Spelled("fmin(a, b)"))
+FminIeee F16 bit_move=false: Ok(Spelled("__float2half(fminf(__half2float(a), __half2float(b)))"))
+FminIeee F16 bit_move=true: Ok(Spelled("__float2half(fminf(__half2float(a), __half2float(b)))"))
+FminIeee Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(fminf(__bfloat162float(a), __bfloat162float(b)))"))
+FminIeee Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(fminf(__bfloat162float(a), __bfloat162float(b)))"))
+FminIeee I32 bit_move=false: PANICKED
+FminIeee I32 bit_move=true: PANICKED
+FminIeee I64 bit_move=false: PANICKED
+FminIeee I64 bit_move=true: PANICKED
+FminIeee I8 bit_move=false: PANICKED
+FminIeee I8 bit_move=true: PANICKED
+FminIeee U8 bit_move=false: PANICKED
+FminIeee U8 bit_move=true: PANICKED
+RemTrunc F32 bit_move=false: Ok(Spelled("fmodf(a, b)"))
+RemTrunc F32 bit_move=true: Ok(Spelled("fmodf(a, b)"))
+RemTrunc F32Strict bit_move=false: Ok(Spelled("fmodf(a, b)"))
+RemTrunc F32Strict bit_move=true: Ok(Spelled("fmodf(a, b)"))
+RemTrunc F64 bit_move=false: Ok(Spelled("fmod(a, b)"))
+RemTrunc F64 bit_move=true: Ok(Spelled("fmod(a, b)"))
+RemTrunc F16 bit_move=false: Ok(Spelled("__float2half(fmodf(__half2float(a), __half2float(b)))"))
+RemTrunc F16 bit_move=true: Ok(Spelled("__float2half(fmodf(__half2float(a), __half2float(b)))"))
+RemTrunc Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(fmodf(__bfloat162float(a), __bfloat162float(b)))"))
+RemTrunc Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(fmodf(__bfloat162float(a), __bfloat162float(b)))"))
+RemTrunc I32 bit_move=false: PANICKED
+RemTrunc I32 bit_move=true: PANICKED
+RemTrunc I64 bit_move=false: PANICKED
+RemTrunc I64 bit_move=true: PANICKED
+RemTrunc I8 bit_move=false: PANICKED
+RemTrunc I8 bit_move=true: PANICKED
+RemTrunc U8 bit_move=false: PANICKED
+RemTrunc U8 bit_move=true: PANICKED
+CmpEq F32 bit_move=false: Ok(Spelled("((float)a == (float)b ? 1.0f : 0.0f)"))
+CmpEq F32 bit_move=true: Ok(Spelled("((float)a == (float)b ? 1.0f : 0.0f)"))
+CmpEq F32Strict bit_move=false: Ok(Spelled("((float)a == (float)b ? 1.0f : 0.0f)"))
+CmpEq F32Strict bit_move=true: Ok(Spelled("((float)a == (float)b ? 1.0f : 0.0f)"))
+CmpEq F64 bit_move=false: Ok(Spelled("(a == b ? 1.0 : 0.0)"))
+CmpEq F64 bit_move=true: Ok(Spelled("(a == b ? 1.0 : 0.0)"))
+CmpEq F16 bit_move=false: Ok(Spelled("__float2half(((float)__half2float(a) == (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpEq F16 bit_move=true: Ok(Spelled("__float2half(((float)__half2float(a) == (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpEq Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) == (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpEq Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) == (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpEq I32 bit_move=false: PANICKED
+CmpEq I32 bit_move=true: PANICKED
+CmpEq I64 bit_move=false: PANICKED
+CmpEq I64 bit_move=true: PANICKED
+CmpEq I8 bit_move=false: PANICKED
+CmpEq I8 bit_move=true: PANICKED
+CmpEq U8 bit_move=false: PANICKED
+CmpEq U8 bit_move=true: PANICKED
+CmpNe F32 bit_move=false: Ok(Spelled("((float)a != (float)b ? 1.0f : 0.0f)"))
+CmpNe F32 bit_move=true: Ok(Spelled("((float)a != (float)b ? 1.0f : 0.0f)"))
+CmpNe F32Strict bit_move=false: Ok(Spelled("((float)a != (float)b ? 1.0f : 0.0f)"))
+CmpNe F32Strict bit_move=true: Ok(Spelled("((float)a != (float)b ? 1.0f : 0.0f)"))
+CmpNe F64 bit_move=false: Ok(Spelled("(a != b ? 1.0 : 0.0)"))
+CmpNe F64 bit_move=true: Ok(Spelled("(a != b ? 1.0 : 0.0)"))
+CmpNe F16 bit_move=false: Ok(Spelled("__float2half(((float)__half2float(a) != (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpNe F16 bit_move=true: Ok(Spelled("__float2half(((float)__half2float(a) != (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpNe Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) != (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpNe Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) != (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpNe I32 bit_move=false: PANICKED
+CmpNe I32 bit_move=true: PANICKED
+CmpNe I64 bit_move=false: PANICKED
+CmpNe I64 bit_move=true: PANICKED
+CmpNe I8 bit_move=false: PANICKED
+CmpNe I8 bit_move=true: PANICKED
+CmpNe U8 bit_move=false: PANICKED
+CmpNe U8 bit_move=true: PANICKED
+CmpLt F32 bit_move=false: Ok(Spelled("((float)a < (float)b ? 1.0f : 0.0f)"))
+CmpLt F32 bit_move=true: Ok(Spelled("((float)a < (float)b ? 1.0f : 0.0f)"))
+CmpLt F32Strict bit_move=false: Ok(Spelled("((float)a < (float)b ? 1.0f : 0.0f)"))
+CmpLt F32Strict bit_move=true: Ok(Spelled("((float)a < (float)b ? 1.0f : 0.0f)"))
+CmpLt F64 bit_move=false: Ok(Spelled("(a < b ? 1.0 : 0.0)"))
+CmpLt F64 bit_move=true: Ok(Spelled("(a < b ? 1.0 : 0.0)"))
+CmpLt F16 bit_move=false: Ok(Spelled("__float2half(((float)__half2float(a) < (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpLt F16 bit_move=true: Ok(Spelled("__float2half(((float)__half2float(a) < (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpLt Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) < (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpLt Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) < (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpLt I32 bit_move=false: PANICKED
+CmpLt I32 bit_move=true: PANICKED
+CmpLt I64 bit_move=false: PANICKED
+CmpLt I64 bit_move=true: PANICKED
+CmpLt I8 bit_move=false: PANICKED
+CmpLt I8 bit_move=true: PANICKED
+CmpLt U8 bit_move=false: PANICKED
+CmpLt U8 bit_move=true: PANICKED
+CmpLe F32 bit_move=false: Ok(Spelled("((float)a <= (float)b ? 1.0f : 0.0f)"))
+CmpLe F32 bit_move=true: Ok(Spelled("((float)a <= (float)b ? 1.0f : 0.0f)"))
+CmpLe F32Strict bit_move=false: Ok(Spelled("((float)a <= (float)b ? 1.0f : 0.0f)"))
+CmpLe F32Strict bit_move=true: Ok(Spelled("((float)a <= (float)b ? 1.0f : 0.0f)"))
+CmpLe F64 bit_move=false: Ok(Spelled("(a <= b ? 1.0 : 0.0)"))
+CmpLe F64 bit_move=true: Ok(Spelled("(a <= b ? 1.0 : 0.0)"))
+CmpLe F16 bit_move=false: Ok(Spelled("__float2half(((float)__half2float(a) <= (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpLe F16 bit_move=true: Ok(Spelled("__float2half(((float)__half2float(a) <= (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpLe Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) <= (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpLe Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) <= (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpLe I32 bit_move=false: PANICKED
+CmpLe I32 bit_move=true: PANICKED
+CmpLe I64 bit_move=false: PANICKED
+CmpLe I64 bit_move=true: PANICKED
+CmpLe I8 bit_move=false: PANICKED
+CmpLe I8 bit_move=true: PANICKED
+CmpLe U8 bit_move=false: PANICKED
+CmpLe U8 bit_move=true: PANICKED
+CmpGt F32 bit_move=false: Ok(Spelled("((float)a > (float)b ? 1.0f : 0.0f)"))
+CmpGt F32 bit_move=true: Ok(Spelled("((float)a > (float)b ? 1.0f : 0.0f)"))
+CmpGt F32Strict bit_move=false: Ok(Spelled("((float)a > (float)b ? 1.0f : 0.0f)"))
+CmpGt F32Strict bit_move=true: Ok(Spelled("((float)a > (float)b ? 1.0f : 0.0f)"))
+CmpGt F64 bit_move=false: Ok(Spelled("(a > b ? 1.0 : 0.0)"))
+CmpGt F64 bit_move=true: Ok(Spelled("(a > b ? 1.0 : 0.0)"))
+CmpGt F16 bit_move=false: Ok(Spelled("__float2half(((float)__half2float(a) > (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpGt F16 bit_move=true: Ok(Spelled("__float2half(((float)__half2float(a) > (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpGt Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) > (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpGt Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) > (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpGt I32 bit_move=false: PANICKED
+CmpGt I32 bit_move=true: PANICKED
+CmpGt I64 bit_move=false: PANICKED
+CmpGt I64 bit_move=true: PANICKED
+CmpGt I8 bit_move=false: PANICKED
+CmpGt I8 bit_move=true: PANICKED
+CmpGt U8 bit_move=false: PANICKED
+CmpGt U8 bit_move=true: PANICKED
+CmpGe F32 bit_move=false: Ok(Spelled("((float)a >= (float)b ? 1.0f : 0.0f)"))
+CmpGe F32 bit_move=true: Ok(Spelled("((float)a >= (float)b ? 1.0f : 0.0f)"))
+CmpGe F32Strict bit_move=false: Ok(Spelled("((float)a >= (float)b ? 1.0f : 0.0f)"))
+CmpGe F32Strict bit_move=true: Ok(Spelled("((float)a >= (float)b ? 1.0f : 0.0f)"))
+CmpGe F64 bit_move=false: Ok(Spelled("(a >= b ? 1.0 : 0.0)"))
+CmpGe F64 bit_move=true: Ok(Spelled("(a >= b ? 1.0 : 0.0)"))
+CmpGe F16 bit_move=false: Ok(Spelled("__float2half(((float)__half2float(a) >= (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpGe F16 bit_move=true: Ok(Spelled("__float2half(((float)__half2float(a) >= (float)__half2float(b) ? 1.0f : 0.0f))"))
+CmpGe Bf16 bit_move=false: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) >= (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpGe Bf16 bit_move=true: Ok(Spelled("__float2bfloat16(((float)__bfloat162float(a) >= (float)__bfloat162float(b) ? 1.0f : 0.0f))"))
+CmpGe I32 bit_move=false: PANICKED
+CmpGe I32 bit_move=true: PANICKED
+CmpGe I64 bit_move=false: PANICKED
+CmpGe I64 bit_move=true: PANICKED
+CmpGe I8 bit_move=false: PANICKED
+CmpGe I8 bit_move=true: PANICKED
+CmpGe U8 bit_move=false: PANICKED
+CmpGe U8 bit_move=true: PANICKED
+BitAnd F32 bit_move=false: PANICKED
+BitAnd F32 bit_move=true: PANICKED
+BitAnd F32Strict bit_move=false: PANICKED
+BitAnd F32Strict bit_move=true: PANICKED
+BitAnd F64 bit_move=false: PANICKED
+BitAnd F64 bit_move=true: PANICKED
+BitAnd F16 bit_move=false: PANICKED
+BitAnd F16 bit_move=true: PANICKED
+BitAnd Bf16 bit_move=false: PANICKED
+BitAnd Bf16 bit_move=true: PANICKED
+BitAnd I32 bit_move=false: Ok(Spelled("(a & b)"))
+BitAnd I32 bit_move=true: Ok(Spelled("(a & b)"))
+BitAnd I64 bit_move=false: Ok(Spelled("(a & b)"))
+BitAnd I64 bit_move=true: Ok(Spelled("(a & b)"))
+BitAnd I8 bit_move=false: Ok(Spelled("(a & b)"))
+BitAnd I8 bit_move=true: Ok(Spelled("(a & b)"))
+BitAnd U8 bit_move=false: Ok(Spelled("(a & b)"))
+BitAnd U8 bit_move=true: Ok(Spelled("(a & b)"))
+BitOr F32 bit_move=false: PANICKED
+BitOr F32 bit_move=true: PANICKED
+BitOr F32Strict bit_move=false: PANICKED
+BitOr F32Strict bit_move=true: PANICKED
+BitOr F64 bit_move=false: PANICKED
+BitOr F64 bit_move=true: PANICKED
+BitOr F16 bit_move=false: PANICKED
+BitOr F16 bit_move=true: PANICKED
+BitOr Bf16 bit_move=false: PANICKED
+BitOr Bf16 bit_move=true: PANICKED
+BitOr I32 bit_move=false: Ok(Spelled("(a | b)"))
+BitOr I32 bit_move=true: Ok(Spelled("(a | b)"))
+BitOr I64 bit_move=false: Ok(Spelled("(a | b)"))
+BitOr I64 bit_move=true: Ok(Spelled("(a | b)"))
+BitOr I8 bit_move=false: Ok(Spelled("(a | b)"))
+BitOr I8 bit_move=true: Ok(Spelled("(a | b)"))
+BitOr U8 bit_move=false: Ok(Spelled("(a | b)"))
+BitOr U8 bit_move=true: Ok(Spelled("(a | b)"))
+BitXor F32 bit_move=false: PANICKED
+BitXor F32 bit_move=true: PANICKED
+BitXor F32Strict bit_move=false: PANICKED
+BitXor F32Strict bit_move=true: PANICKED
+BitXor F64 bit_move=false: PANICKED
+BitXor F64 bit_move=true: PANICKED
+BitXor F16 bit_move=false: PANICKED
+BitXor F16 bit_move=true: PANICKED
+BitXor Bf16 bit_move=false: PANICKED
+BitXor Bf16 bit_move=true: PANICKED
+BitXor I32 bit_move=false: Ok(Spelled("(a ^ b)"))
+BitXor I32 bit_move=true: Ok(Spelled("(a ^ b)"))
+BitXor I64 bit_move=false: Ok(Spelled("(a ^ b)"))
+BitXor I64 bit_move=true: Ok(Spelled("(a ^ b)"))
+BitXor I8 bit_move=false: Ok(Spelled("(a ^ b)"))
+BitXor I8 bit_move=true: Ok(Spelled("(a ^ b)"))
+BitXor U8 bit_move=false: Ok(Spelled("(a ^ b)"))
+BitXor U8 bit_move=true: Ok(Spelled("(a ^ b)"))
+Shl F32 bit_move=false: PANICKED
+Shl F32 bit_move=true: PANICKED
+Shl F32Strict bit_move=false: PANICKED
+Shl F32Strict bit_move=true: PANICKED
+Shl F64 bit_move=false: PANICKED
+Shl F64 bit_move=true: PANICKED
+Shl F16 bit_move=false: PANICKED
+Shl F16 bit_move=true: PANICKED
+Shl Bf16 bit_move=false: PANICKED
+Shl Bf16 bit_move=true: PANICKED
+Shl I32 bit_move=false: Ok(Spelled("(a << b)"))
+Shl I32 bit_move=true: Ok(Spelled("(a << b)"))
+Shl I64 bit_move=false: Ok(Spelled("(a << b)"))
+Shl I64 bit_move=true: Ok(Spelled("(a << b)"))
+Shl I8 bit_move=false: Ok(Spelled("(a << b)"))
+Shl I8 bit_move=true: Ok(Spelled("(a << b)"))
+Shl U8 bit_move=false: Ok(Spelled("(a << b)"))
+Shl U8 bit_move=true: Ok(Spelled("(a << b)"))
+Shr F32 bit_move=false: PANICKED
+Shr F32 bit_move=true: PANICKED
+Shr F32Strict bit_move=false: PANICKED
+Shr F32Strict bit_move=true: PANICKED
+Shr F64 bit_move=false: PANICKED
+Shr F64 bit_move=true: PANICKED
+Shr F16 bit_move=false: PANICKED
+Shr F16 bit_move=true: PANICKED
+Shr Bf16 bit_move=false: PANICKED
+Shr Bf16 bit_move=true: PANICKED
+Shr I32 bit_move=false: Ok(Spelled("(a >> b)"))
+Shr I32 bit_move=true: Ok(Spelled("(a >> b)"))
+Shr I64 bit_move=false: Ok(Spelled("(a >> b)"))
+Shr I64 bit_move=true: Ok(Spelled("(a >> b)"))
+Shr I8 bit_move=false: Ok(Spelled("(a >> b)"))
+Shr I8 bit_move=true: Ok(Spelled("(a >> b)"))
+Shr U8 bit_move=false: Ok(Spelled("(a >> b)"))
+Shr U8 bit_move=true: Ok(Spelled("(a >> b)"))
+LogicalAnd F32 bit_move=false: PANICKED
+LogicalAnd F32 bit_move=true: PANICKED
+LogicalAnd F32Strict bit_move=false: PANICKED
+LogicalAnd F32Strict bit_move=true: PANICKED
+LogicalAnd F64 bit_move=false: PANICKED
+LogicalAnd F64 bit_move=true: PANICKED
+LogicalAnd F16 bit_move=false: PANICKED
+LogicalAnd F16 bit_move=true: PANICKED
+LogicalAnd Bf16 bit_move=false: PANICKED
+LogicalAnd Bf16 bit_move=true: PANICKED
+LogicalAnd I32 bit_move=false: PANICKED
+LogicalAnd I32 bit_move=true: PANICKED
+LogicalAnd I64 bit_move=false: PANICKED
+LogicalAnd I64 bit_move=true: PANICKED
+LogicalAnd I8 bit_move=false: PANICKED
+LogicalAnd I8 bit_move=true: PANICKED
+LogicalAnd U8 bit_move=false: Ok(Spelled("((a != 0 && b != 0) ? 1 : 0)"))
+LogicalAnd U8 bit_move=true: Ok(Spelled("((a != 0 && b != 0) ? 1 : 0)"))
+LogicalOr F32 bit_move=false: PANICKED
+LogicalOr F32 bit_move=true: PANICKED
+LogicalOr F32Strict bit_move=false: PANICKED
+LogicalOr F32Strict bit_move=true: PANICKED
+LogicalOr F64 bit_move=false: PANICKED
+LogicalOr F64 bit_move=true: PANICKED
+LogicalOr F16 bit_move=false: PANICKED
+LogicalOr F16 bit_move=true: PANICKED
+LogicalOr Bf16 bit_move=false: PANICKED
+LogicalOr Bf16 bit_move=true: PANICKED
+LogicalOr I32 bit_move=false: PANICKED
+LogicalOr I32 bit_move=true: PANICKED
+LogicalOr I64 bit_move=false: PANICKED
+LogicalOr I64 bit_move=true: PANICKED
+LogicalOr I8 bit_move=false: PANICKED
+LogicalOr I8 bit_move=true: PANICKED
+LogicalOr U8 bit_move=false: Ok(Spelled("((a != 0 || b != 0) ? 1 : 0)"))
+LogicalOr U8 bit_move=true: Ok(Spelled("((a != 0 || b != 0) ? 1 : 0)"))
+LogicalXor F32 bit_move=false: PANICKED
+LogicalXor F32 bit_move=true: PANICKED
+LogicalXor F32Strict bit_move=false: PANICKED
+LogicalXor F32Strict bit_move=true: PANICKED
+LogicalXor F64 bit_move=false: PANICKED
+LogicalXor F64 bit_move=true: PANICKED
+LogicalXor F16 bit_move=false: PANICKED
+LogicalXor F16 bit_move=true: PANICKED
+LogicalXor Bf16 bit_move=false: PANICKED
+LogicalXor Bf16 bit_move=true: PANICKED
+LogicalXor I32 bit_move=false: PANICKED
+LogicalXor I32 bit_move=true: PANICKED
+LogicalXor I64 bit_move=false: PANICKED
+LogicalXor I64 bit_move=true: PANICKED
+LogicalXor I8 bit_move=false: PANICKED
+LogicalXor I8 bit_move=true: PANICKED
+LogicalXor U8 bit_move=false: Ok(Spelled("(((a != 0) != (b != 0)) ? 1 : 0)"))
+LogicalXor U8 bit_move=true: Ok(Spelled("(((a != 0) != (b != 0)) ? 1 : 0)"))
