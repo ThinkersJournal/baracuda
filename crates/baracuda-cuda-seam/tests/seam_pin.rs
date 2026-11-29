@@ -31,10 +31,10 @@ fn is_tilde(req: &str) -> bool {
 #[test]
 fn seam_crates_use_tilde_requirements() {
     // Each FireLine crate follows its own interface line: all three FireLine interface crates
-    // are on 0.14 (0.14.2 is on unpopped-vocab ~0.65).
+    // are on 0.14 (0.14.3 is on unpopped-vocab ~0.66).
     for (dep, line) in [
-        ("fireline-grammar", "~0.14.2"),
-        ("fireline-synth", "~0.14.2"),
+        ("fireline-grammar", "~0.14.3"),
+        ("fireline-synth", "~0.14.3"),
     ] {
         let req = requirement(dep);
         assert!(
