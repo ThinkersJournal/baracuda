@@ -12,6 +12,8 @@
 
 #![warn(missing_debug_implementations)]
 
+#[doc(hidden)]
+pub mod ctx_hooks;
 pub mod error;
 pub mod loader;
 pub mod platform;

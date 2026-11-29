@@ -339,9 +339,22 @@ impl Drop for ContextInner {
         if let Ok(d) = driver()
             && let Ok(cu) = d.cu_ctx_destroy()
         {
+            // The context's driver id is read BEFORE it is destroyed (asking about a destroyed or concurrently destroyed context is not
+            // safe). If the id cannot be read, no hook runs and whoever keys state by it keeps that state (the pre-existing behaviour).
+            let id = d.cu_ctx_get_id().ok().and_then(|get| {
+                let mut out: u64 = 0;
+                // SAFETY: `handle` is a live, owned context here.
+                (unsafe { get(self.handle, &mut out) } == baracuda_cuda_sys::CUresult::SUCCESS)
+                    .then_some(out)
+            });
             // SAFETY: an owned handle (cuCtxCreate or transferred via
             // from_raw), not destroyed elsewhere (we're dropping the last Arc).
-            let _ = unsafe { cu(self.handle) };
+            let destroyed = unsafe { cu(self.handle) } == baracuda_cuda_sys::CUresult::SUCCESS;
+            // Tell the registered hooks (the dense GEMM handle pool gives the slot back). A context is destroyed once, by type: a second
+            // `drop` of the same `ContextInner` cannot happen. The hooks never block or panic (see `baracuda_core::ctx_hooks`).
+            if destroyed && let Some(id) = id {
+                baracuda_core::ctx_hooks::notify_context_destroyed(id);
+            }
         }
     }
 }

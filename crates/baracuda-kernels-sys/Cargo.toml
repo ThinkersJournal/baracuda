@@ -184,6 +184,8 @@ baracuda-cutlass-kernels-sys = { workspace = true }
 # read when the `fa2` feature is on; otherwise this dep is a passive
 # version-pin and a no-op at compile time.
 baracuda-cutlass-sys = { workspace = true }
+# The context-destroy hook registry (`baracuda_core::ctx_hooks`, doc-hidden): the dense GEMM handle pool gives a destroyed context's slot back.
+baracuda-core = { workspace = true }
 
 [dev-dependencies]
 # `shared_align.rs` parses the vendored sampling.cuh with parse_cuda. Path only (no version): a

@@ -135,7 +135,8 @@
 //! if the id is unavailable. Keyed on the address (before alpha.16) a context destroyed and
 //! recreated at the same address revived a handle bound to the dead context, and every call after
 //! the first returned status 5 (reproduced with a fresh context per call). A destroyed context's
-//! pooled handle is never reused now, but its slot stays claimed: after `POOL_SLOTS` distinct
+//! pooled handle is never reused now, and when the context was destroyed through `baracuda_driver::Context` its slot is
+//! given back (see `release_slot_for_context`). A context destroyed any other way keeps its slot: after `POOL_SLOTS` such
 //! contexts every further context takes the transient create/destroy path (correct, slower).
 //!
 //! ## Stream capture
@@ -275,13 +276,36 @@ static POOL: [Slot; POOL_SLOTS] = [const {
 /// `cublasCreate`/`cublasDestroy` pair, the slow path the module docs describe.
 static POOL_OVERFLOWS: AtomicU64 = AtomicU64::new(0);
 
+/// How many pool slots were given back because their context was destroyed through `baracuda_driver::Context` (see
+/// [`release_slot_for_context`]).
+static POOL_RECLAIMED: AtomicU64 = AtomicU64::new(0);
+
+/// Slot-key value while a slot is being given back: it matches no context id, so neither `take_handle` nor `put_handle` can use the slot
+/// until the release finishes and sets it back to `0` (unclaimed).
+const RELEASING: usize = usize::MAX - 1;
+
+/// Ids of the most recently destroyed contexts (a ring of [`DEAD_RING`]): a handle returned for one of them is never parked. Context ids are
+/// never reused, so a match is definitive; an id that has aged out of the ring keeps the plain behaviour (the handle parks in a fresh slot
+/// that stays claimed, as before this change).
+const DEAD_RING: usize = 16;
+static DEAD_IDS: [AtomicUsize; DEAD_RING] = [const { AtomicUsize::new(0) }; DEAD_RING];
+static DEAD_NEXT: AtomicUsize = AtomicUsize::new(0);
+
+fn is_recently_destroyed(key: usize) -> bool {
+    key != 0 && DEAD_IDS.iter().any(|d| d.load(Ordering::Acquire) == key)
+}
+
+/// The destroy hook is registered with `baracuda_core::ctx_hooks` the first time a slot is claimed.
+static HOOK_REGISTERED: AtomicBool = AtomicBool::new(false);
+
 /// How many `(context, handle)` pairs the pool can hold (a constant of this build).
 pub fn gemm_dense_pool_slots() -> usize {
     POOL_SLOTS
 }
 
-/// Read-only: how many pool slots are claimed by a context so far (at most [`gemm_dense_pool_slots`]). A slot is never released, so after
-/// this reaches the pool size every further context takes the slow create/destroy path.
+/// Read-only: how many pool slots are claimed by a context right now (at most [`gemm_dense_pool_slots`]). A slot is given back when its
+/// context is destroyed through `baracuda_driver::Context`; once this reaches the pool size every further context takes the slow
+/// create/destroy path.
 pub fn gemm_dense_pool_slots_claimed() -> usize {
     POOL.iter()
         .filter(|s| s.ctx.load(Ordering::Acquire) != 0)
@@ -292,6 +316,43 @@ pub fn gemm_dense_pool_slots_claimed() -> usize {
 /// measure of how often the pool-full slow path ran.
 pub fn gemm_dense_pool_overflows() -> u64 {
     POOL_OVERFLOWS.load(Ordering::Relaxed)
+}
+
+/// Read-only: how many pool slots were given back because their context was destroyed (always through `baracuda_driver::Context`; a context
+/// destroyed any other way keeps its slot).
+pub fn gemm_dense_pool_reclaimed() -> u64 {
+    POOL_RECLAIMED.load(Ordering::Relaxed)
+}
+
+/// The "context destroyed" hook (registered in `baracuda_core::ctx_hooks`, called from `baracuda_driver::Context`'s destructor after a
+/// successful `cuCtxDestroy`): give the slot keyed by `id` back to the pool.
+///
+/// Lock-free and non-blocking (it runs inside `Drop`): per slot, claim the key for release with a compare-exchange to [`RELEASING`], swap the
+/// parked handle out, and mark the slot unclaimed. The swapped-out handle is LEAKED on purpose: it is bound to a context that no longer
+/// exists, so `cublasDestroy` on it is not valid; the cost is bounded to ONE handle per destroyed context. A handle that a thread holds for a
+/// context while that context is destroyed is likewise never parked again (`put_handle` finds no slot with its key) and leaks. A safe caller
+/// cannot hit that: `baracuda_driver` objects keep their context alive, so its destructor runs only after the last GEMM using it returned.
+///
+/// NOT covered: a context the facade sees that `baracuda_driver` did not destroy (a runtime/primary context, or `cuCtxDestroy` called
+/// directly) keeps its slot, as before. Behaviour recorded against driver build 32.0.16.2140, one device.
+fn release_slot_for_context(id: u64) {
+    let key = id as usize;
+    if key == 0 || key >= RELEASING {
+        return;
+    }
+    DEAD_IDS[DEAD_NEXT.fetch_add(1, Ordering::AcqRel) % DEAD_RING].store(key, Ordering::Release);
+    for slot in POOL.iter() {
+        if slot
+            .ctx
+            .compare_exchange(key, RELEASING, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+        {
+            // Leaked, see above.
+            let _dead_handle = slot.handle.swap(ptr::null_mut(), Ordering::AcqRel);
+            slot.ctx.store(0, Ordering::Release);
+            POOL_RECLAIMED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Cache key for the calling thread's current CUDA context. Null /
@@ -345,6 +406,15 @@ fn stream_is_capturing(stream: *mut c_void) -> bool {
     st == 0 && status != 0
 }
 
+/// Register [`release_slot_for_context`] once (idempotent; the registry is lock-free).
+fn ensure_hook_registered() {
+    if !HOOK_REGISTERED.load(Ordering::Acquire)
+        && baracuda_core::ctx_hooks::register_context_destroy_hook(release_slot_for_context)
+    {
+        HOOK_REGISTERED.store(true, Ordering::Release);
+    }
+}
+
 /// Create a cuBLAS handle for the calling thread's current context and park it in the pool, so a later GEMM on that context that runs
 /// inside a stream capture finds one (an eager GEMM does the same as a side effect). Call it BEFORE beginning a capture.
 ///
@@ -391,6 +461,10 @@ unsafe fn put_handle(key: usize, h: cublasHandle_t) -> bool {
         }
         return false;
     }
+    // A handle for a context that was destroyed meanwhile is never parked (it leaks: bounded to one handle per such context).
+    if is_recently_destroyed(key) {
+        return false;
+    }
     // Pass 1: a slot already claimed for this context with no parked
     // handle.
     for slot in POOL.iter() {
@@ -400,6 +474,16 @@ unsafe fn put_handle(key: usize, h: cublasHandle_t) -> bool {
                 .compare_exchange(ptr::null_mut(), h, Ordering::AcqRel, Ordering::Relaxed)
                 .is_ok()
         {
+            // The slot may have been given back between the check and the park: if it no longer belongs to `key`, take the handle back
+            // out (and leak it: its context is gone) instead of leaving it for the next owner of the slot.
+            if slot.ctx.load(Ordering::Acquire) != key
+                && slot
+                    .handle
+                    .compare_exchange(h, ptr::null_mut(), Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+            {
+                return false;
+            }
             return true;
         }
     }
@@ -412,6 +496,9 @@ unsafe fn put_handle(key: usize, h: cublasHandle_t) -> bool {
             .compare_exchange(0, key, Ordering::AcqRel, Ordering::Relaxed)
             .is_ok()
         {
+            ensure_hook_registered();
+            // A handle left in an unclaimed slot could only belong to a destroyed context: drop it (leaked) before parking ours.
+            let _stale = slot.handle.swap(ptr::null_mut(), Ordering::AcqRel);
             if slot
                 .handle
                 .compare_exchange(ptr::null_mut(), h, Ordering::AcqRel, Ordering::Relaxed)
