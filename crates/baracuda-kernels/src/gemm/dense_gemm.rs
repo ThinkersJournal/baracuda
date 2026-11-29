@@ -537,7 +537,49 @@ impl<T: Element> DenseGemmPlan<T> {
             2 => Err(Error::InvalidProblem(
                 "baracuda-kernels-sys dense GEMM facade reported an invalid problem",
             )),
+            // The facade refuses to CREATE a cuBLAS handle while the stream is capturing (creating one allocates device memory, which a
+            // capture does not allow): there is no pooled handle for this context.
+            3 => Err(Error::Unsupported(
+                "baracuda-kernels::DenseGemmPlan: no cuBLAS handle is pooled for this context and the stream is capturing; creating one                  inside a capture is unsafe. Run one eager GEMM on the context, or call baracuda_kernels::gemm::warm_dense_gemm_handle(),                  BEFORE beginning the capture (a context past the pool's slots can never be captured through this plan)",
+            )),
             n => Err(Error::KernelInternal(n)),
         }
     }
+}
+
+/// Create a cuBLAS handle for the calling thread's current CUDA context and park it in the dense GEMM facade's pool, so a
+/// [`DenseGemmPlan`] run on that context INSIDE a stream capture finds one (a pool miss inside a capture is refused with
+/// [`Error::Unsupported`]: creating a handle allocates device memory, which a capture does not allow). Call it before beginning the
+/// capture; one eager GEMM on the context does the same. `Err(Error::Unsupported)` when the pool cannot hold the handle (every slot is
+/// claimed by another context: see [`dense_gemm_pool_slots_claimed`]); `Err(Error::InvalidProblem)` when the thread has no usable context.
+pub fn warm_dense_gemm_handle() -> Result<()> {
+    match baracuda_kernels_sys::gemm_dense_warm_handle() {
+        0 => Ok(()),
+        2 => Err(Error::InvalidProblem(
+            "baracuda-kernels::warm_dense_gemm_handle: the calling thread has no current CUDA context",
+        )),
+        3 => Err(Error::Unsupported(
+            "baracuda-kernels::warm_dense_gemm_handle: every slot of the dense GEMM handle pool is claimed by another context",
+        )),
+        n => Err(Error::KernelInternal(n)),
+    }
+}
+
+/// Read-only: how many `(context, handle)` pairs the dense GEMM facade's handle pool can hold.
+#[must_use]
+pub fn dense_gemm_pool_slots() -> usize {
+    baracuda_kernels_sys::gemm_dense_pool_slots()
+}
+
+/// Read-only: how many pool slots a context has claimed so far. A slot is never released (see the facade docs), so after this reaches
+/// [`dense_gemm_pool_slots`] every further context takes the slow create/destroy path.
+#[must_use]
+pub fn dense_gemm_pool_slots_claimed() -> usize {
+    baracuda_kernels_sys::gemm_dense_pool_slots_claimed()
+}
+
+/// Read-only: how many handles the pool could not keep since the process started (each is a wasted `cublasCreate`/`cublasDestroy`).
+#[must_use]
+pub fn dense_gemm_pool_overflows() -> u64 {
+    baracuda_kernels_sys::gemm_dense_pool_overflows()
 }
