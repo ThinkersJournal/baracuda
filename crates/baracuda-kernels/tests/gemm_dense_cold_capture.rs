@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A SAFE dense-GEMM call inside `Stream::capture` with a COLD cuBLAS handle pool must never crash the process (the facade used to call
-//! `cublasCreate_v2` inside the capture, which died with an access violation inside the driver's critical-section chain: found through
-//! Fuel's llama test, reproduced 5/5 as a whole exe and 0/10 alone; the cause was a hypothesis until this test turned it into a typed error).
+//! A SAFE dense-GEMM call inside `Stream::capture` with a COLD cuBLAS handle pool returns a typed error: the facade used to create its
+//! handle inside the capture (which allocates device memory, something a capture does not allow); it now refuses with `Error::Unsupported`
+//! and creates nothing. After one of the two ways of parking a handle before the capture, the same call is captured and replays correctly.
 //!
 //! This binary is deliberately the ONLY test in its process: the handle pool is process-global, and the cold state is the point.
 //!
@@ -40,7 +40,7 @@ fn run_gemm(
     plan.run(stream, Workspace::None, args)
 }
 
-/// Cold pool, other CUDA work first, then a GEMM inside a capture: a typed `Err`, not a crash. Then the two ways to warm the pool, and the
+/// Cold pool, other CUDA work first, then a GEMM inside a capture: a typed `Err`. Then the two ways to warm the pool, and the
 /// same GEMM captured and replayed with the right answer.
 #[test]
 fn a_gemm_inside_a_capture_with_a_cold_handle_pool_is_refused_then_works_once_warmed() {
@@ -67,7 +67,7 @@ fn a_gemm_inside_a_capture_with_a_cold_handle_pool_is_refused_then_works_once_wa
     let plan = DenseGemmPlan::<f32>::select(&stream, &desc, PlanPreference::default())
         .expect("select dense plan");
 
-    // 1. COLD pool (nothing has run a GEMM on this context): the captured GEMM is refused, typed, and the process lives.
+    // 1. COLD pool (nothing has run a GEMM on this context): the captured GEMM is refused with a typed error.
     assert_eq!(
         baracuda_kernels::gemm::dense_gemm_pool_slots_claimed(),
         0,

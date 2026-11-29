@@ -537,8 +537,8 @@ impl<T: Element> DenseGemmPlan<T> {
             2 => Err(Error::InvalidProblem(
                 "baracuda-kernels-sys dense GEMM facade reported an invalid problem",
             )),
-            // The facade refuses to CREATE a cuBLAS handle while the stream is capturing (it killed the process with an access violation
-            // inside the driver): there is no pooled handle for this context.
+            // The facade refuses to CREATE a cuBLAS handle while the stream is capturing (creating one allocates device memory, which a
+            // capture does not allow): there is no pooled handle for this context.
             3 => Err(Error::Unsupported(
                 "baracuda-kernels::DenseGemmPlan: no cuBLAS handle is pooled for this context and the stream is capturing; creating one                  inside a capture is unsafe. Run one eager GEMM on the context, or call baracuda_kernels::gemm::warm_dense_gemm_handle(),                  BEFORE beginning the capture (a context past the pool's slots can never be captured through this plan)",
             )),

@@ -140,8 +140,7 @@
 //!
 //! ## Stream capture
 //!
-//! A GEMM on a stream that is capturing needs a POOLED handle: creating one allocates device memory, which a capture does not allow, and
-//! doing it killed the process with an access violation inside the driver. So a pool miss while capturing returns status `3` (not
+//! A GEMM on a stream that is capturing needs a POOLED handle: creating one allocates device memory, which a capture does not allow. So a pool miss while capturing returns status `3` (not
 //! supported) and creates nothing; a pool hit is captured as before (cuBLAS's own rules: capturable on CUDA 12 provided the handle's
 //! workspace isn't shared with another concurrently-capturing stream). Park a handle before beginning a capture by running one eager GEMM
 //! on the context, or by calling [`gemm_dense_warm_handle`] (which reports `3` when the pool is full: a context past the pool's
@@ -322,9 +321,7 @@ fn current_ctx_key() -> usize {
 /// returns NOT_INITIALIZED; a retry loop used to mask that).
 ///
 /// A pool MISS while `stream` is capturing is refused with [`NOT_SUPPORTED`] instead of creating a handle: `cublasCreate_v2` allocates
-/// device memory (`cuMemAllocPitch`), which a stream capture does not allow, and the process died with an access violation inside the
-/// driver's critical-section chain when it was tried (found through Fuel's llama test: the pool had no handle for the context, so the
-/// first GEMM was captured). A miss is a context whose handle was never parked (no eager GEMM or [`gemm_dense_warm_handle`] yet), a
+/// device memory (`cuMemAllocPitch`), which a stream capture does not allow. A miss is a context whose handle was never parked (no eager GEMM or [`gemm_dense_warm_handle`] yet), a
 /// context past the pool's `POOL_SLOTS` claimed slots (its handle is transient, see [`put_handle`]), or a handle another thread holds.
 unsafe fn take_handle(key: usize, stream: *mut c_void) -> Result<cublasHandle_t, i32> {
     for slot in POOL.iter() {

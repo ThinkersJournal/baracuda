@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The dense-GEMM handle pool has 8 slots and a slot is never released: after 8 distinct contexts every further context takes the slow
-//! create/destroy path, and a GEMM captured on such a context cannot have a pooled handle. This test pins what happens TODAY (the
-//! occupancy counters, the overflow counter, and the typed refusal inside a capture instead of the access violation Fuel's exe hit when
-//! `cublasCreate_v2` ran inside the capture). When a slot is released with its context, the "9th context" assertions flip (pooled, no
-//! overflow): that change is its own red-first test.
+//! create/destroy path, and a GEMM captured on such a context cannot have a pooled handle. This test pins what happens TODAY: the
+//! occupancy counters, the overflow counter, and the typed refusal of a GEMM captured on a ninth context. When a destroyed context's slot
+//! is released, the "ninth context" assertions flip (pooled, no overflow): that change is its own test.
 //!
 //! The ONLY test in its process (the pool is process-global). Run through `gpu-run`:
-//! `cargo gpu-test -p baracuda-kernels --features device-tests --test gemm_dense_pool_exhaustion -- --nocapture`.
+//! `cargo gpu-test -p baracuda-kernels --features device-tests --test gemm_dense_pool_slots -- --nocapture`.
 #![cfg(feature = "device-tests")]
 
 use baracuda_driver::{CaptureMode, Context, Device, DeviceBuffer, Stream, init};
@@ -66,7 +65,7 @@ fn one_context_one_gemm() -> (Context, Stream) {
 }
 
 #[test]
-fn nine_contexts_overflow_the_pool_and_a_capture_on_the_ninth_is_refused_not_a_crash() {
+fn a_capture_on_a_context_past_the_pool_slots_is_refused_with_a_typed_error() {
     init().expect("driver init");
     let slots = dense_gemm_pool_slots();
     assert_eq!(slots, 8, "the pool size this test is written against");
