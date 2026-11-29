@@ -14153,10 +14153,10 @@ got:
             base_offsets: &[],
             out_base_offset: unpopped::ir::BaseOffset::Zero,
         };
-        let err = Cuda
-            .lower(&plan)
-            .err()
-            .expect("an integer-only op at F32 is refused, not lowered");
+        let err = match Cuda.lower(&plan) {
+            Err(e) => e,
+            Ok(_) => panic!("an integer-only op at F32 is refused, not lowered"),
+        };
         let text = format!("{err:?}");
         assert!(
             text.contains("BitAnd") && text.contains("F32"),
