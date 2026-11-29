@@ -1,3 +1,3 @@
-kind: `Stream::capture` + facade calls now return `Error::Unsupported` instead of faulting
+kind: facade calls made inside `Stream::capture` with no pooled handle now return `Error::Unsupported`
 ---
-`Stream::capture` + facade calls now return `Error::Unsupported` instead of faulting; versions first affected: per the table (filled in when it is measured). The dense GEMM facade returns status `3` (not supported) and creates no handle when its stream is capturing and the context has no pooled cuBLAS handle; `DenseGemmPlan::run` maps it to `Error::Unsupported` naming the remedy (park a handle before beginning the capture). New: `warm_dense_gemm_handle()` (parks a cuBLAS handle for the current context) and the read-only `dense_gemm_pool_slots()`, `dense_gemm_pool_slots_claimed()` and `dense_gemm_pool_overflows()`. Tests (device, through `gpu-run`): `gemm_dense_cold_capture`, `gemm_dense_pool_slots`, `gemm_dense_pool_threshold`.
+Facade calls made inside `Stream::capture` with no pooled handle now return `Error::Unsupported`.
