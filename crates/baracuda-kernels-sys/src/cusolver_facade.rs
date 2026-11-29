@@ -164,6 +164,9 @@ impl Drop for Handle {
 /// `INTERNAL`).
 #[inline]
 unsafe fn setup_handle(g: &mut Handle, stream: *mut c_void) -> i32 {
+    if crate::capture_guard::stream_is_capturing(stream) {
+        return crate::capture_guard::NOT_SUPPORTED;
+    }
     match crate::handle_init::create_cusolver_dn() {
         Ok(h) => g.h = h,
         Err(_) => return INTERNAL,

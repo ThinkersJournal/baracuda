@@ -118,6 +118,9 @@ impl Drop for Generator {
 /// stream. Returns a status code (`OK` / `INTERNAL`).
 #[inline]
 unsafe fn setup_generator(g: &mut Generator, seed: u64, stream: *mut c_void) -> i32 {
+    if crate::capture_guard::stream_is_capturing(stream) {
+        return crate::capture_guard::NOT_SUPPORTED;
+    }
     let s = unsafe { curandCreateGenerator(&mut g.g as *mut _, CURAND_RNG_PSEUDO_DEFAULT) };
     if s != 0 {
         return INTERNAL;

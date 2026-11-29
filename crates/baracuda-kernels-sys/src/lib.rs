@@ -76464,6 +76464,7 @@ pub use cutlass_reexport::*;
 // on this crate's link line. See module docs for the pooled-handle
 // lifecycle (deliberate deviation from the transient-handle facade
 // convention: GEMM is too hot for per-call create/destroy).
+mod capture_guard;
 mod gemm_dense_cublas_facade;
 pub use gemm_dense_cublas_facade::*;
 
