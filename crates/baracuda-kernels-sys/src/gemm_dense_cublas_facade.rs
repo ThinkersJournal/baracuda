@@ -140,12 +140,13 @@
 //!
 //! ## Stream capture
 //!
-//! No capture-mode special-casing at this layer: behavior under
-//! `cudaStreamBeginCapture` follows cuBLAS's own rules (capturable on
-//! CUDA 12 provided the handle's workspace isn't shared with another
-//! concurrently-capturing stream). Callers that need a
-//! capture-guaranteed path should drive the CUTLASS `GemmPlan`, which
-//! auto-falls-back under capture.
+//! A GEMM on a stream that is capturing needs a POOLED handle: creating one allocates device memory, which a capture does not allow, and
+//! doing it killed the process with an access violation inside the driver. So a pool miss while capturing returns status `3` (not
+//! supported) and creates nothing; a pool hit is captured as before (cuBLAS's own rules: capturable on CUDA 12 provided the handle's
+//! workspace isn't shared with another concurrently-capturing stream). Park a handle before beginning a capture by running one eager GEMM
+//! on the context, or by calling [`gemm_dense_warm_handle`] (which reports `3` when the pool is full: a context past the pool's
+//! `POOL_SLOTS` claimed slots never has a pooled handle, so its GEMM cannot be captured through this facade). Callers that need a
+//! capture-guaranteed path should drive the CUTLASS `GemmPlan`, which auto-falls-back under capture.
 //!
 //! ## Workspace
 //!
@@ -158,13 +159,13 @@
 //!
 //! Same convention as the rest of `baracuda-kernels-sys`: `0` success,
 //! `2` invalid problem (bad extents / layout tag / leading dims /
-//! strides / null pointers), `5` internal cuBLAS error. Empty problems
+//! strides / null pointers), `3` not supported (a handle would have to be created inside a stream capture), `5` internal cuBLAS error. Empty problems
 //! (`m == 0 || n == 0 || batch == 0`) return `0` without launching.
 //! `k == 0` IS launched (BLAS semantics: `D = β · D`).
 
 use core::ffi::c_void;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 
 use super::{
     CUBLAS_COMPUTE_32F, CUBLAS_COMPUTE_64F, CUBLAS_GEMM_DEFAULT, CUBLAS_OP_N, CUBLAS_OP_T,
@@ -182,6 +183,9 @@ unsafe extern "C" {
     /// `cuCtxGetId` (CUDA 12.0+): a process-unique 64-bit id that is never reused after the
     /// context is destroyed, unlike the context's address.
     fn cuCtxGetId(ctx: *mut c_void, id: *mut u64) -> i32;
+
+    /// `cuStreamIsCapturing`: the stream's capture status (`0` none, `1` active, `2` invalidated).
+    fn cuStreamIsCapturing(stream: *mut c_void, status: *mut i32) -> i32;
 }
 
 // =============================================================================
@@ -228,6 +232,8 @@ fn math_mode_for(data_type: i32) -> i32 {
 
 const OK: i32 = 0;
 const INVALID: i32 = 2;
+/// "Not supported": here, a handle would have to be created while the stream is capturing (see [`take_handle`]).
+const NOT_SUPPORTED: i32 = 3;
 const INTERNAL: i32 = 5;
 
 // =============================================================================
@@ -266,6 +272,29 @@ static POOL: [Slot; POOL_SLOTS] = [const {
     }
 }; POOL_SLOTS];
 
+/// How many times a handle could not be parked because every slot was claimed by another context (see [`put_handle`]): each is one wasted
+/// `cublasCreate`/`cublasDestroy` pair, the slow path the module docs describe.
+static POOL_OVERFLOWS: AtomicU64 = AtomicU64::new(0);
+
+/// How many `(context, handle)` pairs the pool can hold (a constant of this build).
+pub fn gemm_dense_pool_slots() -> usize {
+    POOL_SLOTS
+}
+
+/// Read-only: how many pool slots are claimed by a context so far (at most [`gemm_dense_pool_slots`]). A slot is never released, so after
+/// this reaches the pool size every further context takes the slow create/destroy path.
+pub fn gemm_dense_pool_slots_claimed() -> usize {
+    POOL.iter()
+        .filter(|s| s.ctx.load(Ordering::Acquire) != 0)
+        .count()
+}
+
+/// Read-only: the number of GEMM calls (and warm-ups) that created a handle which the pool could not keep, since the process started: the
+/// measure of how often the pool-full slow path ran.
+pub fn gemm_dense_pool_overflows() -> u64 {
+    POOL_OVERFLOWS.load(Ordering::Relaxed)
+}
+
 /// Cache key for the calling thread's current CUDA context. Null /
 /// no-context maps to `usize::MAX` so it can't collide with the
 /// `0 == unclaimed` slot sentinel.
@@ -291,7 +320,13 @@ fn current_ctx_key() -> usize {
 /// Creation goes through [`crate::handle_init`], which serialises it with every
 /// other cuBLAS/cuSOLVER handle creation in the process (concurrent creation
 /// returns NOT_INITIALIZED; a retry loop used to mask that).
-unsafe fn take_handle(key: usize) -> Result<cublasHandle_t, i32> {
+///
+/// A pool MISS while `stream` is capturing is refused with [`NOT_SUPPORTED`] instead of creating a handle: `cublasCreate_v2` allocates
+/// device memory (`cuMemAllocPitch`), which a stream capture does not allow, and the process died with an access violation inside the
+/// driver's critical-section chain when it was tried (found through Fuel's llama test: the pool had no handle for the context, so the
+/// first GEMM was captured). A miss is a context whose handle was never parked (no eager GEMM or [`gemm_dense_warm_handle`] yet), a
+/// context past the pool's `POOL_SLOTS` claimed slots (its handle is transient, see [`put_handle`]), or a handle another thread holds.
+unsafe fn take_handle(key: usize, stream: *mut c_void) -> Result<cublasHandle_t, i32> {
     for slot in POOL.iter() {
         if slot.ctx.load(Ordering::Acquire) == key {
             let h = slot.handle.swap(ptr::null_mut(), Ordering::AcqRel);
@@ -300,7 +335,48 @@ unsafe fn take_handle(key: usize) -> Result<cublasHandle_t, i32> {
             }
         }
     }
+    if stream_is_capturing(stream) {
+        return Err(NOT_SUPPORTED);
+    }
     crate::handle_init::create_cublas().map_err(|_| INTERNAL)
+}
+
+/// Whether `stream` is capturing (active or invalidated). A failed query is "not capturing": the old behaviour.
+fn stream_is_capturing(stream: *mut c_void) -> bool {
+    let mut status: i32 = 0;
+    let st = unsafe { cuStreamIsCapturing(stream, &mut status as *mut _) };
+    st == 0 && status != 0
+}
+
+/// Create a cuBLAS handle for the calling thread's current context and park it in the pool, so a later GEMM on that context that runs
+/// inside a stream capture finds one (an eager GEMM does the same as a side effect). Call it BEFORE beginning a capture.
+///
+/// Returns `0` on success, `2` if there is no usable context, `3` if the pool cannot hold the handle (all `POOL_SLOTS` slots are claimed by
+/// other contexts: a GEMM on this context takes the transient create/destroy path, which a capture refuses), `5` if cuBLAS could not
+/// create a handle.
+pub fn gemm_dense_warm_handle() -> i32 {
+    let key = current_ctx_key();
+    let h = match crate::handle_init::create_cublas() {
+        Ok(h) => h,
+        Err(_) => return INTERNAL,
+    };
+    // As in `gemm_dense_run_impl`: creation binds the primary context on a thread that had none.
+    let key = if key == usize::MAX {
+        current_ctx_key()
+    } else {
+        key
+    };
+    if key == usize::MAX {
+        unsafe {
+            let _ = cublasDestroy_v2(h);
+        }
+        return INVALID;
+    }
+    if unsafe { put_handle(key, h) } {
+        OK
+    } else {
+        NOT_SUPPORTED
+    }
 }
 
 /// Return a handle to the pool, or destroy it if no slot is available.
@@ -311,12 +387,12 @@ unsafe fn take_handle(key: usize) -> Result<cublasHandle_t, i32> {
 /// reviving a handle across contexts. Callers re-query the key after
 /// handle creation (see `gemm_dense_run_impl`); if it is still
 /// `usize::MAX` the handle is treated as transient and destroyed.
-unsafe fn put_handle(key: usize, h: cublasHandle_t) {
+unsafe fn put_handle(key: usize, h: cublasHandle_t) -> bool {
     if key == usize::MAX {
         unsafe {
             let _ = cublasDestroy_v2(h);
         }
-        return;
+        return false;
     }
     // Pass 1: a slot already claimed for this context with no parked
     // handle.
@@ -327,7 +403,7 @@ unsafe fn put_handle(key: usize, h: cublasHandle_t) {
                 .compare_exchange(ptr::null_mut(), h, Ordering::AcqRel, Ordering::Relaxed)
                 .is_ok()
         {
-            return;
+            return true;
         }
     }
     // Pass 2: claim a fresh slot. The handle CAS (not a plain store)
@@ -344,7 +420,7 @@ unsafe fn put_handle(key: usize, h: cublasHandle_t) {
                 .compare_exchange(ptr::null_mut(), h, Ordering::AcqRel, Ordering::Relaxed)
                 .is_ok()
             {
-                return;
+                return true;
             }
             break;
         }
@@ -353,9 +429,11 @@ unsafe fn put_handle(key: usize, h: cublasHandle_t) {
     // effectively transient. Destroy is the slow path (device sync
     // inside cuBLAS's cudaFree) but only happens under > POOL_SLOTS
     // concurrent callers per context.
+    POOL_OVERFLOWS.fetch_add(1, Ordering::Relaxed);
     unsafe {
         let _ = cublasDestroy_v2(h);
     }
+    false
 }
 
 // =============================================================================
@@ -457,7 +535,7 @@ unsafe fn gemm_dense_run_impl(
     };
 
     let key = current_ctx_key();
-    let handle = match unsafe { take_handle(key) } {
+    let handle = match unsafe { take_handle(key, stream) } {
         Ok(h) => h,
         Err(e) => return e,
     };

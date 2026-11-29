@@ -47,7 +47,10 @@ pub mod int4_awq;
 pub mod int4_marlin;
 
 pub use bin_gemm::{BinGemmArgs, BinGemmDescriptor, BinGemmPlan};
-pub use dense_gemm::{DenseGemmArgs, DenseGemmDescriptor, DenseGemmLayout, DenseGemmPlan};
+pub use dense_gemm::{
+    DenseGemmArgs, DenseGemmDescriptor, DenseGemmLayout, DenseGemmPlan, dense_gemm_pool_overflows,
+    dense_gemm_pool_slots, dense_gemm_pool_slots_claimed, warm_dense_gemm_handle,
+};
 pub use fp8_gemm::{Fp8GemmArgs, Fp8GemmDescriptor, Fp8GemmPlan};
 pub use gemv_dense::{GemvDenseArgs, GemvDenseDescriptor, GemvDensePlan};
 pub use int_gemm::{IntGemmArgs, IntGemmDescriptor, IntGemmPlan};
