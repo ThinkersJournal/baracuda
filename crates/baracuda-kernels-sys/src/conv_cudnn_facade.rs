@@ -225,6 +225,9 @@ impl Drop for ConvDescGuard {
 
 /// Allocate handle + bind stream. Returns `INTERNAL` on cuDNN failure.
 fn setup_handle(g: &mut ConvDescGuard, stream: *mut c_void) -> i32 {
+    if crate::capture_guard::stream_is_capturing(stream) {
+        return crate::capture_guard::NOT_SUPPORTED;
+    }
     let s = unsafe { cudnnCreate(&mut g.handle as *mut _) };
     if s != 0 {
         return INTERNAL;

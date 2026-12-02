@@ -95,6 +95,8 @@ use super::{
 const OK: i32 = 0;
 const INVALID: i32 = 2;
 const INTERNAL: i32 = 5;
+/// A plan would have to be created while the stream is capturing: see `capture_guard`.
+const NOT_SUPPORTED: i32 = crate::capture_guard::NOT_SUPPORTED;
 
 #[inline]
 fn map_cufft(status: i32) -> i32 {
@@ -192,6 +194,9 @@ macro_rules! fft_1d_pair {
                 return INVALID;
             }
             let mut plan = CufftPlan::new();
+            if crate::capture_guard::stream_is_capturing(stream) {
+                return NOT_SUPPORTED;
+            }
             let st = unsafe { cufftPlan1d(&mut plan.h as *mut _, n, $cufft_type, batch) };
             if st != 0 {
                 return INTERNAL;
@@ -285,6 +290,9 @@ macro_rules! rfft_1d {
                 return INVALID;
             }
             let mut plan = CufftPlan::new();
+            if crate::capture_guard::stream_is_capturing(stream) {
+                return NOT_SUPPORTED;
+            }
             let st = unsafe { cufftPlan1d(&mut plan.h as *mut _, n, $cufft_type, batch) };
             if st != 0 {
                 return INTERNAL;
@@ -362,6 +370,9 @@ macro_rules! irfft_1d {
                 return INVALID;
             }
             let mut plan = CufftPlan::new();
+            if crate::capture_guard::stream_is_capturing(stream) {
+                return NOT_SUPPORTED;
+            }
             let st = unsafe { cufftPlan1d(&mut plan.h as *mut _, n, $cufft_type, batch) };
             if st != 0 {
                 return INTERNAL;
@@ -487,6 +498,9 @@ macro_rules! fft_nd_pair {
                 total = total.saturating_mul(d as i64);
             }
             let dist = total as i32;
+            if crate::capture_guard::stream_is_capturing(stream) {
+                return NOT_SUPPORTED;
+            }
             let mut plan = CufftPlan::new();
             let st = unsafe {
                 cufftPlanMany(
@@ -631,6 +645,9 @@ macro_rules! rfft_nd {
             }
             let real_dist = real_numel as i32;
             let complex_dist = complex_numel as i32;
+            if crate::capture_guard::stream_is_capturing(stream) {
+                return NOT_SUPPORTED;
+            }
             let mut plan = CufftPlan::new();
             let st = unsafe {
                 cufftPlanMany(
@@ -753,6 +770,9 @@ macro_rules! irfft_nd {
             }
             let real_dist = real_numel as i32;
             let complex_dist = complex_numel as i32;
+            if crate::capture_guard::stream_is_capturing(stream) {
+                return NOT_SUPPORTED;
+            }
             let mut plan = CufftPlan::new();
             let st = unsafe {
                 cufftPlanMany(

@@ -255,7 +255,7 @@ impl<T: Element, const N: usize> PReluPlan<T, N> {
                 "baracuda-kernels-sys reported unsupported configuration",
             )),
             4 => Err(Error::WorkspaceTooSmall { needed: 0, got: 0 }),
-            n => Err(Error::KernelInternal(n)),
+            n => Err(Error::from_kernel_status(n)),
         }
     }
 }

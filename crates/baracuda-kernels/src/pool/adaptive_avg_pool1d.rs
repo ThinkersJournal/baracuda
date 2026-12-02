@@ -645,6 +645,6 @@ pub(crate) fn map_status(code: i32) -> Result<()> {
             "baracuda-kernels-sys reported unsupported configuration (adaptive pool)",
         )),
         4 => Err(Error::WorkspaceTooSmall { needed: 0, got: 0 }),
-        n => Err(Error::KernelInternal(n)),
+        n => Err(Error::from_kernel_status(n)),
     }
 }

@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.246 - 2026-12-02
+
+Facade calls into cuDNN (convolution, pooling), cuSOLVER, cuRAND and cuFFT made inside `Stream::capture` with no handle or plan yet created now return `Error::Unsupported`; create the handle or plan before beginning the capture. The typed plans report this through their existing status-3 arm, with its generic "unsupported configuration" message. New `Error::from_kernel_status` maps status 3 to `Error::Unsupported` with a message naming the remedy; the plan sites call it only in their catch-all arm, so that message does not yet reach a plan caller.
+
 ## 0.1.0-alpha.245 - 2026-12-02
 
 The dense GEMM handle pool now gives a slot back when its context is dropped (the pool has 8 slots), so a process that creates and drops many contexts no longer falls onto the slow create/destroy path after the eighth. New read-only `baracuda_kernels::gemm::dense_gemm_pool_reclaimed()`. Contexts destroyed any other way keep their slot, as before.

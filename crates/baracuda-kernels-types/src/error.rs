@@ -84,6 +84,25 @@ pub enum Error {
     Driver(#[from] baracuda_driver::Error),
 }
 
+impl Error {
+    /// The typed error for a non-zero status returned by a `baracuda-kernels-sys` facade that no plan-specific arm handled.
+    ///
+    /// Status `3` is the crate-level "not supported". The facades that create a vendor handle or plan per call (dense GEMM pool miss, cuDNN
+    /// conv and pool, cuSOLVER, cuRAND, cuFFT) return it, and create nothing, when their stream is capturing (creating the handle would
+    /// allocate device memory inside the capture), so it maps to [`Error::Unsupported`] naming the remedy; any other status stays
+    /// [`Error::KernelInternal`].
+    #[must_use]
+    pub fn from_kernel_status(status: i32) -> Self {
+        if status == 3 {
+            Self::Unsupported(
+                "the kernel facade reported status 3 (not supported): if the stream is capturing, create the handle/plan before beginning the capture                  (a facade refuses to create one inside a capture); otherwise this kernel does not implement the requested shape",
+            )
+        } else {
+            Self::KernelInternal(status)
+        }
+    }
+}
+
 /// Name of a CUDA runtime `cudaError_t` that `cudaFuncSetAttribute` (the call behind a `1000 + n`
 /// kernel status) can return. A deliberately small table, kept in this crate because it must not
 /// depend on `baracuda-cuda-sys` (the full table is `cudaError_t::name` there); unknown codes
@@ -154,5 +173,20 @@ mod kernel_status_tests {
             Error::KernelInternal(1000).to_string(),
             "baracuda-cutlass: kernel internal error (status code 1000)"
         );
+    }
+    #[test]
+    fn status_3_maps_to_unsupported_naming_the_capture_remedy_and_others_stay_internal() {
+        match Error::from_kernel_status(3) {
+            Error::Unsupported(why) => {
+                assert!(why.contains("before beginning the capture"), "{why}");
+            }
+            other => panic!("status 3 must be Unsupported, got {other:?}"),
+        }
+        for n in [1, 2, 4, 5, 700, 1035, -1] {
+            assert!(
+                matches!(Error::from_kernel_status(n), Error::KernelInternal(m) if m == n),
+                "status {n} must stay KernelInternal"
+            );
+        }
     }
 }

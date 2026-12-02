@@ -235,6 +235,9 @@ unsafe fn setup_2d(
     ph: i32,
     pw: i32,
 ) -> i32 {
+    if crate::capture_guard::stream_is_capturing(stream) {
+        return crate::capture_guard::NOT_SUPPORTED;
+    }
     let s = unsafe { cudnnCreate(&mut res.handle as *mut _) };
     if s != 0 {
         return 5;
@@ -318,6 +321,9 @@ unsafe fn setup_nd(
     padding: &[i32],
     stride: &[i32],
 ) -> i32 {
+    if crate::capture_guard::stream_is_capturing(stream) {
+        return crate::capture_guard::NOT_SUPPORTED;
+    }
     let s = unsafe { cudnnCreate(&mut res.handle as *mut _) };
     if s != 0 {
         return 5;
