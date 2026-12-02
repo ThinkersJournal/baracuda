@@ -42,11 +42,15 @@ pub(crate) fn out_dim(in_dim: i32, pad: i32, window: i32, stride: i32) -> i32 {
 
 /// Create a cuDNN handle on first call. Idempotent — returns the cached
 /// handle on subsequent calls.
-pub(crate) fn ensure_handle(handle: &Cell<cudnnHandle_t>) -> Result<cudnnHandle_t> {
+pub(crate) fn ensure_handle(
+    handle: &Cell<cudnnHandle_t>,
+    stream: &Stream,
+) -> Result<cudnnHandle_t> {
     let h = handle.get();
     if !h.is_null() {
         return Ok(h);
     }
+    crate::capture_guard::refuse_create_in_capture(stream)?;
     let mut new_h: cudnnHandle_t = core::ptr::null_mut();
     let status = unsafe { cudnnCreate(&mut new_h as *mut _) };
     if status != 0 {

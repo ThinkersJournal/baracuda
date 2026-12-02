@@ -172,11 +172,12 @@ impl<T: Element> RfftPlan<T> {
         0
     }
 
-    fn ensure_handle(&self) -> Result<cufftHandle> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cufftHandle> {
         let h = self.handle.get();
         if h != HANDLE_UNINIT {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let fft_type = match T::KIND {
             ElementKind::F32 => CUFFT_R2C,
             ElementKind::F64 => CUFFT_D2Z,
@@ -250,7 +251,7 @@ impl RfftPlan<f32> {
             return Ok(());
         }
 
-        let handle = self.ensure_handle()?;
+        let handle = self.ensure_handle(stream)?;
         self.bind_stream(handle, stream)?;
 
         let idata = args.x.data().as_raw().0 as *mut f32;
@@ -305,7 +306,7 @@ impl RfftPlan<f64> {
             return Ok(());
         }
 
-        let handle = self.ensure_handle()?;
+        let handle = self.ensure_handle(stream)?;
         self.bind_stream(handle, stream)?;
 
         let idata = args.x.data().as_raw().0 as *mut f64;
@@ -469,11 +470,12 @@ impl<T: Element> IrfftPlan<T> {
         0
     }
 
-    fn ensure_handle(&self) -> Result<cufftHandle> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cufftHandle> {
         let h = self.handle.get();
         if h != HANDLE_UNINIT {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let fft_type = match T::KIND {
             ElementKind::F32 => CUFFT_C2R,
             ElementKind::F64 => CUFFT_Z2D,
@@ -548,7 +550,7 @@ impl IrfftPlan<f32> {
             return Ok(());
         }
 
-        let handle = self.ensure_handle()?;
+        let handle = self.ensure_handle(stream)?;
         self.bind_stream(handle, stream)?;
 
         let idata = args.x.data().as_raw().0 as *mut cufftComplex;
@@ -617,7 +619,7 @@ impl IrfftPlan<f64> {
             return Ok(());
         }
 
-        let handle = self.ensure_handle()?;
+        let handle = self.ensure_handle(stream)?;
         self.bind_stream(handle, stream)?;
 
         let idata = args.x.data().as_raw().0 as *mut cufftDoubleComplex;

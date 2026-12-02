@@ -220,11 +220,12 @@ impl<T: Element> FftNdPlan<T> {
         0
     }
 
-    fn ensure_handle(&self) -> Result<cufftHandle> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cufftHandle> {
         let h = self.handle.get();
         if h != HANDLE_UNINIT {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let fft_type = match T::KIND {
             ElementKind::Complex64 => CUFFT_C2C,
             ElementKind::Complex128 => CUFFT_Z2Z,
@@ -301,7 +302,7 @@ impl FftNdPlan<Complex64> {
         if total == 0 {
             return Ok(());
         }
-        let handle = self.ensure_handle()?;
+        let handle = self.ensure_handle(stream)?;
         self.bind_stream(handle, stream)?;
         let direction = if self.desc.inverse {
             CUFFT_INVERSE
@@ -349,7 +350,7 @@ impl FftNdPlan<Complex128> {
         if total == 0 {
             return Ok(());
         }
-        let handle = self.ensure_handle()?;
+        let handle = self.ensure_handle(stream)?;
         self.bind_stream(handle, stream)?;
         let direction = if self.desc.inverse {
             CUFFT_INVERSE

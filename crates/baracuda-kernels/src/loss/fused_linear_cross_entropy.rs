@@ -297,11 +297,12 @@ impl<T: Element> FusedLinearCrossEntropyPlan<T> {
         logits_bytes + loss_bytes + 8 // 8 = sizeof(i64) for count
     }
 
-    fn ensure_handle(&self) -> Result<cublasHandle_t> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cublasHandle_t> {
         let h = self.handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let handle = crate::linalg::handle_init::create_cublas_handle()?;
         self.handle.set(handle);
         Ok(handle)
@@ -436,7 +437,7 @@ impl<T: Element> FusedLinearCrossEntropyPlan<T> {
         };
 
         // ---- cuBLAS handle bound to the stream -------------------------
-        let handle = self.ensure_handle()?;
+        let handle = self.ensure_handle(stream)?;
         self.bind_stream(handle, stream)?;
 
         // ---- Chunked outer loop ---------------------------------------

@@ -365,7 +365,7 @@ impl<T: Element> Conv3dPlan<T> {
 
     /// Materialize handle / descriptors and query FW workspace size.
     pub fn query_fw_workspace_size(&self, stream: &Stream) -> Result<usize> {
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
         let mut bytes: usize = 0;
@@ -390,7 +390,7 @@ impl<T: Element> Conv3dPlan<T> {
     /// Materialize handle / descriptors and query BW-data workspace
     /// size.
     pub fn query_bw_data_workspace_size(&self, stream: &Stream) -> Result<usize> {
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
         let mut bytes: usize = 0;
@@ -415,7 +415,7 @@ impl<T: Element> Conv3dPlan<T> {
     /// Materialize handle / descriptors and query BW-filter workspace
     /// size.
     pub fn query_bw_filter_workspace_size(&self, stream: &Stream) -> Result<usize> {
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
         let mut bytes: usize = 0;
@@ -445,7 +445,7 @@ impl<T: Element> Conv3dPlan<T> {
         args: Conv3dArgs<'_, T>,
     ) -> Result<()> {
         self.check_fw_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
 
@@ -511,7 +511,7 @@ impl<T: Element> Conv3dPlan<T> {
         args: Conv3dBwArgs<'_, T>,
     ) -> Result<()> {
         self.check_bw_data_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
 
@@ -577,7 +577,7 @@ impl<T: Element> Conv3dPlan<T> {
         args: Conv3dDwArgs<'_, T>,
     ) -> Result<()> {
         self.check_dw_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
 
@@ -639,11 +639,12 @@ impl<T: Element> Conv3dPlan<T> {
     // Internal: lazy handle + descriptors
     // ------------------------------------------------------------------
 
-    fn ensure_handle(&self) -> Result<cudnnHandle_t> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cudnnHandle_t> {
         let h = self.handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let mut handle: cudnnHandle_t = core::ptr::null_mut();
         let status = unsafe { cudnnCreate(&mut handle as *mut _) };
         if status != 0 {

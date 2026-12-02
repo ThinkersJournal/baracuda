@@ -484,7 +484,7 @@ impl<T: Element> Conv2dPlan<T> {
     /// the FW workspace size. Caches the result. Returns the same value
     /// as [`Self::workspace_size_fw`] would after a `run_fw`.
     pub fn query_fw_workspace_size(&self, stream: &Stream) -> Result<usize> {
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
         let algo = self.resolve_fw_algo(h);
@@ -510,7 +510,7 @@ impl<T: Element> Conv2dPlan<T> {
     /// Materialize handle / descriptors and query the BW-data workspace
     /// size. Caches the result.
     pub fn query_bw_data_workspace_size(&self, stream: &Stream) -> Result<usize> {
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
         let mut bytes: usize = 0;
@@ -535,7 +535,7 @@ impl<T: Element> Conv2dPlan<T> {
     /// Materialize handle / descriptors and query the BW-filter
     /// workspace size. Caches the result.
     pub fn query_bw_filter_workspace_size(&self, stream: &Stream) -> Result<usize> {
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
         let mut bytes: usize = 0;
@@ -566,7 +566,7 @@ impl<T: Element> Conv2dPlan<T> {
         args: Conv2dArgs<'_, T>,
     ) -> Result<()> {
         self.check_fw_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
 
@@ -636,7 +636,7 @@ impl<T: Element> Conv2dPlan<T> {
         args: Conv2dBwArgs<'_, T>,
     ) -> Result<()> {
         self.check_bw_data_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
 
@@ -702,7 +702,7 @@ impl<T: Element> Conv2dPlan<T> {
         args: Conv2dDwArgs<'_, T>,
     ) -> Result<()> {
         self.check_dw_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
 
@@ -764,11 +764,12 @@ impl<T: Element> Conv2dPlan<T> {
     // Internal: lazy handle + descriptors
     // ------------------------------------------------------------------
 
-    fn ensure_handle(&self) -> Result<cudnnHandle_t> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cudnnHandle_t> {
         let h = self.handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let mut handle: cudnnHandle_t = core::ptr::null_mut();
         let status = unsafe { cudnnCreate(&mut handle as *mut _) };
         if status != 0 {

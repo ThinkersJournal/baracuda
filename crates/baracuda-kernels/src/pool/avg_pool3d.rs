@@ -96,7 +96,7 @@ impl<T: Element> AvgPool3dPlan<T> {
         args: Pool3dFwArgs<'_, T>,
     ) -> Result<()> {
         check_fw_args(&self.desc, &args)?;
-        let h = ensure_handle(&self.handle)?;
+        let h = ensure_handle(&self.handle, stream)?;
         bind_stream(h, stream)?;
         self.ensure_descs()?;
         run_fw_nd::<T>(
@@ -117,7 +117,7 @@ impl<T: Element> AvgPool3dPlan<T> {
         args: Pool3dBwArgs<'_, T>,
     ) -> Result<()> {
         check_bw_args(&self.desc, &args)?;
-        let h = ensure_handle(&self.handle)?;
+        let h = ensure_handle(&self.handle, stream)?;
         bind_stream(h, stream)?;
         self.ensure_descs()?;
         run_bw_nd::<T>(

@@ -251,7 +251,7 @@ impl<T: Element> CtcLossCudnnPlan<T> {
         input_lengths: &[i32],
     ) -> Result<usize> {
         self.check_host_arrays(labels, label_lengths, input_lengths)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
         let algo = if self.desc.deterministic {
@@ -293,7 +293,7 @@ impl<T: Element> CtcLossCudnnPlan<T> {
         crate::view_check::check_dense(&args.costs)?;
         crate::view_check::check_dense(&args.grads)?;
         self.check_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
 
@@ -336,11 +336,12 @@ impl<T: Element> CtcLossCudnnPlan<T> {
     // Internal: lazy handle + descriptors
     // ------------------------------------------------------------------
 
-    fn ensure_handle(&self) -> Result<cudnnHandle_t> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cudnnHandle_t> {
         let h = self.handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         // Retry under transient cuDNN init failure. When many test
         // processes start in parallel (cargo test --workspace launches
         // dozens of binaries concurrently), `cudnnCreate` intermittently

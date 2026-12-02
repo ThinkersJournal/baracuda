@@ -218,11 +218,12 @@ impl<T: Element, const N: usize> RandomPlan<T, N> {
     }
 
     /// Internal — lazily create + seed the cuRAND generator. Idempotent.
-    fn ensure_generator(&self) -> Result<curandGenerator_t> {
+    fn ensure_generator(&self, stream: &Stream) -> Result<curandGenerator_t> {
         let g = self.generator.get();
         if !g.is_null() {
             return Ok(g);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let mut handle: curandGenerator_t = core::ptr::null_mut();
         // CURAND_RNG_PSEUDO_DEFAULT == 100 (XORWOW).
         let status = unsafe { curandCreateGenerator(&mut handle as *mut _, 100) };
@@ -296,7 +297,7 @@ impl<const N: usize> RandomPlan<f32, N> {
         if numel == 0 {
             return Ok(());
         }
-        let gen_handle = self.ensure_generator()?;
+        let gen_handle = self.ensure_generator(stream)?;
         self.bind_stream(gen_handle, stream)?;
         let ptr = args.y.data().as_raw().0 as *mut f32;
         let n = numel as usize;
@@ -361,7 +362,7 @@ impl<const N: usize> RandomPlan<f64, N> {
         if numel == 0 {
             return Ok(());
         }
-        let gen_handle = self.ensure_generator()?;
+        let gen_handle = self.ensure_generator(stream)?;
         self.bind_stream(gen_handle, stream)?;
         let ptr = args.y.data().as_raw().0 as *mut f64;
         let n = numel as usize;
@@ -437,7 +438,7 @@ impl<const N: usize> RandomPlan<Bool, N> {
             }
         };
 
-        let gen_handle = self.ensure_generator()?;
+        let gen_handle = self.ensure_generator(stream)?;
         self.bind_stream(gen_handle, stream)?;
 
         let rand_ptr = ws_ptr as *mut f32;

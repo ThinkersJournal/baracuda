@@ -139,7 +139,7 @@ impl<T: Element> AvgPool2dPlan<T> {
         args: Pool2dFwArgs<'_, T>,
     ) -> Result<()> {
         check_fw_args(&self.desc, &args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
         run_fw_inner::<T>(
@@ -160,7 +160,7 @@ impl<T: Element> AvgPool2dPlan<T> {
         args: Pool2dBwArgs<'_, T>,
     ) -> Result<()> {
         check_bw_args(&self.desc, &args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         self.ensure_descriptors()?;
         run_bw_inner::<T>(
@@ -179,11 +179,12 @@ impl<T: Element> AvgPool2dPlan<T> {
     // Internal: lazy handle + descriptors
     // ------------------------------------------------------------------
 
-    fn ensure_handle(&self) -> Result<cudnnHandle_t> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cudnnHandle_t> {
         let h = self.handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let mut handle: cudnnHandle_t = core::ptr::null_mut();
         let status = unsafe { cudnnCreate(&mut handle as *mut _) };
         if status != 0 {

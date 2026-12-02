@@ -195,12 +195,12 @@ impl<T: Element> CholeskyPlan<T> {
     /// Materialize the cuSOLVER handle if necessary and run the
     /// workspace-size query. Returns the same value as
     /// [`Self::workspace_size`] would after a `run`.
-    pub fn query_workspace_size(&self, _stream: &Stream) -> Result<usize> {
+    pub fn query_workspace_size(&self, stream: &Stream) -> Result<usize> {
         if self.desc.batch_size > 1 {
             // Batched APIs do not take a workspace.
             return Ok(0);
         }
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         let n = self.desc.matrix_size;
         let uplo = self.cusolver_uplo();
         let mut lwork: i32 = 0;
@@ -248,11 +248,12 @@ impl<T: Element> CholeskyPlan<T> {
     }
 
     /// Lazily create the cuSOLVER handle. Idempotent.
-    fn ensure_handle(&self) -> Result<cusolverDnHandle_t> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cusolverDnHandle_t> {
         let h = self.handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let handle = super::handle_init::create_cusolver_dn_handle()?;
         self.handle.set(handle);
         Ok(handle)
@@ -318,7 +319,7 @@ impl CholeskyPlan<f32> {
         crate::view_check::check_dense(&args.a)?;
         crate::view_check::check_dense(&args.info)?;
         self.check_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         let n = self.desc.matrix_size;
         let uplo = self.cusolver_uplo();
@@ -405,7 +406,7 @@ impl CholeskyPlan<f64> {
         crate::view_check::check_dense(&args.a)?;
         crate::view_check::check_dense(&args.info)?;
         self.check_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         let n = self.desc.matrix_size;
         let uplo = self.cusolver_uplo();

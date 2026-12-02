@@ -191,11 +191,12 @@ impl<T: Element> FftPlan<T> {
     }
 
     /// Lazily create the cuFFT plan. Idempotent.
-    fn ensure_handle(&self) -> Result<cufftHandle> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cufftHandle> {
         let h = self.handle.get();
         if h != HANDLE_UNINIT {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let fft_type = match T::KIND {
             ElementKind::Complex64 => CUFFT_C2C,
             ElementKind::Complex128 => CUFFT_Z2Z,
@@ -276,7 +277,7 @@ impl FftPlan<Complex64> {
         if numel == 0 {
             return Ok(());
         }
-        let handle = self.ensure_handle()?;
+        let handle = self.ensure_handle(stream)?;
         self.bind_stream(handle, stream)?;
 
         let direction = if self.desc.inverse {
@@ -326,7 +327,7 @@ impl FftPlan<Complex128> {
         if numel == 0 {
             return Ok(());
         }
-        let handle = self.ensure_handle()?;
+        let handle = self.ensure_handle(stream)?;
         self.bind_stream(handle, stream)?;
 
         let direction = if self.desc.inverse {
