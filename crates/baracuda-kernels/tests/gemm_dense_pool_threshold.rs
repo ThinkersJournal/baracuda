@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Places the dense-GEMM handle pool's threshold for a captured GEMM: N throwaway contexts with one eager GEMM each (each destroyed), then a
-//! final context that runs one eager GEMM (the warm pass: it parks a handle when a pool slot is free) and captures the same GEMM. The pool has
-//! 8 slots and a slot is never released, so: `n <= 7` the final context gets a slot (the capture finds a pooled handle and runs); `n >= 8` it
-//! does not (its handle is transient) and the capture is REFUSED with `Error::Unsupported`. Uses only the API that exists before the
-//! refusal was added, so the same source builds against both the old and the new facade (the pre-fix behaviour is recorded in the lane's run
-//! notes, not here).
+//! Places the dense-GEMM handle pool's threshold for a captured GEMM: N contexts kept ALIVE with one eager GEMM each, then a final context
+//! that runs one eager GEMM (the warm pass: it parks a handle when a pool slot is free) and captures the same GEMM. The pool has 8 slots
+//! and a live context holds one, so: `n <= 7` the final context gets a slot (the capture finds a pooled handle and runs); `n >= 8` it
+//! does not (its handle is transient) and the capture is REFUSED with `Error::Unsupported`. (A DROPPED context gives its slot back; that is
+//! `gemm_dense_pool_slots`.)
 //!
 //! `BARACUDA_PRIOR_CTX=<n>` runs one `n` in this process; unset, the test runs n = 7, 8, 9 each in its own child process. It prints the capture
 //! result first.
@@ -109,11 +108,13 @@ fn a_capture_after_n_prior_contexts_is_pooled_below_the_pool_size_and_refused_at
 
 fn run_threshold(prior: usize) {
     init().expect("driver init");
+    // The prior contexts stay ALIVE: a dropped context gives its slot back, so only live ones occupy the pool.
+    let mut live = Vec::new();
     for _ in 0..prior {
         let mut c = fresh();
         gemm(&c.plan, &c.stream, &c.a, &c.b, &mut c.d).expect("prior context eager GEMM");
         c.stream.synchronize().expect("sync");
-        drop(c);
+        live.push(c);
     }
     let mut c = fresh();
     // The warm pass of Fuel's capture_decode: an eager GEMM first (parks a handle when a slot is free).
@@ -128,6 +129,7 @@ fn run_threshold(prior: usize) {
     let r = out.into_inner().expect("the capture closure ran");
     println!("CAPTURE-RESULT: prior={prior} capture={r:?}");
     drop(c.ctx);
+    drop(live);
     if prior < POOL_SLOTS {
         r.expect("with a free pool slot the captured GEMM finds its pooled handle and runs");
     } else {

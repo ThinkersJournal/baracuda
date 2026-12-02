@@ -571,11 +571,17 @@ pub fn dense_gemm_pool_slots() -> usize {
     baracuda_kernels_sys::gemm_dense_pool_slots()
 }
 
-/// Read-only: how many pool slots a context has claimed so far. A slot is never released (see the facade docs), so after this reaches
-/// [`dense_gemm_pool_slots`] every further context takes the slow create/destroy path.
+/// Read-only: how many pool slots a context holds right now. A slot is given back when its context is dropped through
+/// `baracuda_driver::Context`; once this reaches [`dense_gemm_pool_slots`] every further context takes the slow create/destroy path.
 #[must_use]
 pub fn dense_gemm_pool_slots_claimed() -> usize {
     baracuda_kernels_sys::gemm_dense_pool_slots_claimed()
+}
+
+/// Read-only: how many pool slots were given back because their context was destroyed through `baracuda_driver::Context`.
+#[must_use]
+pub fn dense_gemm_pool_reclaimed() -> u64 {
+    baracuda_kernels_sys::gemm_dense_pool_reclaimed()
 }
 
 /// Read-only: how many handles the pool could not keep since the process started (each is a wasted `cublasCreate`/`cublasDestroy`).
