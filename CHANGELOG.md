@@ -18,7 +18,7 @@ at alpha.82.
 
 ## 0.1.0-alpha.246 - 2026-12-02
 
-Facade calls into cuDNN (convolution, pooling), cuSOLVER, cuRAND and cuFFT made inside `Stream::capture` with no handle or plan yet created now return `Error::Unsupported`; create the handle or plan before beginning the capture. New `Error::from_kernel_status` maps the facade's status 3 ("not supported") to `Error::Unsupported` at every plan site that previously reported it as `Error::KernelInternal(3)`.
+Facade calls into cuDNN (convolution, pooling), cuSOLVER, cuRAND and cuFFT made inside `Stream::capture` with no handle or plan yet created now return `Error::Unsupported`; create the handle or plan before beginning the capture. The typed plans report this through their existing status-3 arm, with its generic "unsupported configuration" message. New `Error::from_kernel_status` maps status 3 to `Error::Unsupported` with a message naming the remedy; the plan sites call it only in their catch-all arm, so that message does not yet reach a plan caller.
 
 ## 0.1.0-alpha.245 - 2026-12-02
 
