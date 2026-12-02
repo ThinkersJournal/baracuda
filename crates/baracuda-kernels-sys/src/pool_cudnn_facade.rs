@@ -240,7 +240,7 @@ unsafe fn setup_2d(
     }
     let s = unsafe { cudnnCreate(&mut res.handle as *mut _) };
     if s != 0 {
-        return 5;
+        return crate::capture_guard::create_failed_status(stream);
     }
     let s = unsafe { cudnnSetStream(res.handle, stream) };
     if s != 0 {
@@ -326,7 +326,7 @@ unsafe fn setup_nd(
     }
     let s = unsafe { cudnnCreate(&mut res.handle as *mut _) };
     if s != 0 {
-        return 5;
+        return crate::capture_guard::create_failed_status(stream);
     }
     let s = unsafe { cudnnSetStream(res.handle, stream) };
     if s != 0 {
