@@ -6,7 +6,7 @@
 //! refusal was added, so the same source builds against both the old and the new facade (the pre-fix behaviour is recorded in the lane's run
 //! notes, not here).
 //!
-//! `BARACUDA_PRIOR_CTX=<n>` sets `n`. The only test in its process; run it once per `n` (7, 8, 9) in its own process. It prints the capture
+//! `BARACUDA_PRIOR_CTX=<n>` runs one `n` in this process; unset, the test runs n = 7, 8, 9 each in its own child process. It prints the capture
 //! result first.
 #![cfg(feature = "device-tests")]
 
@@ -77,12 +77,37 @@ fn fresh() -> Ctx {
     }
 }
 
+const TEST_NAME: &str =
+    "a_capture_after_n_prior_contexts_is_pooled_below_the_pool_size_and_refused_at_or_above_it";
+
 #[test]
 fn a_capture_after_n_prior_contexts_is_pooled_below_the_pool_size_and_refused_at_or_above_it() {
-    let prior: usize = std::env::var("BARACUDA_PRIOR_CTX")
-        .expect("set BARACUDA_PRIOR_CTX=<n>")
-        .parse()
-        .expect("BARACUDA_PRIOR_CTX is a number");
+    match std::env::var("BARACUDA_PRIOR_CTX") {
+        Ok(v) => run_threshold(v.parse().expect("BARACUDA_PRIOR_CTX is a number")),
+        // No `n` given (the CI device job): run this same test once per `n` in its own child process, so each `n` starts with a fresh pool.
+        Err(_) => {
+            let exe = std::env::current_exe().expect("current exe");
+            for n in [POOL_SLOTS - 1, POOL_SLOTS, POOL_SLOTS + 1] {
+                let out = std::process::Command::new(&exe)
+                    .args(["--exact", TEST_NAME, "--nocapture", "--test-threads=1"])
+                    .env("BARACUDA_PRIOR_CTX", n.to_string())
+                    .output()
+                    .expect("spawn child");
+                assert!(
+                    out.status.success(),
+                    "prior={n} child failed ({:?})
+{}
+{}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
+    }
+}
+
+fn run_threshold(prior: usize) {
     init().expect("driver init");
     for _ in 0..prior {
         let mut c = fresh();
