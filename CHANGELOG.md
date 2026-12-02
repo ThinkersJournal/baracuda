@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.244 - 2026-12-01
+
+`gemm_dense_pool_threshold` now runs each prior-context count (7, 8, 9) in its own child process when `BARACUDA_PRIOR_CTX` is unset, so the device-test job runs it without an environment variable. Setting the variable still runs a single count in-process. Test-only.
+
 ## 0.1.0-alpha.243 - 2026-11-29
 
 Facade calls made inside `Stream::capture` with no pooled handle now return `Error::Unsupported`.
