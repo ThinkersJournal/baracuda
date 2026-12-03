@@ -20,6 +20,12 @@ at alpha.82.
 
 `baracuda-kernels` plans that create a cuDNN, cuFFT, cuRAND, cuSOLVER or cuBLAS handle lazily now return `Error::Unsupported`, creating nothing, when that creation would happen while the stream is capturing; a plan that already has its handle is not refused. Handle creation outside the plans, the dense GEMM plan and the `baracuda-kernels-sys` facades is not covered. The facades now return status 3 rather than 5 when a creation fails and the stream began capturing after the first query, and the `Error::from_kernel_status(3)` message no longer carries a run of literal spaces.
 
+**Affected earlier versions.** In published `baracuda-kernels-sys` versions, a cuBLAS (dense GEMM), cuDNN (convolution, pooling), cuSOLVER, cuRAND or cuFFT facade call made inside `Stream::capture` that had to create a handle or plan ends the process with an access violation (`0xC0000005`) instead of returning an error. All 24 versions that were not yanked when measured, `0.1.0-alpha.80` through `0.1.0-alpha.242`, are affected (RTX 4070, Windows driver 32.0.16.2140). Earlier versions were already yanked and were not measured. The same calls made outside a capture, and dense GEMM inside a capture with a handle already pooled, returned success.
+
+Fixed in stages: dense GEMM is refused with a typed error from `0.1.0-alpha.245`; the cuDNN, cuSOLVER, cuRAND and cuFFT facades from `0.1.0-alpha.246`; the `baracuda-kernels` plans from `0.1.0-alpha.247`. The affected-version measurement covered the facades, not the plans. Handle creation anywhere else is not covered. Limit: the cuSOLVER `*_workspace_size` functions take no stream and check only the default stream, so call them before the capture.
+
+Use `0.1.0-alpha.247` or later, and create handles and plans before beginning a capture. No version is yanked for this: the affected versions work outside a capture.
+
 ## 0.1.0-alpha.246 - 2026-12-02
 
 Facade calls into cuDNN (convolution, pooling), cuSOLVER, cuRAND and cuFFT made inside `Stream::capture` with no handle or plan yet created now return `Error::Unsupported`; create the handle or plan before beginning the capture. The typed plans report this through their existing status-3 arm, with its generic "unsupported configuration" message. New `Error::from_kernel_status` maps status 3 to `Error::Unsupported` with a message naming the remedy; the plan sites call it only in their catch-all arm, so that message does not yet reach a plan caller.
