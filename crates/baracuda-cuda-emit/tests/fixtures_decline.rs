@@ -52,7 +52,13 @@ const REFUSED: &[(&str, &str)] = &[
 ];
 
 /// Fixtures that are modules (a `Call` to a callee, a combining collective): not reachable through `lower_kernel`, see the test.
-const MODULE_ONLY: &[&str] = &["CollectiveTuple", "Call", "CallTuple", "ExternCall"];
+const MODULE_ONLY: &[&str] = &[
+    "CollectiveTuple",
+    "Call",
+    "CallTuple",
+    "LaunchGrid",
+    "ExternCall",
+];
 
 fn entry(f: &Fixture) -> &KernelFn {
     match f {

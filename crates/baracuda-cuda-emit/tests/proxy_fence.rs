@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `Stmt::ProxyFence` (unpopped 0.57.0, ROADMAP U8c) lowers to `fence.proxy.async.shared::cta` and nothing else; a space other
-//! than `Shared` is refused with a reason. Source-shape tests need no GPU; nothing runs here.
+//! than `Shared` is refused. Source-shape tests need no GPU; nothing runs here.
 
 use baracuda_cuda_emit::Cuda;
 use unpopped::backend::Backend;
@@ -43,24 +43,34 @@ fn a_kernel_without_the_statement_has_no_fence() {
     assert!(!g.source.contains("fence.proxy"), "{}", g.source);
 }
 
-/// `lower_kernel` runs the IR checker first, and the checker admits only `Shared`, so another space is refused there as `ill-formed`; the
-/// emitter's own `ProxyFence` guard is a defensive second line that no public call reaches, so nothing is asserted about its text (a test
-/// that did would be vacuous: the checker's text would satisfy it). What is asserted: a non-`Shared` fence never lowers.
+/// Since unpopped 0.66.10 the checker admits `Global` (`.async.global`): this backend has no spelling for it and declines the
+/// statement by name, from its own arm.
+#[test]
+fn a_global_proxy_fence_is_declined_by_the_emitter() {
+    let k = kernel(vec![Stmt::ProxyFence {
+        space: MemorySpace::Global,
+    }]);
+    check_kernel(&k).expect("the checker admits Global");
+    let e = Cuda
+        .lower_kernel(&k)
+        .expect_err("a Global ProxyFence must not lower");
+    let d = format!("{e:?}");
+    assert!(
+        d.contains("`ProxyFence` of Global is not lowered") && !d.contains("ill-formed"),
+        "{d}"
+    );
+}
+
+/// Any other space is refused by the checker, which `lower_kernel` runs first.
 #[test]
 fn other_spaces_never_lower() {
-    for space in [MemorySpace::Global, MemorySpace::Private] {
-        let k = kernel(vec![Stmt::ProxyFence { space }]);
-        assert!(
-            check_kernel(&k).is_err(),
-            "{space:?}: the checker refuses it"
-        );
-        let e = Cuda
-            .lower_kernel(&k)
-            .expect_err("a non-Shared ProxyFence must not lower");
-        let d = format!("{e:?}");
-        assert!(
-            d.contains("ill-formed"),
-            "{space:?}: refused by the checker, got: {d}"
-        );
-    }
+    let k = kernel(vec![Stmt::ProxyFence {
+        space: MemorySpace::Private,
+    }]);
+    assert!(check_kernel(&k).is_err(), "the checker refuses it");
+    let e = Cuda
+        .lower_kernel(&k)
+        .expect_err("a Private ProxyFence must not lower");
+    let d = format!("{e:?}");
+    assert!(d.contains("ill-formed"), "refused by the checker, got: {d}");
 }

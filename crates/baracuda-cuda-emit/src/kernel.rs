@@ -72,17 +72,28 @@
 //! aggregation), `docs/PATENT-SWEEP.md` hits 22 and 23; **not a clearance**. Targets other than NVIDIA decline these
 //! statements by name in their own emitters; this crate has only the NVIDIA one.
 //!
+//! # `LaunchGrid` (ROADMAP U49, board 539): CUDA dynamic parallelism, NVIDIA only
+//!
+//! A `LaunchGrid` names a function of a [`Module`], so it is lowered by [`Cuda::lower_launch_module`](crate::Cuda::lower_launch_module),
+//! which emits the entry kernel and every kernel launched from it (one `__global__` per launched function and block shape). The child's
+//! argument block is built on the launching thread from the parent's own (a buffer keeps its shape, strides and base). A grid extent of
+//! zero, or a launch the device runtime rejects, executes `__trap()`. There is no wait statement. The source needs relocatable device
+//! code linked with `cudadevrt` (CUDA 12 or newer), which the interface states. **Patent note:** NVIDIA CUDA targets may lower this;
+//! emitters for other targets must decline it by name, since implementing it there would likely violate US 12,650,881 or
+//! US 12,801,436 (findings, not a clearance, not legal advice). A launched function with a `max_depth` is declined by name.
+//!
 //! Everything else is declined by name: any other statement (named by its variant, so a new `Stmt` variant is
 //! named too), any other expression node, a `Subgroup`, `Cluster` or `Device` barrier, a cluster or multi-device
 //! launch, a dynamic or non-`Shared` allocation, a result local (a callee), a packed local, `ClusterPeer`,
 //! `Peer` and `Multicast` places.
 
 use unpopped::backend::{GeneratedKernel, LowerError, Spelling};
-use unpopped::exec::{ExecId, Extent, MemorySpace, Scope};
+use unpopped::exec::{ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use unpopped::kernel::{
-    BarrierKind, Block, BufferRole, CacheHint, CollectiveKind, KernelFn, Major, OperandLayout,
-    ParamKind, Place, ShuffleMode, Stmt, Swizzle, VoteKind, check_kernel,
+    BarrierKind, Block, BufferRole, CacheHint, CallArg, CollectiveKind, KernelFn, LaunchStream,
+    Major, Module, OperandLayout, ParamKind, Place, ShuffleMode, Stmt, Swizzle, VoteKind,
+    check_kernel, check_module,
 };
 use unpopped::kernel_interface::{KernelInterface, LaunchBounds, ParamsBlock, ParamsBlockField};
 use unpopped::types::{Ty, infer_ty_in};
@@ -305,6 +316,19 @@ struct Cx<'a> {
     mbar_used: bool,
     /// The kernel lowers a statement under a patent risk note (board 434 C).
     flagged: bool,
+    /// The kernels a `LaunchGrid` may start: empty outside [`lower_launch_module`].
+    children: &'a [Child],
+    /// The kernel launches a grid (needs the device runtime).
+    launch_used: bool,
+}
+
+/// One launched function under one block shape, as the launching kernel names it.
+struct Child {
+    callee: u32,
+    block: [u32; 3],
+    name: String,
+    sname: String,
+    kernel: KernelFn,
 }
 
 impl Cx<'_> {
@@ -990,6 +1014,13 @@ impl Cx<'_> {
                 result,
                 scope,
             } => self.collective(kind, value, *result, *scope)?,
+            Stmt::LaunchGrid {
+                callee,
+                grid,
+                block,
+                stream,
+                args,
+            } => self.launch_grid((*callee, *block), grid, *stream, args)?,
             Stmt::Break => self.line("break;"),
             Stmt::Continue => self.line("continue;"),
             Stmt::Return => self.line("return;"),
@@ -1024,8 +1055,8 @@ impl Cx<'_> {
             }
             Stmt::ProxyFence { space } => {
                 // `fence.proxy.async.shared::cta` orders this thread's earlier generic-proxy writes to shared memory before later
-                // async-proxy reads (wgmma, tcgen05, bulk copies). sm_90 and up; the `.global` and `.shared::cluster` forms are
-                // not modelled by the IR and are refused here, never approximated.
+                // async-proxy reads (wgmma, tcgen05, bulk copies). sm_90 and up; `.global` (modelled by the IR since unpopped 0.66.10)
+                // has no spelling here and `.shared::cluster` is not modelled; both are refused, never approximated.
                 if !matches!(space, MemorySpace::Shared) {
                     return Err(refuse(format!(
                         "kernel `{}`: a `ProxyFence` of {space:?} is not lowered (only `Shared`)",
@@ -1175,6 +1206,87 @@ impl Cx<'_> {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// `LaunchGrid` (ROADMAP U49), see the module docs.
+    fn launch_grid(
+        &mut self,
+        (callee, block): (u32, [u32; 3]),
+        grid: &[ScalarExpr; 3],
+        stream: LaunchStream,
+        args: &[CallArg],
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        let children = self.children;
+        let Some(child) = children
+            .iter()
+            .find(|c| c.callee == callee && c.block == block)
+        else {
+            return Err(refuse(format!(
+                "kernel `{name}`: statement `LaunchGrid` is not lowered by the CUDA backend yet outside `Cuda::lower_launch_module`"
+            )));
+        };
+        let stream = match stream {
+            LaunchStream::Null => "",
+            LaunchStream::FireAndForget => ", 0, cudaStreamFireAndForget",
+            LaunchStream::Tail => ", 0, cudaStreamTailLaunch",
+            other => {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `LaunchGrid` on stream `{other:?}` is not lowered"
+                )));
+            }
+        };
+        let extents = [self.ex(&grid[0])?, self.ex(&grid[1])?, self.ex(&grid[2])?];
+        self.line("{");
+        self.depth += 1;
+        for (axis, e) in ["x", "y", "z"].iter().zip(&extents) {
+            self.line(&format!("unsigned int _g{axis} = (unsigned int)({e});"));
+        }
+        self.line("if (_gx == 0u || _gy == 0u || _gz == 0u) __trap();");
+        self.line(&format!("{} _ca;", child.sname));
+        let mut actual = Vec::new();
+        for (i, (arg, param)) in args.iter().zip(&child.kernel.params).enumerate() {
+            match (arg, &param.kind) {
+                (CallArg::Scalar(e), ParamKind::Scalar { .. }) => {
+                    let v = self.ex(e)?;
+                    self.line(&format!("_ca.s{i} = {v};"));
+                }
+                (
+                    CallArg::Buffer(j),
+                    ParamKind::Buffer {
+                        rank: Some(rank), ..
+                    },
+                ) => {
+                    for d in 0..*rank {
+                        self.line(&format!("_ca.b{i}_shape[{d}] = a.b{j}_shape[{d}];"));
+                        self.line(&format!("_ca.b{i}_stride[{d}] = a.b{j}_stride[{d}];"));
+                    }
+                    self.line(&format!("_ca.b{i}_base = a.b{j}_base;"));
+                    actual.push(format!("p{j}"));
+                }
+                _ => {
+                    return Err(refuse(format!(
+                        "kernel `{name}`: `LaunchGrid` argument {i} is not a scalar or a global buffer"
+                    )));
+                }
+            }
+        }
+        if args.is_empty() {
+            self.line("_ca._unused = 0;");
+        }
+        actual.push("_ca".into());
+        let [bx, by, bz] = block;
+        self.line(&format!(
+            "{}<<<dim3(_gx, _gy, _gz), dim3({bx}, {by}, {bz}){stream}>>>({});",
+            child.name,
+            actual.join(", ")
+        ));
+        // A rejected launch (for one, a full pending-launch pool) would otherwise drop the grid silently.
+        self.line("if (cudaGetLastError() != cudaSuccess) __trap();");
+        self.depth -= 1;
+        self.line("}");
+        self.launch_used = true;
         Ok(())
     }
 
@@ -1494,6 +1606,143 @@ fn is_half_tile(e: ElementKind) -> bool {
 /// Lower `k` to a CUDA `__global__` function, or say why not. See the module docs for the contract.
 pub(crate) fn lower_kernel(k: &KernelFn) -> Result<GeneratedKernel, LowerError> {
     check_kernel(k).map_err(|e| refuse(format!("kernel `{}` is ill-formed: {e:?}", k.name)))?;
+    let l = lower_checked(k, &[])?;
+    let mut src = String::new();
+    src.push_str("// Generated by baracuda-cuda-emit (kernel-layer lowering), do not edit.\n");
+    src.push_str(&format!("// kernel: {}\n", k.name));
+    src.push_str(&l.types);
+    src.push_str(&l.notes);
+    src.push_str(&format!("{} {{\n{}}}\n", l.signature, l.body));
+    Ok(GeneratedKernel::new(l.name, src).with_interface(l.interface))
+}
+
+/// The name a function's `__global__` and argument block take.
+fn symbols(ident_name: &str) -> (String, String) {
+    (
+        format!("baracuda_cuda_kernel_{ident_name}"),
+        format!("Args_{ident_name}"),
+    )
+}
+
+/// Lower the `entry` function of `m` together with every grid it launches (ROADMAP U49). A `Call` is still declined.
+pub(crate) fn lower_launch_module(m: &Module, entry: u32) -> Result<GeneratedKernel, LowerError> {
+    check_module(m, entry).map_err(|e| refuse(format!("module is ill-formed: {e:?}")))?;
+    let root = &m.fns[entry as usize];
+
+    // Every (callee, block) reachable from the entry through `LaunchGrid`.
+    let mut shapes: Vec<(u32, [u32; 3])> = Vec::new();
+    collect_launches(&root.body, &mut shapes);
+    let mut next = 0;
+    while next < shapes.len() {
+        let callee = shapes[next].0;
+        collect_launches(&m.fns[callee as usize].body, &mut shapes);
+        next += 1;
+    }
+
+    let mut children = Vec::with_capacity(shapes.len());
+    let mut taken = vec![symbols(&ident(&root.name)).0];
+    for &(callee, block) in &shapes {
+        let mut kernel = m.fns[callee as usize].clone();
+        if kernel.max_depth.is_some() {
+            return Err(refuse(format!(
+                "kernel `{}`: a launched function with a `max_depth` (bounded recursion) is not lowered by the CUDA backend yet",
+                kernel.name
+            )));
+        }
+        kernel.launch = Some(LaunchShape::new(block, [1, 1, 1]));
+        let mut id = ident(&kernel.name);
+        if shapes.iter().filter(|s| s.0 == callee).count() > 1 {
+            let [x, y, z] = block;
+            id = format!("{id}_b{x}x{y}x{z}");
+        }
+        let (name, sname) = symbols(&id);
+        if taken.contains(&name) {
+            return Err(refuse(format!(
+                "module: two launched functions would both be named `{name}`"
+            )));
+        }
+        taken.push(name.clone());
+        // The symbol of the emitted function follows the function's name.
+        kernel.name = id;
+        children.push(Child {
+            callee,
+            block,
+            name,
+            sname,
+            kernel,
+        });
+    }
+
+    let top = lower_checked(root, &children)?;
+    let lowered = children
+        .iter()
+        .map(|c| lower_checked(&c.kernel, &children))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut src = String::new();
+    src.push_str("// Generated by baracuda-cuda-emit (kernel-layer lowering), do not edit.\n");
+    src.push_str(&format!("// kernel: {}\n", root.name));
+    for l in lowered.iter().chain([&top]) {
+        src.push_str(&l.types);
+    }
+    let mut notes: Vec<&str> = Vec::new();
+    for l in lowered.iter().chain([&top]) {
+        for n in l.notes.split_inclusive("#endif\n") {
+            if !n.is_empty() && !notes.contains(&n) {
+                notes.push(n);
+            }
+        }
+    }
+    src.extend(notes);
+    for l in &lowered {
+        src.push_str(&format!("{};\n", l.signature));
+    }
+    for l in lowered.iter().chain([&top]) {
+        src.push_str(&format!("{} {{\n{}}}\n", l.signature, l.body));
+    }
+    let mut interface = top.interface;
+    for l in &lowered {
+        for r in &l.interface.requires {
+            if !interface.requires.contains(r) {
+                interface = interface.with_requires(r.clone());
+            }
+        }
+    }
+    Ok(GeneratedKernel::new(top.name, src).with_interface(interface))
+}
+
+/// Every `(callee, block)` a body launches, each once, in source order.
+fn collect_launches(b: &Block, out: &mut Vec<(u32, [u32; 3])>) {
+    for st in &b.0 {
+        match st {
+            Stmt::LaunchGrid { callee, block, .. } => {
+                if !out.contains(&(*callee, *block)) {
+                    out.push((*callee, *block));
+                }
+            }
+            Stmt::If { then, els, .. } => {
+                collect_launches(then, out);
+                collect_launches(els, out);
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => collect_launches(body, out),
+            _ => {}
+        }
+    }
+}
+
+/// One function's pieces, before they are put together into a source.
+struct Lowered {
+    name: String,
+    /// The argument block struct and its layout assertion.
+    types: String,
+    /// `#error` guards and risk notes.
+    notes: String,
+    signature: String,
+    body: String,
+    interface: KernelInterface,
+}
+
+fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError> {
     if k.result.is_some() || !k.results.is_empty() {
         return Err(refuse(format!(
             "kernel `{}`: a callee (a result local) is not lowered by the CUDA backend yet",
@@ -1643,6 +1892,8 @@ pub(crate) fn lower_kernel(k: &KernelFn) -> Result<GeneratedKernel, LowerError> 
         tcgen05_used: false,
         mbar_used: false,
         flagged: false,
+        children,
+        launch_used: false,
     };
     for (i, p) in k.params.iter().enumerate() {
         if let ParamKind::Scalar { local, .. } = &p.kind {
@@ -1675,42 +1926,39 @@ pub(crate) fn lower_kernel(k: &KernelFn) -> Result<GeneratedKernel, LowerError> 
     }
     cx.block(&k.body)?;
 
-    let ident_name = ident(&k.name);
-    let name = format!("baracuda_cuda_kernel_{ident_name}");
-    let sname = format!("Args_{ident_name}");
-    let mut src = String::new();
-    src.push_str("// Generated by baracuda-cuda-emit (kernel-layer lowering), do not edit.\n");
-    src.push_str(&format!("// kernel: {}\n", k.name));
-    src.push_str(&format!("struct {sname} {{\n"));
+    let (name, sname) = symbols(&ident(&k.name));
+    let mut types = format!("struct {sname} {{\n");
     for f in &block.fields {
-        src.push_str(&format!("    {}\n", f.decl));
+        types.push_str(&format!("    {}\n", f.decl));
     }
-    src.push_str("};\n");
-    src.push_str(&format!(
+    types.push_str("};\n");
+    types.push_str(&format!(
         "static_assert(sizeof({sname}) == {} && alignof({sname}) == {}, \"{sname}: argument block layout differs from KernelInterface::params_block\");\n",
         block.size, block.align
     ));
+    let mut notes = String::new();
     if cx.async_used {
-        src.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"cp.async needs sm_80 or newer\"\n#endif\n");
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"cp.async needs sm_80 or newer\"\n#endif\n");
     }
     if cx.tcgen05_used {
-        src.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tcgen05 needs sm_100a or newer\"\n#endif\n");
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tcgen05 needs sm_100a or newer\"\n#endif\n");
     }
     if cx.mbar_used {
-        src.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mbarrier needs sm_80 or newer\"\n#endif\n");
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mbarrier needs sm_80 or newer\"\n#endif\n");
     }
     if cx.flagged {
-        src.push_str("// Lowers an asynchronous-copy or collective statement under a patent risk note (board 434 C, docs/PATENT-SWEEP.md hits 22 and 23). Not a clearance.\n");
+        notes.push_str("// Lowers an asynchronous-copy or collective statement under a patent risk note (board 434 C, docs/PATENT-SWEEP.md hits 22 and 23). Not a clearance.\n");
+    }
+    if cx.launch_used {
+        notes.push_str("// Lowers LaunchGrid for CUDA on NVIDIA only (board 539). Patent note: implementing it for a non-CUDA target would likely violate US 12,650,881 or US 12,801,436. Not a clearance.\n");
     }
     let bounds_attr = bounds.map_or(String::new(), |t| format!("__launch_bounds__({t}) "));
     let mut params = ptrs;
     params.push(format!("{sname} a"));
-    src.push_str(&format!(
-        "extern \"C\" __global__ void {bounds_attr}{name}({}) {{\n",
+    let signature = format!(
+        "extern \"C\" __global__ void {bounds_attr}{name}({})",
         params.join(", ")
-    ));
-    src.push_str(&cx.out);
-    src.push_str("}\n");
+    );
 
     let mut pb = ParamsBlock::new(block.size, block.align);
     for f in &block.fields {
@@ -1733,5 +1981,17 @@ pub(crate) fn lower_kernel(k: &KernelFn) -> Result<GeneratedKernel, LowerError> 
     if cx.mbar_used {
         iface = iface.with_requires("mbarrier (sm_80 or newer)");
     }
-    Ok(GeneratedKernel::new(name, src).with_interface(iface))
+    if cx.launch_used {
+        iface = iface.with_requires(
+            "dynamic parallelism (CUDA 12 or newer, relocatable device code linked with cudadevrt)",
+        );
+    }
+    Ok(Lowered {
+        name,
+        types,
+        notes,
+        signature,
+        body: cx.out,
+        interface: iface,
+    })
 }
