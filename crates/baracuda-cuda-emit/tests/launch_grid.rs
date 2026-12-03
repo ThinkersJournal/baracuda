@@ -5,7 +5,7 @@
 use baracuda_cuda_emit::Cuda;
 use unpopped::backend::{Backend, GeneratedKernel, LowerError};
 use unpopped::fixtures::{Fixture, fixtures};
-use unpopped::kernel::{KernelError, LaunchStream, Module, Stmt, check_module};
+use unpopped::kernel::{LaunchStream, Module, Stmt, check_module};
 
 fn fixture() -> (Module, u32) {
     for (name, fx) in fixtures() {
@@ -72,10 +72,7 @@ fn the_entry_alone_is_refused() {
 fn a_max_depth_is_refused_by_name() {
     let (mut module, entry) = fixture();
     module.fns[1] = module.fns[1].clone().with_max_depth(2);
-    check_module(&module, entry).map_or_else(
-        |e: KernelError| panic!("the control module must pass the checker: {e:?}"),
-        |()| (),
-    );
+    check_module(&module, entry).expect("the control module must pass the checker");
     let d = detail(Cuda.lower_launch_module(&module, entry));
     assert!(d.contains("max_depth"), "{d}");
 }
