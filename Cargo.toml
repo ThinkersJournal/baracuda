@@ -72,7 +72,7 @@ baracuda-cuda-vocab = { version = "0.1.0-alpha.248", path = "crates/baracuda-cud
 # `baracuda-kernelgen` / `baracuda-kernel-vocab` are retired.
 unpopped = "~0.67.0"
 unpopped-vocab = "~0.67.0"
-unpopped-convert = "~0.67.0"
+unpopped-convert = "~0.67.9"
 baracuda-seam = { version = "0.1.0-alpha.248", path = "crates/baracuda-seam" }
 baracuda-cuda-sys = { version = "0.1.0-alpha.248", path = "crates/baracuda-cuda-sys" }
 baracuda-driver = { version = "0.1.0-alpha.248", path = "crates/baracuda-driver" }
