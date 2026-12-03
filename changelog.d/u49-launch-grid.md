@@ -1,4 +1,4 @@
-kind: **BREAKING**: takes unpopped ~0.67; the CUDA backend lowers `Stmt::LaunchGrid`
+kind: **BREAKING**: takes unpopped ~0.67, fireline ~0.15, fishstringer ~0.17; emit/parse/seam 0.67.0; the CUDA backend lowers `Stmt::LaunchGrid`
 ---
 `Cuda::lower_launch_module` lowers a module's entry kernel with every grid it launches by `Stmt::LaunchGrid` (CUDA dynamic
 parallelism, ROADMAP U49, board 539): one `__global__` per launched function and block shape, the child's argument block built from the
