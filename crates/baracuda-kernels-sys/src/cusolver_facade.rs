@@ -169,7 +169,7 @@ unsafe fn setup_handle(g: &mut Handle, stream: *mut c_void) -> i32 {
     }
     match crate::handle_init::create_cusolver_dn() {
         Ok(h) => g.h = h,
-        Err(_) => return INTERNAL,
+        Err(_) => return crate::capture_guard::create_failed_status(stream),
     }
     let s = unsafe { cusolverDnSetStream(g.h, stream) };
     if s != 0 {

@@ -250,8 +250,8 @@ impl<T: Element> EigPlan<T> {
     }
 
     /// Materialize the handle + params and run the workspace-size query.
-    pub fn query_workspace_size(&self, _stream: &Stream) -> Result<usize> {
-        let h = self.ensure_handle()?;
+    pub fn query_workspace_size(&self, stream: &Stream) -> Result<usize> {
+        let h = self.ensure_handle(stream)?;
         let params = self.ensure_params()?;
         let n: i64 = self.desc.n as i64;
         let jobvl = if self.desc.compute_left {
@@ -298,11 +298,12 @@ impl<T: Element> EigPlan<T> {
         Ok(ws_device)
     }
 
-    fn ensure_handle(&self) -> Result<cusolverDnHandle_t> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cusolverDnHandle_t> {
         let h = self.handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let handle = super::handle_init::create_cusolver_dn_handle()?;
         self.handle.set(handle);
         Ok(handle)
@@ -400,7 +401,7 @@ impl<T: Element> EigPlan<T> {
         }
         crate::view_check::check_dense(&args.info)?;
         self.check_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         let params = self.ensure_params()?;
         self.bind_stream(h, stream)?;
         let n: i64 = self.desc.n as i64;

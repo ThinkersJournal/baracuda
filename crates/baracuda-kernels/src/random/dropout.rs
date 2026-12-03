@@ -160,11 +160,12 @@ impl<T: Element, const N: usize> DropoutPlan<T, N> {
         self.sku.precision_guarantee
     }
 
-    fn ensure_generator(&self) -> Result<curandGenerator_t> {
+    fn ensure_generator(&self, stream: &Stream) -> Result<curandGenerator_t> {
         let g = self.generator.get();
         if !g.is_null() {
             return Ok(g);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let mut handle: curandGenerator_t = core::ptr::null_mut();
         let status = unsafe { curandCreateGenerator(&mut handle as *mut _, 100) };
         if status != 0 {
@@ -239,7 +240,7 @@ impl<const N: usize> DropoutPlan<f32, N> {
         let mask_ptr = args.mask.data().as_raw().0 as *mut c_void;
         let rand_ptr = ws_ptr as *mut f32;
 
-        let gen_handle = self.ensure_generator()?;
+        let gen_handle = self.ensure_generator(stream)?;
         let status = unsafe { curandSetStream(gen_handle, stream_ptr) };
         if status != 0 {
             return Err(Error::KernelInternal(-status));
@@ -316,7 +317,7 @@ impl<const N: usize> DropoutPlan<f64, N> {
         let mask_ptr = args.mask.data().as_raw().0 as *mut c_void;
         let rand_ptr = ws_ptr as *mut f32;
 
-        let gen_handle = self.ensure_generator()?;
+        let gen_handle = self.ensure_generator(stream)?;
         let status = unsafe { curandSetStream(gen_handle, stream_ptr) };
         if status != 0 {
             return Err(Error::KernelInternal(-status));

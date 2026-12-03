@@ -199,7 +199,7 @@ macro_rules! fft_1d_pair {
             }
             let st = unsafe { cufftPlan1d(&mut plan.h as *mut _, n, $cufft_type, batch) };
             if st != 0 {
-                return INTERNAL;
+                return crate::capture_guard::create_failed_status(stream);
             }
             let s = unsafe { bind_stream(plan.h, stream) };
             if s != OK {
@@ -295,7 +295,7 @@ macro_rules! rfft_1d {
             }
             let st = unsafe { cufftPlan1d(&mut plan.h as *mut _, n, $cufft_type, batch) };
             if st != 0 {
-                return INTERNAL;
+                return crate::capture_guard::create_failed_status(stream);
             }
             let s = unsafe { bind_stream(plan.h, stream) };
             if s != OK {
@@ -375,7 +375,7 @@ macro_rules! irfft_1d {
             }
             let st = unsafe { cufftPlan1d(&mut plan.h as *mut _, n, $cufft_type, batch) };
             if st != 0 {
-                return INTERNAL;
+                return crate::capture_guard::create_failed_status(stream);
             }
             let s = unsafe { bind_stream(plan.h, stream) };
             if s != OK {
@@ -518,7 +518,7 @@ macro_rules! fft_nd_pair {
                 )
             };
             if st != 0 {
-                return INTERNAL;
+                return crate::capture_guard::create_failed_status(stream);
             }
             let s = unsafe { bind_stream(plan.h, stream) };
             if s != OK {
@@ -665,7 +665,7 @@ macro_rules! rfft_nd {
                 )
             };
             if st != 0 {
-                return INTERNAL;
+                return crate::capture_guard::create_failed_status(stream);
             }
             let s = unsafe { bind_stream(plan.h, stream) };
             if s != OK {
@@ -790,7 +790,7 @@ macro_rules! irfft_nd {
                 )
             };
             if st != 0 {
-                return INTERNAL;
+                return crate::capture_guard::create_failed_status(stream);
             }
             let s = unsafe { bind_stream(plan.h, stream) };
             if s != OK {

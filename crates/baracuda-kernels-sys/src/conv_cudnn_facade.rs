@@ -230,7 +230,7 @@ fn setup_handle(g: &mut ConvDescGuard, stream: *mut c_void) -> i32 {
     }
     let s = unsafe { cudnnCreate(&mut g.handle as *mut _) };
     if s != 0 {
-        return INTERNAL;
+        return crate::capture_guard::create_failed_status(stream);
     }
     let s = unsafe { cudnnSetStream(g.handle, stream) };
     if s != 0 {

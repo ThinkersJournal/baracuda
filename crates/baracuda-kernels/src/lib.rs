@@ -91,6 +91,7 @@ pub use baracuda_cutlass::{
 // (int / fp8 / int4 / bin / sparse24) plus, since Phase 74, the plain
 // dense FP family (`DenseGemmPlan` — cuBLAS-backed, RRR / RCR / CRR,
 // strided-batch).
+mod capture_guard;
 pub mod gemm;
 mod view_check;
 // Window-view axis arithmetic for the `pool` and `conv` (im2col) plans, which are `cudnn`-gated.

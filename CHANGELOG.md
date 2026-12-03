@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.247 - 2026-12-02
+
+`baracuda-kernels` plans that create a cuDNN, cuFFT, cuRAND, cuSOLVER or cuBLAS handle lazily now return `Error::Unsupported`, creating nothing, when that creation would happen while the stream is capturing; a plan that already has its handle is not refused. Handle creation outside the plans, the dense GEMM plan and the `baracuda-kernels-sys` facades is not covered. The facades now return status 3 rather than 5 when a creation fails and the stream began capturing after the first query, and the `Error::from_kernel_status(3)` message no longer carries a run of literal spaces.
+
 ## 0.1.0-alpha.246 - 2026-12-02
 
 Facade calls into cuDNN (convolution, pooling), cuSOLVER, cuRAND and cuFFT made inside `Stream::capture` with no handle or plan yet created now return `Error::Unsupported`; create the handle or plan before beginning the capture. The typed plans report this through their existing status-3 arm, with its generic "unsupported configuration" message. New `Error::from_kernel_status` maps status 3 to `Error::Unsupported` with a message naming the remedy; the plan sites call it only in their catch-all arm, so that message does not yet reach a plan caller.

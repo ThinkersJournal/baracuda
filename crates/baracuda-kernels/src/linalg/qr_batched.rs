@@ -206,11 +206,12 @@ impl<T: Element> BatchedQrPlan<T> {
         Ok(self.workspace_bytes.get())
     }
 
-    fn ensure_handle(&self) -> Result<cublasHandle_t> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cublasHandle_t> {
         let h = self.handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let handle = super::handle_init::create_cublas_handle()?;
         self.handle.set(handle);
         Ok(handle)
@@ -256,7 +257,7 @@ macro_rules! impl_batched_qr_run {
                 crate::view_check::check_dense(&args.a)?;
                 crate::view_check::check_dense(&args.tau)?;
                 self.check_args(&args)?;
-                let h = self.ensure_handle()?;
+                let h = self.ensure_handle(stream)?;
                 self.bind_stream(h, stream)?;
                 let b = self.desc.batch_size;
                 let m = self.desc.m;

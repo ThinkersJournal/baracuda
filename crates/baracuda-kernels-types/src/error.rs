@@ -95,7 +95,7 @@ impl Error {
     pub fn from_kernel_status(status: i32) -> Self {
         if status == 3 {
             Self::Unsupported(
-                "the kernel facade reported status 3 (not supported): if the stream is capturing, create the handle/plan before beginning the capture                  (a facade refuses to create one inside a capture); otherwise this kernel does not implement the requested shape",
+                "the kernel facade reported status 3 (not supported): if the stream is capturing, create the handle/plan before beginning the capture (a facade refuses to create one inside a capture); otherwise this kernel does not implement the requested shape",
             )
         } else {
             Self::KernelInternal(status)

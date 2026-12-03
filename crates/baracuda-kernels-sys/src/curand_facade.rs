@@ -123,7 +123,7 @@ unsafe fn setup_generator(g: &mut Generator, seed: u64, stream: *mut c_void) -> 
     }
     let s = unsafe { curandCreateGenerator(&mut g.g as *mut _, CURAND_RNG_PSEUDO_DEFAULT) };
     if s != 0 {
-        return INTERNAL;
+        return crate::capture_guard::create_failed_status(stream);
     }
     let s = unsafe { curandSetPseudoRandomGeneratorSeed(g.g, seed) };
     if s != 0 {

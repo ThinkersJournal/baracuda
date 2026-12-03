@@ -250,21 +250,23 @@ impl<T: Element> LstSqPlan<T> {
         self.qr_workspace_bytes.get()
     }
 
-    fn ensure_handle(&self) -> Result<cusolverDnHandle_t> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cusolverDnHandle_t> {
         let h = self.handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let handle = super::handle_init::create_cusolver_dn_handle()?;
         self.handle.set(handle);
         Ok(handle)
     }
 
-    fn ensure_cublas_handle(&self) -> Result<cublasHandle_t> {
+    fn ensure_cublas_handle(&self, stream: &Stream) -> Result<cublasHandle_t> {
         let h = self.cublas_handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let handle = super::handle_init::create_cublas_handle()?;
         self.cublas_handle.set(handle);
         Ok(handle)
@@ -288,8 +290,8 @@ impl<T: Element> LstSqPlan<T> {
 
     /// Materialize the handle and query workspace size (in bytes).
     /// `_gels`'s `_bufferSize` is byte-typed (`size_t`), not element-typed.
-    pub fn query_workspace_size(&self, _stream: &Stream) -> Result<usize> {
-        let h = self.ensure_handle()?;
+    pub fn query_workspace_size(&self, stream: &Stream) -> Result<usize> {
+        let h = self.ensure_handle(stream)?;
         let m = self.desc.m;
         let n = self.desc.n;
         let nrhs = self.desc.nrhs;
@@ -339,8 +341,8 @@ impl<T: Element> LstSqPlan<T> {
     /// Materialize the handle and query the QR fallback workspace
     /// size (in bytes). Layout matches [`super::qr::QrPlan`]:
     /// `tau_bytes + max(geqrf_lwork, ormqr_lwork) * sizeof(T)`.
-    pub fn query_qr_fallback_workspace_size(&self, _stream: &Stream) -> Result<usize> {
-        let h = self.ensure_handle()?;
+    pub fn query_qr_fallback_workspace_size(&self, stream: &Stream) -> Result<usize> {
+        let h = self.ensure_handle(stream)?;
         let m = self.desc.m;
         let n = self.desc.n;
         let nrhs = self.desc.nrhs;
@@ -473,7 +475,7 @@ macro_rules! impl_lstsq_run {
                     crate::view_check::check_dense(t)?;
                 }
                 self.check_args(&args)?;
-                let h = self.ensure_handle()?;
+                let h = self.ensure_handle(stream)?;
                 self.bind_stream(h, stream)?;
                 let m = self.desc.m;
                 let n = self.desc.n;
@@ -611,7 +613,7 @@ macro_rules! impl_lstsq_run {
                 //    — solve R · X = (Q^T B)[:N, :] in place over the
                 //    top-N rows of B. Use cuBLAS bound to the same
                 //    stream as cuSOLVER so we don't race.
-                let cublas_h = self.ensure_cublas_handle()?;
+                let cublas_h = self.ensure_cublas_handle(stream)?;
                 self.bind_cublas_stream(cublas_h, stream)?;
                 let alpha: $T = 1.0;
                 let status = unsafe {

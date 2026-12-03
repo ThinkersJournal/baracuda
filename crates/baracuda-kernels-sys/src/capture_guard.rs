@@ -22,3 +22,13 @@ pub(crate) fn stream_is_capturing(stream: *mut c_void) -> bool {
     let st = unsafe { cuStreamIsCapturing(stream, &mut status as *mut _) };
     st == 0 && status != 0
 }
+
+/// The status for a failed handle or plan creation: [`NOT_SUPPORTED`] if `stream` began capturing after the facade's first query (another
+/// thread can start a capture between the query and the creation), else `5` (internal).
+pub(crate) fn create_failed_status(stream: *mut c_void) -> i32 {
+    if stream_is_capturing(stream) {
+        NOT_SUPPORTED
+    } else {
+        5
+    }
+}

@@ -166,8 +166,8 @@ impl<T: Element> LuPlan<T> {
     }
 
     /// Materialize the handle and query workspace size.
-    pub fn query_workspace_size(&self, _stream: &Stream) -> Result<usize> {
-        let h = self.ensure_handle()?;
+    pub fn query_workspace_size(&self, stream: &Stream) -> Result<usize> {
+        let h = self.ensure_handle(stream)?;
         let mut lwork: i32 = 0;
         let status = match T::KIND {
             ElementKind::F32 => unsafe {
@@ -200,11 +200,12 @@ impl<T: Element> LuPlan<T> {
         Ok(bytes)
     }
 
-    fn ensure_handle(&self) -> Result<cusolverDnHandle_t> {
+    fn ensure_handle(&self, stream: &Stream) -> Result<cusolverDnHandle_t> {
         let h = self.handle.get();
         if !h.is_null() {
             return Ok(h);
         }
+        crate::capture_guard::refuse_create_in_capture(stream)?;
         let handle = super::handle_init::create_cusolver_dn_handle()?;
         self.handle.set(handle);
         Ok(handle)
@@ -261,7 +262,7 @@ impl LuPlan<f32> {
         crate::view_check::check_dense(&args.pivot)?;
         crate::view_check::check_dense(&args.info)?;
         self.check_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         let a_ptr = args.a.data().as_raw().0 as *mut f32;
         let pivot_ptr = args.pivot.data().as_raw().0 as *mut i32;
@@ -298,7 +299,7 @@ impl LuPlan<f64> {
         crate::view_check::check_dense(&args.pivot)?;
         crate::view_check::check_dense(&args.info)?;
         self.check_args(&args)?;
-        let h = self.ensure_handle()?;
+        let h = self.ensure_handle(stream)?;
         self.bind_stream(h, stream)?;
         let a_ptr = args.a.data().as_raw().0 as *mut f64;
         let pivot_ptr = args.pivot.data().as_raw().0 as *mut i32;
