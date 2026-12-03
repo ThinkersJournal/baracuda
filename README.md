@@ -73,6 +73,10 @@ as a stable contract with Fuel; the IR, plans, and emitters are fluid across
 repository; the historical design notes under `docs/design/` describe the
 pre-split `baracuda-kernelgen`.
 
+## Known limitation: handle or plan creation inside a stream capture
+
+Create vendor handles and plans before beginning `Stream::capture`, and use `0.1.0-alpha.247` or later. In `0.1.0-alpha.80` through `0.1.0-alpha.242` (the 24 unyanked versions measured), a cuBLAS, cuDNN, cuSOLVER, cuRAND or cuFFT facade call that had to create one inside a capture ends the process with an access violation instead of returning an error. Those versions are not yanked and work outside a capture. See `CHANGELOG.md` for the stages of the fix and what it does not cover.
+
 ## Status
 
 **In active development — alpha.50** (75 crates, 73 publishable — `baracuda-kernels-bench` and `baracuda-bench-stats` carry `publish = false`).
