@@ -6,3 +6,4 @@ parent's. A zero grid extent or a rejected launch traps. The interface states th
 `cudadevrt`. A function with a `max_depth` is declined by name. **Patent note:** this is for CUDA on NVIDIA only; implementing the
 statement for a non-CUDA target would likely violate US 12,650,881 or US 12,801,436 (not a clearance, not legal advice). Verified: the
 emitted sources of the published fixture and of a three-level module compile and device-link with nvcc 13.3 for sm_89; not run on a device.
+A `ProxyFence` over `Global`, which the checker admits since unpopped 0.66.10, is declined by name.
