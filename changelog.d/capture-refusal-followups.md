@@ -1,3 +1,0 @@
-kind: plans refuse a first-use handle creation inside a stream capture
----
-`baracuda-kernels` plans that create a cuDNN, cuFFT, cuRAND, cuSOLVER or cuBLAS handle lazily now return `Error::Unsupported`, creating nothing, when that creation would happen while the stream is capturing; a plan that already has its handle is not refused. Handle creation outside the plans, the dense GEMM plan and the `baracuda-kernels-sys` facades is not covered. The facades now return status 3 rather than 5 when a creation fails and the stream began capturing after the first query, and the `Error::from_kernel_status(3)` message no longer carries a run of literal spaces.
