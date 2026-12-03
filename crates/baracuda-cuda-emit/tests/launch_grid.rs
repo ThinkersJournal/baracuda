@@ -5,7 +5,9 @@
 use baracuda_cuda_emit::Cuda;
 use unpopped::backend::{Backend, GeneratedKernel, LowerError};
 use unpopped::fixtures::{Fixture, fixtures};
-use unpopped::kernel::{LaunchStream, Module, Stmt, check_module};
+use unpopped::ir::ScalarExpr;
+use unpopped::kernel::{CallArg, LaunchStream, LocalDecl, Module, Param, Stmt, check_module};
+use unpopped_vocab::ElementKind;
 
 fn fixture() -> (Module, u32) {
     for (name, fx) in fixtures() {
@@ -75,6 +77,31 @@ fn a_max_depth_is_refused_by_name() {
     check_module(&module, entry).expect("the control module must pass the checker");
     let d = detail(Cuda.lower_launch_module(&module, entry));
     assert!(d.contains("max_depth"), "{d}");
+}
+
+#[test]
+fn a_scalar_argument_reaches_the_launched_child() {
+    let (mut module, entry) = fixture();
+    let child = &mut module.fns[1];
+    let local = child.locals.len() as u32;
+    child.locals.push(LocalDecl::scalar(ElementKind::U32));
+    child
+        .params
+        .push(Param::scalar("n", ElementKind::U32, local));
+    let Stmt::LaunchGrid { args, .. } = &mut module.fns[0].body.0[0] else {
+        panic!("the fixture's first statement is the launch");
+    };
+    args.push(CallArg::Scalar(ScalarExpr::ConstInt(7, ElementKind::U32)));
+    let k = Cuda.lower_launch_module(&module, entry).expect("lowers");
+    dump("scalar", &k);
+    assert!(k.source.contains("_ca.s1 = 7u;"), "{}", k.source);
+}
+
+#[test]
+fn a_max_depth_without_a_launch_still_lowers() {
+    let (module, _) = fixture();
+    let k = module.fns[1].clone().with_max_depth(2);
+    Cuda.lower_kernel(&k).expect("lowers");
 }
 
 /// The fixture grown to three levels: the entry launches `child` under two block shapes (streams `FireAndForget` and `Tail`), and

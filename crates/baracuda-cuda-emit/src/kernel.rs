@@ -80,7 +80,7 @@
 //! zero, or a launch the device runtime rejects, executes `__trap()`. There is no wait statement. The source needs relocatable device
 //! code linked with `cudadevrt` (CUDA 12 or newer), which the interface states. **Patent note:** NVIDIA CUDA targets may lower this;
 //! emitters for other targets must decline it by name, since implementing it there would likely violate US 12,650,881 or
-//! US 12,801,436 (findings, not a clearance, not legal advice). A function with a `max_depth` is declined by name.
+//! US 12,801,436 (findings, not a clearance, not legal advice). A launched function with a `max_depth` is declined by name.
 //!
 //! Everything else is declined by name: any other statement (named by its variant, so a new `Stmt` variant is
 //! named too), any other expression node, a `Subgroup`, `Cluster` or `Device` barrier, a cluster or multi-device
@@ -1055,8 +1055,8 @@ impl Cx<'_> {
             }
             Stmt::ProxyFence { space } => {
                 // `fence.proxy.async.shared::cta` orders this thread's earlier generic-proxy writes to shared memory before later
-                // async-proxy reads (wgmma, tcgen05, bulk copies). sm_90 and up; the `.global` and `.shared::cluster` forms are
-                // not modelled by the IR and are refused here, never approximated.
+                // async-proxy reads (wgmma, tcgen05, bulk copies). sm_90 and up; `.global` (modelled by the IR since unpopped 0.66.10)
+                // has no spelling here and `.shared::cluster` is not modelled; both are refused, never approximated.
                 if !matches!(space, MemorySpace::Shared) {
                     return Err(refuse(format!(
                         "kernel `{}`: a `ProxyFence` of {space:?} is not lowered (only `Shared`)",
@@ -1643,6 +1643,12 @@ pub(crate) fn lower_launch_module(m: &Module, entry: u32) -> Result<GeneratedKer
     let mut taken = vec![symbols(&ident(&root.name)).0];
     for &(callee, block) in &shapes {
         let mut kernel = m.fns[callee as usize].clone();
+        if kernel.max_depth.is_some() {
+            return Err(refuse(format!(
+                "kernel `{}`: a launched function with a `max_depth` (bounded recursion) is not lowered by the CUDA backend yet",
+                kernel.name
+            )));
+        }
         kernel.launch = Some(LaunchShape::new(block, [1, 1, 1]));
         let mut id = ident(&kernel.name);
         if shapes.iter().filter(|s| s.0 == callee).count() > 1 {
@@ -1737,12 +1743,6 @@ struct Lowered {
 }
 
 fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError> {
-    if k.max_depth.is_some() {
-        return Err(refuse(format!(
-            "kernel `{}`: a `max_depth` (bounded recursion) is not lowered by the CUDA backend yet",
-            k.name
-        )));
-    }
     if k.result.is_some() || !k.results.is_empty() {
         return Err(refuse(format!(
             "kernel `{}`: a callee (a result local) is not lowered by the CUDA backend yet",
