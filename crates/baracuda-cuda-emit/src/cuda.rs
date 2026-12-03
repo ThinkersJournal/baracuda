@@ -149,6 +149,21 @@ fn spelled_binary(op: BinaryOp, dtype: ElementKind, r: Result<String, SpellError
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Cuda;
 
+impl Cuda {
+    /// Lower the `entry` function of `module` with every grid it launches by `LaunchGrid` (CUDA dynamic parallelism, ROADMAP U49):
+    /// one source, the entry's symbol and interface. A `Call` is still declined. NVIDIA only; see the patent note on the statement.
+    ///
+    /// # Errors
+    /// [`LowerError::UnsupportedKernel`] by name, as for [`Backend::lower_kernel`].
+    pub fn lower_launch_module(
+        &self,
+        module: &unpopped::kernel::Module,
+        entry: u32,
+    ) -> Result<GeneratedKernel, LowerError> {
+        crate::kernel::lower_launch_module(module, entry)
+    }
+}
+
 impl Backend for Cuda {
     fn name(&self) -> &str {
         "cuda"
