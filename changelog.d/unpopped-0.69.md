@@ -1,3 +1,0 @@
-kind: **BREAKING**: `unpopped` 0.69 and `fireline` 0.17
----
-`unpopped`, `unpopped-vocab` and `unpopped-convert` move to `~0.69.1`, `fireline-grammar`, `fireline-synth` and `fireline-announce` to `~0.17.0`, and the test-only `unpopped-cpu-c` and `fishstringer-slang-*` to `~0.69.1` and `~0.19.0`. `baracuda-cuda-emit`, `-parse` and `-seam` become 0.69.0. Breaking because the `unpopped-vocab` and FireLine types are in the public interface. The `src` trees of the three FireLine crates are identical to 0.16.0. No Baracuda emitter source changed. Verified: `cargo gpu-test -p baracuda-cuda-emit --features device-tests` (478 passed, 0 failed, 0 skipped).
