@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.250 - 2026-12-03
+
+`unpopped`, `unpopped-vocab` and `unpopped-convert` move to `~0.68.1`, `fireline-grammar` and `fireline-synth` to `~0.16.0`, and the test-only `unpopped-cpu-c` and `fishstringer-slang-*` to `~0.68.1` and `~0.18.1`. `baracuda-seam` takes `fireline-announce` `~0.16.0` (its sources are identical to 0.14.3, so the handshake wire is unchanged). No emitter source changed. Unpopped 0.68 adds an approximate cosine (`__cosf` now lifts to a `Qualified` node); the CUDA emitter still declines every `Qualified` node by name.
+
 ## 0.1.0-alpha.249 - 2026-12-03
 
 `baracuda_cuda_parse::with_gguf_layouts` (and `gguf_struct_layouts`) state the 11 GGUF `block_*` structs of `baracuda_gguf.cuh` to `LiftContext::with_struct_layout`, with the `sizeof` and `offsetof` of the `nvcc` harness in `docs/gguf-layouts`; a test compares the table with that output. `unpopped-convert` is now required at `~0.67.9`, the first with that method. The walker declines a kernel that writes a buffer it reads through a layout.
