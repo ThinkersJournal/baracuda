@@ -31,6 +31,9 @@
 //! while prototyping that fix. A green suite here is evidence about these
 //! idioms, not a claim about the CUDA parser in general.
 
+mod gguf;
+pub use gguf::{gguf_struct_layouts, with_gguf_layouts};
+
 use tree_sitter::{Parser, Tree};
 use unpopped_convert::Frontend;
 
