@@ -585,14 +585,14 @@ fn an_element_type_outside_the_cuda_table_is_declined_by_name() {
         I32,
         vec![Param::buffer(
             "x",
-            ElementKind::F16,
+            ElementKind::Fp8E5M2,
             BufferRole::Read,
             Some(1),
         )],
         vec![],
         Block(Vec::new()),
     );
-    check_kernel(&k).expect("the checker accepts an F16 buffer");
+    check_kernel(&k).expect("the checker accepts an Fp8E5M2 buffer");
     let d = detail(Cuda.lower_kernel(&k));
     assert!(
         d.contains("buffer `x`") && d.contains("no CUDA spelling"),
