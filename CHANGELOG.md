@@ -16,6 +16,15 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.253 - 2026-12-05
+
+`baracuda-cuda-emit` 0.75.1. `Cuda::lower_kernel` now lowers `F16` and `Bf16` buffers (`__half`, `__nv_bfloat16`, with `cuda_fp16.h` / `cuda_bf16.h`) and
+locals: a value is loaded, held and stored. Its arithmetic and comparisons are declined by name; scalar parameters and
+arrays of these types stay declined. A collective on a half value is refused by unpopped's checker
+(`CollectiveUnsupported`, unpopped 0.69), so the half part of ROADMAP S13 waits on Unpopped. Verified: `tests/half_values.rs`,
+device copy of both types against `unpopped`'s oracle, 128 lane bit patterns (zeros, infinities, NaN payloads), RTX 4070
+(sm_89), driver 621.47.
+
 ## 0.1.0-alpha.252 - 2026-12-05
 
 `unpopped`, `unpopped-vocab` and `unpopped-convert` move to `~0.75.0`, `fireline-grammar`, `fireline-synth` and `fireline-announce` to `~0.19.0`, and the test-only `unpopped-cpu-c` and `fishstringer-slang-*` to `~0.75.0` and `~0.21.0`. `baracuda-cuda-emit`, `-parse` and `-seam` become 0.75.0. Breaking because the `unpopped-vocab` and FireLine types are in the public interface. `unpopped-convert` 0.75 declares Rust 1.90, so `baracuda-cuda-parse` and the `convert` feature of `baracuda-cuda-emit` need at least that; `baracuda-cuda-emit` with default features was checked on 1.88. Integer literals are `i128` upstream; the emitter still lowers `I32`, `U32` and `I64` literals only and declines the rest by name. `Stmt::SetPtr` (pointer values, new in unpopped 0.70) is declined by name. The other statement forms the checker admits since 0.69 are not newly lowered. Verified: `cargo gpu-test -p baracuda-cuda-emit --all-features` on an RTX 4070 Laptop GPU, driver 621.47 (523 exercised, 2 declared skips needing an NVRTC that targets sm_61, 0 failed).
