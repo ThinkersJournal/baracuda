@@ -14,6 +14,9 @@ categories = ["external-ffi-bindings"]
 default = []
 bindgen = ["baracuda-build/bindgen"]
 static-link = []
+# For device-test builds only (`baracuda-runtime/device-tests` turns it on): the
+# Runtime loader panics unless the process runs under `gpu-run` (ROADMAP S19).
+gpu-run-guard = []
 
 [dependencies]
 baracuda-core.workspace = true
