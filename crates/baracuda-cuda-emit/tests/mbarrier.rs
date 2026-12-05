@@ -28,7 +28,7 @@ fn tid() -> ScalarExpr {
 }
 
 fn u32c(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, ElementKind::U32)
+    ScalarExpr::ConstInt(v.into(), ElementKind::U32)
 }
 
 fn lt(a: ScalarExpr, b: ScalarExpr) -> ScalarExpr {

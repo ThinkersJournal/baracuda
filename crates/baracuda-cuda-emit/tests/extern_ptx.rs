@@ -35,7 +35,7 @@ const U32: ElementKind = ElementKind::U32;
 const CHUNK: usize = 256;
 
 fn cu(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, U32)
+    ScalarExpr::ConstInt(v.into(), U32)
 }
 
 fn local(i: u32) -> ScalarExpr {
