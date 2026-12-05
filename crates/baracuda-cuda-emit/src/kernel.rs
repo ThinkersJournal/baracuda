@@ -67,7 +67,7 @@
 //! `Max`, `Min` (NaN-propagating on a float, lane 0 of an exclusive scan `-inf` / `+inf`), `Prod` (wrapping on a signed integer,
 //! identity 1), `And`, `Or` and `Xor`; `Sum` and `Prod` on floats fold in a different order from the oracle's left-to-right fold, so
 //! compare within a tolerance unless the data make every partial result exact. A `Block`-scope collective, a block that is
-//! not whole warps, `CollectiveTuple`, `ReduceWith` and `ScanWith` decline by name. A 16-bit float (`F16`, `Bf16`) is MOVED: buffer load and store, and locals; its arithmetic, comparisons, casts, scalar parameters and arrays decline by name (the checker refuses a collective on one). The emitted source says it lowers a
+//! not whole warps, `CollectiveTuple`, `ReduceWith` and `ScanWith` decline by name. A 16-bit float (`F16`, `Bf16`) is MOVED: buffer load and store, and locals; its arithmetic, comparisons, casts, scalar parameters and arrays decline by name. A collective on one lowers (`Shuffle`, `Broadcast`, `Reduce`, `Scan` with `Sum`, `Prod`, `Max`, `Min`; each fold step rounds to the value type; the checker refuses a vote). The emitted source says it lowers a
 //! statement under a patent risk note: US11294713B2 and US12118382B2 (async copy and wait), US8539204B2 (barrier
 //! aggregation), `docs/PATENT-SWEEP.md` hits 22 and 23; **not a clearance**. Targets other than NVIDIA decline these
 //! statements by name in their own emitters; this crate has only the NVIDIA one.
@@ -150,8 +150,8 @@ fn computed(t: ElementKind) -> bool {
 }
 
 /// The CUDA type of a 16-bit float value. A half value is MOVED (buffer load and store, local); arithmetic, comparisons and
-/// casts on it are declined: the IR rounds those once per statement, `__half` operators once per operation. (The checker refuses a
-/// collective on one.)
+/// casts on it are declined: the IR rounds those once per statement, `__half` operators once per operation. (A collective's fold step is one such
+/// rounding, and is lowered.)
 fn half_ctype(t: ElementKind) -> Option<&'static str> {
     match t {
         ElementKind::F16 => Some("__half"),
@@ -760,9 +760,23 @@ impl Cx<'_> {
             )));
         }
         let t = self.scalar_ty(value)?;
-        let tn = type_name(t).unwrap_or_default();
+        let tn = value_ctype(t).unwrap_or_default();
+        let half = half_ctype(t).is_some();
         let v = self.ex(value)?;
         let m = "0xffffffffu";
+        // A shuffle moves a 16-bit float as its bits (`__shfl*_sync` has no half overload, and a trip through `float` would not keep a
+        // NaN payload): `wire` is what goes into the intrinsic, `unwire` what comes out.
+        let wire = |x: &str| match t {
+            ElementKind::F16 => format!("(unsigned int)__half_as_ushort({x})"),
+            ElementKind::Bf16 => format!("(unsigned int)__bfloat16_as_ushort({x})"),
+            _ => x.to_string(),
+        };
+        let unwire = |y: String| match t {
+            ElementKind::F16 => format!("__ushort_as_half((unsigned short)({y}))"),
+            ElementKind::Bf16 => format!("__ushort_as_bfloat16((unsigned short)({y}))"),
+            _ => y,
+        };
+        let sv = wire("_v");
         let lane = "((threadIdx.x + threadIdx.y * blockDim.x + threadIdx.z * blockDim.x * blockDim.y) & 31u)";
         // `x op y` for a fold, wrapping on signed integers.
         let fold = |op: ReduceOp, x: &str, y: &str| -> Result<String, LowerError> {
@@ -774,6 +788,37 @@ impl Cx<'_> {
                 _ => None,
             };
             Ok(match (op, sym) {
+                // A half `Max` / `Min` picks an operand (its bits unchanged), compared as `float`, NaN propagating as below.
+                (ReduceOp::Max | ReduceOp::Min, _) if half => {
+                    let cmp = if matches!(op, ReduceOp::Max) {
+                        ">"
+                    } else {
+                        "<"
+                    };
+                    format!(
+                        "((float)({x}) != (float)({x}) ? ({x}) : ((float)({y}) != (float)({y}) ? ({y}) : (((float)({x}) {cmp} (float)({y})) ? ({x}) : ({y}))))"
+                    )
+                }
+                // A half `Sum` / `Prod` step rounds once to the value type (the oracle's rule): the `float` result of two halves is exact
+                // or rounds without a double-rounding error, so one narrowing gives the correctly rounded step.
+                (ReduceOp::Sum | ReduceOp::Prod, _) if half => {
+                    let s = if matches!(op, ReduceOp::Sum) {
+                        "+"
+                    } else {
+                        "*"
+                    };
+                    let narrow = if t == ElementKind::F16 {
+                        "__float2half"
+                    } else {
+                        "__float2bfloat16"
+                    };
+                    format!("{narrow}((float)({x}) {s} (float)({y}))")
+                }
+                (_, _) if half => {
+                    return Err(refuse(format!(
+                        "kernel `{name}`: a collective fold `{op:?}` of {t:?} is not lowered"
+                    )));
+                }
                 // A float `Max` / `Min` fold propagates NaN (the oracle's rule, `kernel_collective.rs`: a NaN anywhere in the fold gives
                 // NaN, as the reductions do). Per lane and per step, no vote and no extra collective: a NaN operand is the result, else the
                 // larger / smaller one. `x` and `y` are plain identifiers here, so the repeats are free. Signed zeros are not pinned (PM
@@ -822,22 +867,22 @@ impl Cx<'_> {
             CollectiveKind::Shuffle { mode, operand } => {
                 let call = match mode {
                     ShuffleMode::Idx => {
-                        format!("__shfl_sync({m}, _v, (int)({}), 32)", self.ex(operand)?)
+                        format!("__shfl_sync({m}, {sv}, (int)({}), 32)", self.ex(operand)?)
                     }
                     ShuffleMode::Up => {
                         format!(
-                            "__shfl_up_sync({m}, _v, {}, 32)",
+                            "__shfl_up_sync({m}, {sv}, {}, 32)",
                             unsigned_operand(operand)?
                         )
                     }
                     ShuffleMode::Down => {
                         format!(
-                            "__shfl_down_sync({m}, _v, {}, 32)",
+                            "__shfl_down_sync({m}, {sv}, {}, 32)",
                             unsigned_operand(operand)?
                         )
                     }
                     ShuffleMode::Xor => format!(
-                        "__shfl_xor_sync({m}, _v, (int)({}), 32)",
+                        "__shfl_xor_sync({m}, {sv}, (int)({}), 32)",
                         unsigned_operand(operand)?
                     ),
                     other => {
@@ -846,14 +891,12 @@ impl Cx<'_> {
                         )));
                     }
                 };
-                body.push(format!("{r} = {call};"));
+                body.push(format!("{r} = {};", unwire(call)));
                 tn.clone()
             }
             CollectiveKind::Broadcast { lane: l } => {
-                body.push(format!(
-                    "{r} = __shfl_sync({m}, _v, (int)({}), 32);",
-                    self.ex(l)?
-                ));
+                let call = format!("__shfl_sync({m}, {sv}, (int)({}), 32)", self.ex(l)?);
+                body.push(format!("{r} = {};", unwire(call)));
                 tn.clone()
             }
             CollectiveKind::Vote(vk) => {
@@ -873,7 +916,8 @@ impl Cx<'_> {
             CollectiveKind::Reduce(op) => {
                 // Butterfly: every lane ends with the fold of the whole warp.
                 body.push(format!(
-                    "for (int _o = 16; _o > 0; _o >>= 1) {{ {tn} _n = __shfl_xor_sync({m}, _v, _o, 32); _v = {}; }}",
+                    "for (int _o = 16; _o > 0; _o >>= 1) {{ {tn} _n = {}; _v = {}; }}",
+                    unwire(format!("__shfl_xor_sync({m}, {sv}, _o, 32)")),
                     fold(*op, "_v", "_n")?
                 ));
                 body.push(format!("{r} = _v;"));
@@ -882,7 +926,8 @@ impl Cx<'_> {
             CollectiveKind::Scan { op, exclusive } => {
                 // Hillis-Steele inclusive scan by `shfl_up`; an exclusive one shifts it by a lane and gives lane 0 the identity.
                 body.push(format!(
-                    "for (unsigned _o = 1u; _o < 32u; _o <<= 1) {{ {tn} _n = __shfl_up_sync({m}, _v, _o, 32); if ({lane} >= _o) _v = {}; }}",
+                    "for (unsigned _o = 1u; _o < 32u; _o <<= 1) {{ {tn} _n = {}; if ({lane} >= _o) _v = {}; }}",
+                    unwire(format!("__shfl_up_sync({m}, {sv}, _o, 32)")),
                     fold(*op, "_v", "_n")?
                 ));
                 if *exclusive {
@@ -890,6 +935,21 @@ impl Cx<'_> {
                     // And, 1 for Prod, the type's minimum for an integer Max and its maximum for an integer Min, and `-inf` / `+inf` for a
                     // float Max / Min (spelled by bit pattern: no `INFINITY` macro is assumed in the NVRTC source).
                     let ident = match op {
+                        // The half identities by bit pattern: +0, 1, -inf, +inf.
+                        ReduceOp::Sum | ReduceOp::Prod | ReduceOp::Max | ReduceOp::Min if half => {
+                            let (one, neg_inf, inf) = if t == ElementKind::F16 {
+                                (0x3c00u16, 0xfc00u16, 0x7c00u16)
+                            } else {
+                                (0x3f80, 0xff80, 0x7f80)
+                            };
+                            let bits = match op {
+                                ReduceOp::Prod => one,
+                                ReduceOp::Max => neg_inf,
+                                ReduceOp::Min => inf,
+                                _ => 0,
+                            };
+                            unwire(format!("{bits:#06x}u"))
+                        }
                         ReduceOp::Sum | ReduceOp::Or | ReduceOp::Xor => format!("({tn})0"),
                         ReduceOp::And => format!("({tn})(~({tn})0)"),
                         ReduceOp::Prod => format!("({tn})1"),
@@ -915,7 +975,8 @@ impl Cx<'_> {
                         }
                     };
                     body.push(format!(
-                        "{{ {tn} _x = __shfl_up_sync({m}, _v, 1u, 32); _v = ({lane} == 0u) ? {ident} : _x; }}"
+                        "{{ {tn} _x = {}; _v = ({lane} == 0u) ? {ident} : _x; }}",
+                        unwire(format!("__shfl_up_sync({m}, {sv}, 1u, 32)"))
                     ));
                 }
                 body.push(format!("{r} = _v;"));
