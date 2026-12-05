@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.252 - 2026-12-05
+
+`unpopped`, `unpopped-vocab` and `unpopped-convert` move to `~0.75.0`, `fireline-grammar`, `fireline-synth` and `fireline-announce` to `~0.19.0`, and the test-only `unpopped-cpu-c` and `fishstringer-slang-*` to `~0.75.0` and `~0.21.0`. `baracuda-cuda-emit`, `-parse` and `-seam` become 0.75.0. Breaking because the `unpopped-vocab` and FireLine types are in the public interface. `unpopped-convert` 0.75 declares Rust 1.90, so `baracuda-cuda-parse` and the `convert` feature of `baracuda-cuda-emit` need at least that; `baracuda-cuda-emit` with default features was checked on 1.88. Integer literals are `i128` upstream; the emitter still lowers `I32`, `U32` and `I64` literals only and declines the rest by name. `Stmt::SetPtr` (pointer values, new in unpopped 0.70) is declined by name. The other statement forms the checker admits since 0.69 are not newly lowered. Verified: `cargo gpu-test -p baracuda-cuda-emit --all-features` on an RTX 4070 Laptop GPU, driver 621.47 (523 exercised, 2 declared skips needing an NVRTC that targets sm_61, 0 failed).
+
 ## 0.1.0-alpha.251 - 2026-12-04
 
 `unpopped`, `unpopped-vocab` and `unpopped-convert` move to `~0.69.1`, `fireline-grammar`, `fireline-synth` and `fireline-announce` to `~0.17.0`, and the test-only `unpopped-cpu-c` and `fishstringer-slang-*` to `~0.69.1` and `~0.19.0`. `baracuda-cuda-emit`, `-parse` and `-seam` become 0.69.0. Breaking because the `unpopped-vocab` and FireLine types are in the public interface. The `src` trees of the three FireLine crates are identical to 0.16.0. No Baracuda emitter source changed. Verified: `cargo gpu-test -p baracuda-cuda-emit --features device-tests` (478 passed, 0 failed, 0 skipped).
