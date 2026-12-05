@@ -67,7 +67,7 @@
 //! `Max`, `Min` (NaN-propagating on a float, lane 0 of an exclusive scan `-inf` / `+inf`), `Prod` (wrapping on a signed integer,
 //! identity 1), `And`, `Or` and `Xor`; `Sum` and `Prod` on floats fold in a different order from the oracle's left-to-right fold, so
 //! compare within a tolerance unless the data make every partial result exact. A `Block`-scope collective, a block that is
-//! not whole warps, a half type, `CollectiveTuple`, `ReduceWith` and `ScanWith` decline by name. The emitted source says it lowers a
+//! not whole warps, `CollectiveTuple`, `ReduceWith` and `ScanWith` decline by name. A 16-bit float (`F16`, `Bf16`) is MOVED: buffer load and store, and locals; its arithmetic, comparisons, casts, scalar parameters and arrays decline by name (the checker refuses a collective on one). The emitted source says it lowers a
 //! statement under a patent risk note: US11294713B2 and US12118382B2 (async copy and wait), US8539204B2 (barrier
 //! aggregation), `docs/PATENT-SWEEP.md` hits 22 and 23; **not a clearance**. Targets other than NVIDIA decline these
 //! statements by name in their own emitters; this crate has only the NVIDIA one.
@@ -147,6 +147,48 @@ fn computed(t: ElementKind) -> bool {
             | ElementKind::U32
             | ElementKind::I64
     )
+}
+
+/// The CUDA type of a 16-bit float value. A half value is MOVED (buffer load and store, local); arithmetic, comparisons and
+/// casts on it are declined: the IR rounds those once per statement, `__half` operators once per operation. (The checker refuses a
+/// collective on one.)
+fn half_ctype(t: ElementKind) -> Option<&'static str> {
+    match t {
+        ElementKind::F16 => Some("__half"),
+        ElementKind::Bf16 => Some("__nv_bfloat16"),
+        _ => None,
+    }
+}
+
+/// The C type of a value the kernel layer holds: the typed table, plus the 16-bit floats.
+fn value_ctype(t: ElementKind) -> Option<String> {
+    type_name(t).or_else(|| half_ctype(t).map(str::to_string))
+}
+
+/// The headers the emitted `texts` need for their 16-bit float types.
+fn half_includes(texts: &[&str]) -> &'static str {
+    let has = |n: &str| texts.iter().any(|t| t.contains(n));
+    match (has("__half"), has("__nv_bfloat16")) {
+        (false, false) => "",
+        (true, false) => {
+            "#include <cuda_fp16.h>
+"
+        }
+        (false, true) => {
+            "#include <cuda_bf16.h>
+"
+        }
+        (true, true) => {
+            "#include <cuda_fp16.h>
+#include <cuda_bf16.h>
+"
+        }
+    }
+}
+
+/// A type a local or an expression may have.
+fn held(t: ElementKind) -> bool {
+    computed(t) || half_ctype(t).is_some()
 }
 
 fn is_float(t: ElementKind) -> bool {
@@ -353,7 +395,7 @@ impl Cx<'_> {
             ))
         })?;
         match ty {
-            Ty::Scalar(t) if computed(t) => Ok(t),
+            Ty::Scalar(t) if held(t) => Ok(t),
             Ty::Scalar(t) => Err(refuse(format!(
                 "kernel `{}`: a value of type {t:?} is not lowered yet (stage 2 computes in f32, f64, i32, u32 and i64)",
                 self.k.name
@@ -374,13 +416,13 @@ impl Cx<'_> {
 
     fn local_ctype(&self, i: u32) -> Result<String, LowerError> {
         let d = self.k.locals[i as usize];
-        if d.lanes != 1 || !computed(d.elem) {
+        if d.lanes != 1 || !held(d.elem) {
             return Err(refuse(format!(
                 "kernel `{}`: local {i} ({:?}, {} lane(s)) is not lowered yet (stage 2 computes in f32, f64, i32, u32 and i64)",
                 self.k.name, d.elem, d.lanes
             )));
         }
-        type_name(d.elem).ok_or_else(|| {
+        value_ctype(d.elem).ok_or_else(|| {
             refuse(format!(
                 "kernel `{}`: no CUDA spelling for local {i}",
                 self.k.name
@@ -394,6 +436,13 @@ impl Cx<'_> {
         let spelled = |s: Result<Spelling, LowerError>| -> Result<String, LowerError> {
             s?.spelled().map_err(LowerError::from)
         };
+        if half_ctype(t).is_some() && !matches!(e, ScalarExpr::Local(_)) {
+            return Err(refuse(format!(
+                "kernel `{}`: expression node `{}` of type {t:?} is not lowered (a 16-bit float value is moved, not computed)",
+                self.k.name,
+                variant_name(&format!("{e:?}"))
+            )));
+        }
         Ok(match e {
             ScalarExpr::Const(v) => match self.k.compute {
                 ElementKind::F32 => spelled(typed::const_f32(*v))?,
@@ -421,6 +470,15 @@ impl Cx<'_> {
                 format!("({} / {})", self.ex(a)?, self.ex(b)?)
             }
             ScalarExpr::Binary(op, a, b) if op.is_cmp() => {
+                for x in [a, b] {
+                    let xt = self.scalar_ty(x)?;
+                    if half_ctype(xt).is_some() {
+                        return Err(refuse(format!(
+                            "kernel `{}`: a comparison of {xt:?} values is not lowered",
+                            self.k.name
+                        )));
+                    }
+                }
                 let sym = match op {
                     BinaryOp::CmpEq => "==",
                     BinaryOp::CmpNe => "!=",
@@ -927,7 +985,7 @@ impl Cx<'_> {
             }
             Stmt::Store { place, value } => {
                 let ty = self.scalar_ty(value)?;
-                let t = type_name(ty).unwrap_or_default();
+                let t = value_ctype(ty).unwrap_or_default();
                 let v = self.ex(value)?;
                 self.line("{");
                 self.depth += 1;
@@ -1611,6 +1669,7 @@ pub(crate) fn lower_kernel(k: &KernelFn) -> Result<GeneratedKernel, LowerError> 
     let mut src = String::new();
     src.push_str("// Generated by baracuda-cuda-emit (kernel-layer lowering), do not edit.\n");
     src.push_str(&format!("// kernel: {}\n", k.name));
+    src.push_str(half_includes(&[&l.signature, &l.body]));
     src.push_str(&l.types);
     src.push_str(&l.notes);
     src.push_str(&format!("{} {{\n{}}}\n", l.signature, l.body));
@@ -1683,6 +1742,12 @@ pub(crate) fn lower_launch_module(m: &Module, entry: u32) -> Result<GeneratedKer
     let mut src = String::new();
     src.push_str("// Generated by baracuda-cuda-emit (kernel-layer lowering), do not edit.\n");
     src.push_str(&format!("// kernel: {}\n", root.name));
+    let texts: Vec<&str> = lowered
+        .iter()
+        .chain([&top])
+        .flat_map(|l| [l.signature.as_str(), l.body.as_str()])
+        .collect();
+    src.push_str(half_includes(&texts));
     for l in lowered.iter().chain([&top]) {
         src.push_str(&l.types);
     }
@@ -1766,7 +1831,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         }
         // A local of an element type the emitter does not compute (the wide integers `I128`/`U128`/`I256`/`U256` the 0.62 checker admits:
         // their carry-flag lowering is held, ROADMAP S14) is refused HERE, by name, even when nothing reads it.
-        if !computed(d.elem) {
+        if !held(d.elem) {
             return Err(refuse(format!(
                 "kernel `{}`: local {i} of element type {:?} is not lowered (no CUDA spelling; stage 2 computes in f32, f64, i32, u32 and i64)",
                 k.name, d.elem
@@ -1867,7 +1932,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     let mut ptrs = Vec::new();
     for (i, p) in k.params.iter().enumerate() {
         if let ParamKind::Buffer { elem, role, .. } = &p.kind {
-            let t = type_name(*elem).ok_or_else(|| {
+            let t = value_ctype(*elem).ok_or_else(|| {
                 refuse(format!(
                     "kernel `{}`: buffer `{}` of element type {elem:?} has no CUDA spelling",
                     k.name, p.name
