@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.254 - 2026-12-05
+
+`unpopped`, `unpopped-vocab`, `unpopped-convert` and the test-only `unpopped-cpu-c` move to `~0.75.2`, whose checker admits `F16` / `Bf16` values in a `Collective`. `Cuda::lower_kernel` now lowers them at subgroup scope: `Shuffle` and `Broadcast` move the raw 16 bits (NaN payloads kept), and `Reduce` and `Scan` with `Sum`, `Prod`, `Max` and `Min` round each fold step to the value type; `Max` / `Min` propagate NaN. As for the other float types, `Sum` and `Prod` fold in a different order from the oracle's left-to-right fold. Half arithmetic outside a collective stays declined. Verified: `tests/half_values.rs` against `unpopped`'s oracle, 768 copy and lane-move results bit for bit and 4608 fold results (data with exact partial results; NaN equals NaN, `-0` equals `+0`), RTX 4070 Laptop (sm_89), driver 621.47; a mutant with a wrong half `Max` identity fails it.
+
 ## 0.1.0-alpha.253 - 2026-12-05
 
 `baracuda-cuda-emit` 0.75.1. `Cuda::lower_kernel` now lowers `F16` and `Bf16` buffers (`__half`, `__nv_bfloat16`, with `cuda_fp16.h` / `cuda_bf16.h`) and
