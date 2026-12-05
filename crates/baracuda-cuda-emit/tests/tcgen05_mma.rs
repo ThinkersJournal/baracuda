@@ -22,7 +22,7 @@ const LBO: u32 = 128;
 const SBO: u32 = 256;
 
 fn u(v: i64) -> ScalarExpr {
-    ScalarExpr::ConstInt(v, ElementKind::U32)
+    ScalarExpr::ConstInt(v.into(), ElementKind::U32)
 }
 fn alloc(a: u32) -> Place {
     Place::Alloc {

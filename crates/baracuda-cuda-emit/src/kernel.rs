@@ -1555,7 +1555,7 @@ fn alloc_ctype(elem: ElementKind) -> Option<String> {
 }
 
 /// An integer literal of type `t`, exactly.
-fn const_int(v: i64, t: ElementKind, name: &str) -> Result<String, LowerError> {
+fn const_int(v: i128, t: ElementKind, name: &str) -> Result<String, LowerError> {
     let bad = || {
         refuse(format!(
             "kernel `{name}`: constant {v} of type {t:?} is not lowered"
@@ -1572,6 +1572,7 @@ fn const_int(v: i64, t: ElementKind, name: &str) -> Result<String, LowerError> {
         }
         ElementKind::U32 => format!("{}u", u32::try_from(v).map_err(|_| bad())?),
         ElementKind::I64 => {
+            let v = i64::try_from(v).map_err(|_| bad())?;
             if v == i64::MIN {
                 "(-9223372036854775807LL - 1LL)".to_string()
             } else {

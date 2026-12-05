@@ -29,6 +29,7 @@ const ALLOC: &str = "has no CUDA spelling";
 const REFUSED: &[(&str, &str)] = &[
     ("MaskedLoad", STATEMENT),
     ("MaskedStore", STATEMENT),
+    ("SetPtr", STATEMENT),
     ("AtomicRmw", STATEMENT),
     ("AtomicCas", STATEMENT),
     ("MulticastLoadReduce", LAUNCH),
