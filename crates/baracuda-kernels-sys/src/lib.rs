@@ -56864,6 +56864,25 @@ pub use pool_cudnn_facade::*;
 unsafe extern "C" {
     // ---------- gather (FW) ----------
 
+    /// `baracuda_kernels_gather_f32_run` plus a nullable device `u32` that counts the
+    /// output cells skipped for an out-of-range index.
+    pub fn baracuda_kernels_gather_f32_checked_run(
+        out_numel: i64,
+        rank: i32,
+        gather_dim: i32,
+        src_dim_size: i32,
+        out_shape: *const i32,
+        stride_src: *const i64,
+        stride_index: *const i64,
+        stride_out: *const i64,
+        src: *const c_void,
+        index: *const c_void,
+        out: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        err: *mut c_void,
+        stream: *mut c_void,
+    ) -> i32;
     /// `out[..., j, ...] = src[..., index[..., j, ...], ...]` along
     /// `gather_dim`. f32.
     pub fn baracuda_kernels_gather_f32_run(
@@ -56897,6 +56916,25 @@ unsafe extern "C" {
         out: *const c_void,
     ) -> i32;
 
+    /// `baracuda_kernels_gather_f64_run` plus a nullable device `u32` that counts the
+    /// output cells skipped for an out-of-range index.
+    pub fn baracuda_kernels_gather_f64_checked_run(
+        out_numel: i64,
+        rank: i32,
+        gather_dim: i32,
+        src_dim_size: i32,
+        out_shape: *const i32,
+        stride_src: *const i64,
+        stride_index: *const i64,
+        stride_out: *const i64,
+        src: *const c_void,
+        index: *const c_void,
+        out: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        err: *mut c_void,
+        stream: *mut c_void,
+    ) -> i32;
     /// `gather` along `gather_dim`. f64.
     pub fn baracuda_kernels_gather_f64_run(
         out_numel: i64,
@@ -56929,6 +56967,25 @@ unsafe extern "C" {
         out: *const c_void,
     ) -> i32;
 
+    /// `baracuda_kernels_gather_i32_run` plus a nullable device `u32` that counts the
+    /// output cells skipped for an out-of-range index.
+    pub fn baracuda_kernels_gather_i32_checked_run(
+        out_numel: i64,
+        rank: i32,
+        gather_dim: i32,
+        src_dim_size: i32,
+        out_shape: *const i32,
+        stride_src: *const i64,
+        stride_index: *const i64,
+        stride_out: *const i64,
+        src: *const c_void,
+        index: *const c_void,
+        out: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        err: *mut c_void,
+        stream: *mut c_void,
+    ) -> i32;
     /// `gather` along `gather_dim`. i32.
     pub fn baracuda_kernels_gather_i32_run(
         out_numel: i64,
@@ -57922,6 +57979,25 @@ unsafe extern "C" {
     // the i32 sibling above except the `index` / `idx` / `src`
     // pointer dereferences int64.
 
+    /// `baracuda_kernels_gather_i64idx_f32_run` plus a nullable device `u32` that counts the
+    /// output cells skipped for an out-of-range index.
+    pub fn baracuda_kernels_gather_i64idx_f32_checked_run(
+        out_numel: i64,
+        rank: i32,
+        gather_dim: i32,
+        src_dim_size: i32,
+        out_shape: *const i32,
+        stride_src: *const i64,
+        stride_index: *const i64,
+        stride_out: *const i64,
+        src: *const c_void,
+        index: *const c_void,
+        out: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        err: *mut c_void,
+        stream: *mut c_void,
+    ) -> i32;
     /// `gather` FW — f32, i64 indices.
     pub fn baracuda_kernels_gather_i64idx_f32_run(
         out_numel: i64,
@@ -57954,6 +58030,25 @@ unsafe extern "C" {
         out: *const c_void,
     ) -> i32;
 
+    /// `baracuda_kernels_gather_i64idx_f64_run` plus a nullable device `u32` that counts the
+    /// output cells skipped for an out-of-range index.
+    pub fn baracuda_kernels_gather_i64idx_f64_checked_run(
+        out_numel: i64,
+        rank: i32,
+        gather_dim: i32,
+        src_dim_size: i32,
+        out_shape: *const i32,
+        stride_src: *const i64,
+        stride_index: *const i64,
+        stride_out: *const i64,
+        src: *const c_void,
+        index: *const c_void,
+        out: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        err: *mut c_void,
+        stream: *mut c_void,
+    ) -> i32;
     /// `gather` FW — f64, i64 indices.
     pub fn baracuda_kernels_gather_i64idx_f64_run(
         out_numel: i64,
@@ -57986,6 +58081,25 @@ unsafe extern "C" {
         out: *const c_void,
     ) -> i32;
 
+    /// `baracuda_kernels_gather_i64idx_i32_run` plus a nullable device `u32` that counts the
+    /// output cells skipped for an out-of-range index.
+    pub fn baracuda_kernels_gather_i64idx_i32_checked_run(
+        out_numel: i64,
+        rank: i32,
+        gather_dim: i32,
+        src_dim_size: i32,
+        out_shape: *const i32,
+        stride_src: *const i64,
+        stride_index: *const i64,
+        stride_out: *const i64,
+        src: *const c_void,
+        index: *const c_void,
+        out: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        err: *mut c_void,
+        stream: *mut c_void,
+    ) -> i32;
     /// `gather` FW — i32 values, i64 indices.
     pub fn baracuda_kernels_gather_i64idx_i32_run(
         out_numel: i64,
@@ -59193,6 +59307,25 @@ unsafe extern "C" {
         index: *const c_void,
         out: *const c_void,
     ) -> i32;
+    /// `baracuda_kernels_gather_u16_run` plus a nullable device `u32` that counts the
+    /// output cells skipped for an out-of-range index.
+    pub fn baracuda_kernels_gather_u16_checked_run(
+        out_numel: i64,
+        rank: i32,
+        gather_dim: i32,
+        src_dim_size: i32,
+        out_shape: *const i32,
+        stride_src: *const i64,
+        stride_index: *const i64,
+        stride_out: *const i64,
+        src: *const c_void,
+        index: *const c_void,
+        out: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        err: *mut c_void,
+        stream: *mut c_void,
+    ) -> i32;
     /// `baracuda_kernels_gather_u16_run` (baracuda kernels gather u16 run).
     pub fn baracuda_kernels_gather_u16_run(
         out_numel: i64,
@@ -59385,6 +59518,25 @@ unsafe extern "C" {
         src: *const c_void,
         index: *const c_void,
         out: *const c_void,
+    ) -> i32;
+    /// `baracuda_kernels_gather_i64idx_u16_run` plus a nullable device `u32` that counts the
+    /// output cells skipped for an out-of-range index.
+    pub fn baracuda_kernels_gather_i64idx_u16_checked_run(
+        out_numel: i64,
+        rank: i32,
+        gather_dim: i32,
+        src_dim_size: i32,
+        out_shape: *const i32,
+        stride_src: *const i64,
+        stride_index: *const i64,
+        stride_out: *const i64,
+        src: *const c_void,
+        index: *const c_void,
+        out: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        err: *mut c_void,
+        stream: *mut c_void,
     ) -> i32;
     /// `baracuda_kernels_gather_i64idx_u16_run` (baracuda kernels gather i64idx u16 run).
     pub fn baracuda_kernels_gather_i64idx_u16_run(
