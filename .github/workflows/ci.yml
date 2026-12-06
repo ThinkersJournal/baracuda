@@ -350,6 +350,9 @@ jobs:
       # invoke nvcc, so `--all-features` can't be used — enumerate the CUDA-free one.
       - name: clippy baracuda-optim distributed_optim (feature-gated, CUDA-free)
         run: cargo clippy --locked -p baracuda-optim --features distributed_optim -- -D warnings
+      # baracuda-cuda-sys is enumerated too: `--all-features` would turn on `bindgen`.
+      - name: clippy baracuda-cuda-sys gpu-run-guard (feature-gated, CUDA-free)
+        run: cargo clippy --locked -p baracuda-cuda-sys --features gpu-run-guard -- -D warnings
       # Device-test targets are gated behind the `device-tests` feature, not `#[ignore]`d.
       # They COMPILE without CUDA (libloading), so type-check + lint them here on every PR:
       # a gated test that CI never builds is indistinguishable from a passing one. They are

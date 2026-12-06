@@ -401,9 +401,25 @@ pub fn runtime() -> Result<&'static Runtime, LoaderError> {
         return Ok(r);
     }
     let lib = Library::open("cuda-runtime", platform::runtime_library_candidates())?;
+    #[cfg(feature = "gpu-run-guard")]
+    require_gpu_run_lock();
     let r = Runtime::empty(lib);
     let _ = RUNTIME.set(r);
     Ok(RUNTIME.get().expect("OnceLock set or lost race"))
+}
+
+/// Device-test builds only: refuse to use the GPU outside `gpu-run`, the
+/// machine-wide GPU lock (ROADMAP S19). Runs once `libcudart` has loaded and
+/// before any of its symbols is called, so the refusal never touches the device.
+/// The same rule as `baracuda_driver::test_support::require_gpu_run_lock`, copied
+/// because this crate sits below `baracuda-driver`.
+#[cfg(feature = "gpu-run-guard")]
+fn require_gpu_run_lock() {
+    let is_one = |name| std::env::var_os(name).is_some_and(|v| v == "1");
+    assert!(
+        is_one("GPU_RUN_HELD") || is_one("BARACUDA_ALLOW_UNGATED_GPU"),
+        "refusing to use the GPU outside gpu-run (GPU_RUN_HELD is not 1): the GPU is shared through one machine-wide lock.          Run `cargo gpu-test -p <crate> --features device-tests ...`. A machine with no other user of the GPU can set          BARACUDA_ALLOW_UNGATED_GPU=1."
+    );
 }
 
 #[cfg(test)]
