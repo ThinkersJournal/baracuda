@@ -20,7 +20,7 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 
 use baracuda_cutlass::{Error, Result};
-use baracuda_driver::Stream;
+use baracuda_driver::{DeviceBuffer, Stream};
 use baracuda_kernels_types::{
     ArchSku, BackendKind, Element, ElementKind, IndexElement, IndexElementKind, IndexingKind,
     KernelSku, MathPrecision, OpCategory, PlanPreference, PrecisionGuarantee, TensorMut, TensorRef,
@@ -83,7 +83,7 @@ pub struct IndexAddArgs<'a, T: Element, const N: usize, I: IndexElement = i32> {
 /// skipped and the output cell is left untouched (it may hold stale data, for `index_select` /
 /// `gather` the buffer's previous contents). This holds for every element type, f32 and half alike
 /// To detect it, run [`crate::IndexBoundsPlan`] on the index buffer (it raises `Error::IndexOutOfRange`);
-/// ROADMAP E4 tracks fusing that check into these launches.
+/// [`run_checked`](Self::run_checked) fuses that check into the launch.
 #[derive(Debug)]
 pub struct IndexAddPlan<T: Element, const N: usize> {
     desc: IndexAddDescriptor<N>,
@@ -229,6 +229,32 @@ impl<T: Element, const N: usize> IndexAddPlan<T, N> {
         _workspace: Workspace<'_>,
         args: IndexAddArgs<'_, T, N, I>,
     ) -> Result<()> {
+        self.launch(stream, args, core::ptr::null_mut())
+    }
+
+    /// [`run`](Self::run), and the same launch adds one to `err[0]` for every update it skips
+    /// because its index is out of range. The word is never cleared here (it is sticky), so zero it
+    /// before the first launch. Read it with
+    /// [`IndexBoundsPlan::check`](crate::IndexBoundsPlan::check) at the next synchronisation point.
+    pub fn run_checked<I: IndexElement>(
+        &self,
+        stream: &Stream,
+        _workspace: Workspace<'_>,
+        args: IndexAddArgs<'_, T, N, I>,
+        err: &mut DeviceBuffer<u32>,
+    ) -> Result<()> {
+        if err.is_empty() {
+            return Err(Error::BufferTooSmall { needed: 1, got: 0 });
+        }
+        self.launch(stream, args, err.as_raw().0 as *mut c_void)
+    }
+
+    fn launch<I: IndexElement>(
+        &self,
+        stream: &Stream,
+        args: IndexAddArgs<'_, T, N, I>,
+        err: *mut c_void,
+    ) -> Result<()> {
         self.can_implement(&args)?;
         let src_numel = args.src.numel();
         if src_numel == 0 {
@@ -246,7 +272,7 @@ impl<T: Element, const N: usize> IndexAddPlan<T, N> {
 
         let status = match (T::KIND, I::KIND) {
             (ElementKind::F32, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_add_f32_run(
+                baracuda_kernels_sys::baracuda_kernels_index_add_f32_checked_run(
                     src_numel,
                     rank,
                     self.desc.add_dim,
@@ -259,11 +285,12 @@ impl<T: Element, const N: usize> IndexAddPlan<T, N> {
                     dst_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F64, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_add_f64_run(
+                baracuda_kernels_sys::baracuda_kernels_index_add_f64_checked_run(
                     src_numel,
                     rank,
                     self.desc.add_dim,
@@ -276,11 +303,12 @@ impl<T: Element, const N: usize> IndexAddPlan<T, N> {
                     dst_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F16, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_add_f16_run(
+                baracuda_kernels_sys::baracuda_kernels_index_add_f16_checked_run(
                     src_numel,
                     rank,
                     self.desc.add_dim,
@@ -293,11 +321,12 @@ impl<T: Element, const N: usize> IndexAddPlan<T, N> {
                     dst_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::Bf16, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_add_bf16_run(
+                baracuda_kernels_sys::baracuda_kernels_index_add_bf16_checked_run(
                     src_numel,
                     rank,
                     self.desc.add_dim,
@@ -310,11 +339,12 @@ impl<T: Element, const N: usize> IndexAddPlan<T, N> {
                     dst_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F32, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_add_i64idx_f32_run(
+                baracuda_kernels_sys::baracuda_kernels_index_add_i64idx_f32_checked_run(
                     src_numel,
                     rank,
                     self.desc.add_dim,
@@ -327,11 +357,12 @@ impl<T: Element, const N: usize> IndexAddPlan<T, N> {
                     dst_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F64, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_add_i64idx_f64_run(
+                baracuda_kernels_sys::baracuda_kernels_index_add_i64idx_f64_checked_run(
                     src_numel,
                     rank,
                     self.desc.add_dim,
@@ -344,11 +375,12 @@ impl<T: Element, const N: usize> IndexAddPlan<T, N> {
                     dst_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F16, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_add_i64idx_f16_run(
+                baracuda_kernels_sys::baracuda_kernels_index_add_i64idx_f16_checked_run(
                     src_numel,
                     rank,
                     self.desc.add_dim,
@@ -361,11 +393,12 @@ impl<T: Element, const N: usize> IndexAddPlan<T, N> {
                     dst_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::Bf16, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_add_i64idx_bf16_run(
+                baracuda_kernels_sys::baracuda_kernels_index_add_i64idx_bf16_checked_run(
                     src_numel,
                     rank,
                     self.desc.add_dim,
@@ -378,6 +411,7 @@ impl<T: Element, const N: usize> IndexAddPlan<T, N> {
                     dst_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },

@@ -263,7 +263,8 @@ __global__ void scatter_add_kernel(
     DimsI32 upd_shape,
     DimsI64 stride_upd,
     DimsI64 stride_index,
-    DimsI64 stride_out)
+    DimsI64 stride_out,
+    uint32_t* __restrict__ oob)   // nullable: counts skipped out-of-range cells
 {
     int64_t tid  = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
     int64_t step = (int64_t)gridDim.x  * (int64_t)blockDim.x;
@@ -284,6 +285,7 @@ __global__ void scatter_add_kernel(
         }
         int64_t idx_val = (int64_t)index[idx_off];
         if (idx_val < 0 || idx_val >= (int64_t)out_dim_size) {
+            if (oob != nullptr) atomicAdd(oob, 1u);
             continue;
         }
         int64_t out_off = 0;
@@ -306,7 +308,8 @@ __host__ inline int32_t launch_scatter_add(
     const int64_t* stride_upd_host,
     const int64_t* stride_index_host,
     const int64_t* stride_out_host,
-    cudaStream_t stream)
+    cudaStream_t stream,
+    uint32_t* oob = nullptr)
 {
     if (rank < 0 || rank > MAX_RANK) return 2;
     if (scatter_dim < 0 || scatter_dim >= rank) return 2;
@@ -325,7 +328,7 @@ __host__ inline int32_t launch_scatter_add(
     if (blocks <= 0) blocks = 1;
     scatter_add_kernel<T, IndexT><<<blocks, kBlock, 0, stream>>>(
         updates, index, out, upd_numel, rank, scatter_dim, out_dim_size,
-        sh, su, si, so);
+        sh, su, si, so, oob);
     cudaError_t err = cudaGetLastError();
     return (err == cudaSuccess) ? 0 : 5;
 }
@@ -352,7 +355,8 @@ __global__ void scatter_kernel(
     DimsI32 upd_shape,
     DimsI64 stride_upd,
     DimsI64 stride_index,
-    DimsI64 stride_out)
+    DimsI64 stride_out,
+    uint32_t* __restrict__ oob)   // nullable: counts skipped out-of-range cells
 {
     int64_t tid  = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
     int64_t step = (int64_t)gridDim.x  * (int64_t)blockDim.x;
@@ -373,6 +377,7 @@ __global__ void scatter_kernel(
         }
         int64_t idx_val = (int64_t)index[idx_off];
         if (idx_val < 0 || idx_val >= (int64_t)out_dim_size) {
+            if (oob != nullptr) atomicAdd(oob, 1u);
             continue;
         }
         int64_t out_off = 0;
@@ -396,7 +401,8 @@ __host__ inline int32_t launch_scatter(
     const int64_t* stride_upd_host,
     const int64_t* stride_index_host,
     const int64_t* stride_out_host,
-    cudaStream_t stream)
+    cudaStream_t stream,
+    uint32_t* oob = nullptr)
 {
     if (rank < 0 || rank > MAX_RANK) return 2;
     if (scatter_dim < 0 || scatter_dim >= rank) return 2;
@@ -415,7 +421,7 @@ __host__ inline int32_t launch_scatter(
     if (blocks <= 0) blocks = 1;
     scatter_kernel<T, IndexT><<<blocks, kBlock, 0, stream>>>(
         updates, index, out, upd_numel, rank, scatter_dim, out_dim_size,
-        sh, su, si, so);
+        sh, su, si, so, oob);
     cudaError_t err = cudaGetLastError();
     return (err == cudaSuccess) ? 0 : 5;
 }
@@ -448,7 +454,8 @@ __global__ void index_add_kernel(
     int32_t dst_dim_size,
     DimsI32 src_shape,
     DimsI64 stride_src,
-    DimsI64 stride_dst)
+    DimsI64 stride_dst,
+    uint32_t* __restrict__ oob)   // nullable: counts skipped out-of-range cells
 {
     int64_t tid  = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
     int64_t step = (int64_t)gridDim.x  * (int64_t)blockDim.x;
@@ -464,6 +471,7 @@ __global__ void index_add_kernel(
         // 1-D idx; look up using the add-axis coord.
         int64_t idx_val = (int64_t)idx[coord[add_dim]];
         if (idx_val < 0 || idx_val >= (int64_t)dst_dim_size) {
+            if (oob != nullptr) atomicAdd(oob, 1u);
             continue;
         }
         int64_t src_off = 0;
@@ -487,7 +495,8 @@ __host__ inline int32_t launch_index_add(
     const int32_t* src_shape_host,
     const int64_t* stride_src_host,
     const int64_t* stride_dst_host,
-    cudaStream_t stream)
+    cudaStream_t stream,
+    uint32_t* oob = nullptr)
 {
     if (rank < 0 || rank > MAX_RANK) return 2;
     if (add_dim < 0 || add_dim >= rank) return 2;
@@ -505,7 +514,7 @@ __host__ inline int32_t launch_index_add(
     if (blocks <= 0) blocks = 1;
     index_add_kernel<T, IndexT><<<blocks, kBlock, 0, stream>>>(
         src, idx, dst, src_numel, rank, add_dim, dst_dim_size,
-        sh, ss, sd);
+        sh, ss, sd, oob);
     cudaError_t err = cudaGetLastError();
     return (err == cudaSuccess) ? 0 : 5;
 }
@@ -1081,6 +1090,35 @@ __host__ inline int32_t launch_nonzero(
             upd_numel, rank, scatter_dim, out_dim_size,                                           \
             upd_shape, stride_upd, stride_index, stride_out, stream);                             \
     }                                                                                              \
+    extern "C" int32_t baracuda_kernels_##NAME##_checked_run(                                      \
+        int64_t upd_numel,                                                                         \
+        int32_t rank,                                                                              \
+        int32_t scatter_dim,                                                                       \
+        int32_t out_dim_size,                                                                      \
+        const int32_t* upd_shape,                                                                  \
+        const int64_t* stride_upd,                                                                 \
+        const int64_t* stride_index,                                                               \
+        const int64_t* stride_out,                                                                 \
+        const void* updates,                                                                       \
+        const void* index,                                                                         \
+        void* out,                                                                                 \
+        void* /*workspace*/, size_t /*workspace_bytes*/,                                           \
+        void* oob, void* stream_ptr)                                                               \
+    {                                                                                              \
+        if (upd_numel < 0) return 2;                                                               \
+        if (upd_numel == 0) return 0;                                                              \
+        if (updates == nullptr || index == nullptr || out == nullptr) return 2;                    \
+        if (upd_shape == nullptr || stride_upd == nullptr ||                                       \
+            stride_index == nullptr || stride_out == nullptr) return 2;                            \
+        cudaStream_t stream = static_cast<cudaStream_t>(stream_ptr);                               \
+        return baracuda::indexing::launch_scatter_add<T, INDEX_T>(                                 \
+            static_cast<const T*>(updates),                                                        \
+            static_cast<const INDEX_T*>(index),                                                    \
+            static_cast<T*>(out),                                                                  \
+            upd_numel, rank, scatter_dim, out_dim_size,                                            \
+            upd_shape, stride_upd, stride_index, stride_out, stream,                               \
+            static_cast<uint32_t*>(oob));                                                          \
+    }                                                                                              \
     extern "C" int32_t baracuda_kernels_##NAME##_can_implement(                                   \
         int64_t upd_numel,                                                                         \
         int32_t rank,                                                                              \
@@ -1131,6 +1169,35 @@ __host__ inline int32_t launch_nonzero(
             static_cast<T*>(out),                                                                  \
             upd_numel, rank, scatter_dim, out_dim_size,                                           \
             upd_shape, stride_upd, stride_index, stride_out, stream);                             \
+    }                                                                                              \
+    extern "C" int32_t baracuda_kernels_##NAME##_checked_run(                                      \
+        int64_t upd_numel,                                                                         \
+        int32_t rank,                                                                              \
+        int32_t scatter_dim,                                                                       \
+        int32_t out_dim_size,                                                                      \
+        const int32_t* upd_shape,                                                                  \
+        const int64_t* stride_upd,                                                                 \
+        const int64_t* stride_index,                                                               \
+        const int64_t* stride_out,                                                                 \
+        const void* updates,                                                                       \
+        const void* index,                                                                         \
+        void* out,                                                                                 \
+        void* /*workspace*/, size_t /*workspace_bytes*/,                                           \
+        void* oob, void* stream_ptr)                                                               \
+    {                                                                                              \
+        if (upd_numel < 0) return 2;                                                               \
+        if (upd_numel == 0) return 0;                                                              \
+        if (updates == nullptr || index == nullptr || out == nullptr) return 2;                    \
+        if (upd_shape == nullptr || stride_upd == nullptr ||                                       \
+            stride_index == nullptr || stride_out == nullptr) return 2;                            \
+        cudaStream_t stream = static_cast<cudaStream_t>(stream_ptr);                               \
+        return baracuda::indexing::launch_scatter<T, INDEX_T>(                                     \
+            static_cast<const T*>(updates),                                                        \
+            static_cast<const INDEX_T*>(index),                                                    \
+            static_cast<T*>(out),                                                                  \
+            upd_numel, rank, scatter_dim, out_dim_size,                                            \
+            upd_shape, stride_upd, stride_index, stride_out, stream,                               \
+            static_cast<uint32_t*>(oob));                                                          \
     }                                                                                              \
     extern "C" int32_t baracuda_kernels_##NAME##_can_implement(                                   \
         int64_t upd_numel,                                                                         \
@@ -1183,6 +1250,33 @@ __host__ inline int32_t launch_nonzero(
             static_cast<T*>(dst),                                                                  \
             src_numel, rank, add_dim, dst_dim_size,                                               \
             src_shape, stride_src, stride_dst, stream);                                           \
+    }                                                                                              \
+    extern "C" int32_t baracuda_kernels_##NAME##_checked_run(                                      \
+        int64_t src_numel,                                                                         \
+        int32_t rank,                                                                              \
+        int32_t add_dim,                                                                           \
+        int32_t dst_dim_size,                                                                      \
+        const int32_t* src_shape,                                                                  \
+        const int64_t* stride_src,                                                                 \
+        const int64_t* stride_dst,                                                                 \
+        const void* src,                                                                           \
+        const void* idx,                                                                           \
+        void* dst,                                                                                 \
+        void* /*workspace*/, size_t /*workspace_bytes*/,                                           \
+        void* oob, void* stream_ptr)                                                               \
+    {                                                                                              \
+        if (src_numel < 0) return 2;                                                               \
+        if (src_numel == 0) return 0;                                                              \
+        if (src == nullptr || idx == nullptr || dst == nullptr) return 2;                          \
+        if (src_shape == nullptr || stride_src == nullptr || stride_dst == nullptr) return 2;      \
+        cudaStream_t stream = static_cast<cudaStream_t>(stream_ptr);                               \
+        return baracuda::indexing::launch_index_add<T, INDEX_T>(                                   \
+            static_cast<const T*>(src),                                                            \
+            static_cast<const INDEX_T*>(idx),                                                      \
+            static_cast<T*>(dst),                                                                  \
+            src_numel, rank, add_dim, dst_dim_size,                                                \
+            src_shape, stride_src, stride_dst, stream,                                             \
+            static_cast<uint32_t*>(oob));                                                          \
     }                                                                                              \
     extern "C" int32_t baracuda_kernels_##NAME##_can_implement(                                   \
         int64_t src_numel,                                                                         \
