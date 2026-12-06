@@ -18,7 +18,7 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 
 use baracuda_cutlass::{Error, Result};
-use baracuda_driver::Stream;
+use baracuda_driver::{DeviceBuffer, Stream};
 use baracuda_kernels_types::{
     ArchSku, BackendKind, Element, ElementKind, IndexElement, IndexElementKind, IndexingKind,
     KernelSku, MathPrecision, OpCategory, PlanPreference, PrecisionGuarantee, TensorMut, TensorRef,
@@ -80,7 +80,7 @@ pub struct IndexSelectArgs<'a, T: Element, const N: usize, I: IndexElement = i32
 /// skipped and the output cell is left untouched (it may hold stale data, for `index_select` /
 /// `gather` the buffer's previous contents). This holds for every element type, f32 and half alike
 /// To detect it, run [`crate::IndexBoundsPlan`] on the index buffer (it raises `Error::IndexOutOfRange`);
-/// ROADMAP E4 tracks fusing that check into these launches.
+/// [`run_checked`](Self::run_checked) fuses that check into the launch.
 #[derive(Debug)]
 pub struct IndexSelectPlan<T: Element, const N: usize> {
     desc: IndexSelectDescriptor<N>,
@@ -226,6 +226,32 @@ impl<T: Element, const N: usize> IndexSelectPlan<T, N> {
         _workspace: Workspace<'_>,
         args: IndexSelectArgs<'_, T, N, I>,
     ) -> Result<()> {
+        self.launch(stream, args, core::ptr::null_mut())
+    }
+
+    /// [`run`](Self::run), and the same launch adds one to `err[0]` for every output cell it skips
+    /// because its index is out of range. The word is never cleared here (it is sticky), so zero it
+    /// before the first launch. Read it with
+    /// [`IndexBoundsPlan::check`](crate::IndexBoundsPlan::check) at the next synchronisation point.
+    pub fn run_checked<I: IndexElement>(
+        &self,
+        stream: &Stream,
+        _workspace: Workspace<'_>,
+        args: IndexSelectArgs<'_, T, N, I>,
+        err: &mut DeviceBuffer<u32>,
+    ) -> Result<()> {
+        if err.is_empty() {
+            return Err(Error::BufferTooSmall { needed: 1, got: 0 });
+        }
+        self.launch(stream, args, err.as_raw().0 as *mut c_void)
+    }
+
+    fn launch<I: IndexElement>(
+        &self,
+        stream: &Stream,
+        args: IndexSelectArgs<'_, T, N, I>,
+        err: *mut c_void,
+    ) -> Result<()> {
         self.can_implement(&args)?;
         let out_numel = args.out.numel();
         if out_numel == 0 {
@@ -241,153 +267,58 @@ impl<T: Element, const N: usize> IndexSelectPlan<T, N> {
         let stride_out = args.out.stride();
         let rank = N as i32;
 
-        let status = match (T::KIND, I::KIND) {
-            (ElementKind::F32, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_select_f32_run(
-                    out_numel,
-                    rank,
-                    self.desc.select_dim,
-                    self.desc.src_dim_size,
-                    out_shape.as_ptr(),
-                    stride_src.as_ptr(),
-                    stride_out.as_ptr(),
-                    src_ptr,
-                    idx_ptr,
-                    out_ptr,
-                    core::ptr::null_mut(),
-                    0,
-                    stream_ptr,
-                )
-            },
-            (ElementKind::F64, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_select_f64_run(
-                    out_numel,
-                    rank,
-                    self.desc.select_dim,
-                    self.desc.src_dim_size,
-                    out_shape.as_ptr(),
-                    stride_src.as_ptr(),
-                    stride_out.as_ptr(),
-                    src_ptr,
-                    idx_ptr,
-                    out_ptr,
-                    core::ptr::null_mut(),
-                    0,
-                    stream_ptr,
-                )
-            },
-            (ElementKind::I32, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_select_i32_run(
-                    out_numel,
-                    rank,
-                    self.desc.select_dim,
-                    self.desc.src_dim_size,
-                    out_shape.as_ptr(),
-                    stride_src.as_ptr(),
-                    stride_out.as_ptr(),
-                    src_ptr,
-                    idx_ptr,
-                    out_ptr,
-                    core::ptr::null_mut(),
-                    0,
-                    stream_ptr,
-                )
-            },
-            (ElementKind::F32, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_select_i64idx_f32_run(
-                    out_numel,
-                    rank,
-                    self.desc.select_dim,
-                    self.desc.src_dim_size,
-                    out_shape.as_ptr(),
-                    stride_src.as_ptr(),
-                    stride_out.as_ptr(),
-                    src_ptr,
-                    idx_ptr,
-                    out_ptr,
-                    core::ptr::null_mut(),
-                    0,
-                    stream_ptr,
-                )
-            },
-            (ElementKind::F64, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_select_i64idx_f64_run(
-                    out_numel,
-                    rank,
-                    self.desc.select_dim,
-                    self.desc.src_dim_size,
-                    out_shape.as_ptr(),
-                    stride_src.as_ptr(),
-                    stride_out.as_ptr(),
-                    src_ptr,
-                    idx_ptr,
-                    out_ptr,
-                    core::ptr::null_mut(),
-                    0,
-                    stream_ptr,
-                )
-            },
-            (ElementKind::I32, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_index_select_i64idx_i32_run(
-                    out_numel,
-                    rank,
-                    self.desc.select_dim,
-                    self.desc.src_dim_size,
-                    out_shape.as_ptr(),
-                    stride_src.as_ptr(),
-                    stride_out.as_ptr(),
-                    src_ptr,
-                    idx_ptr,
-                    out_ptr,
-                    core::ptr::null_mut(),
-                    0,
-                    stream_ptr,
-                )
-            },
-            (ElementKind::F16 | ElementKind::Bf16, IndexElementKind::I32) => unsafe {
-                // f16 and bf16 are two bytes with no arithmetic: the kernel is a bit copy, so the 16-bit
-                // integer instantiation is exact for every value (NaN payloads, -0, subnormals, infinities).
-                baracuda_kernels_sys::baracuda_kernels_index_select_u16_run(
-                    out_numel,
-                    rank,
-                    self.desc.select_dim,
-                    self.desc.src_dim_size,
-                    out_shape.as_ptr(),
-                    stride_src.as_ptr(),
-                    stride_out.as_ptr(),
-                    src_ptr,
-                    idx_ptr,
-                    out_ptr,
-                    core::ptr::null_mut(),
-                    0,
-                    stream_ptr,
-                )
-            },
-            (ElementKind::F16 | ElementKind::Bf16, IndexElementKind::I64) => unsafe {
-                // f16 and bf16 are two bytes with no arithmetic: the kernel is a bit copy, so the 16-bit
-                // integer instantiation is exact for every value (NaN payloads, -0, subnormals, infinities).
-                baracuda_kernels_sys::baracuda_kernels_index_select_i64idx_u16_run(
-                    out_numel,
-                    rank,
-                    self.desc.select_dim,
-                    self.desc.src_dim_size,
-                    out_shape.as_ptr(),
-                    stride_src.as_ptr(),
-                    stride_out.as_ptr(),
-                    src_ptr,
-                    idx_ptr,
-                    out_ptr,
-                    core::ptr::null_mut(),
-                    0,
-                    stream_ptr,
-                )
-            },
+        // f16 and bf16 are two bytes with no arithmetic: the kernel is a bit copy, so the 16-bit
+        // integer instantiation is exact for every value (NaN payloads, -0, subnormals, infinities).
+        let launch = match (T::KIND, I::KIND) {
+            (ElementKind::F32, IndexElementKind::I32) => {
+                baracuda_kernels_sys::baracuda_kernels_index_select_f32_checked_run
+            }
+            (ElementKind::F64, IndexElementKind::I32) => {
+                baracuda_kernels_sys::baracuda_kernels_index_select_f64_checked_run
+            }
+            (ElementKind::I32, IndexElementKind::I32) => {
+                baracuda_kernels_sys::baracuda_kernels_index_select_i32_checked_run
+            }
+            (ElementKind::F16 | ElementKind::Bf16, IndexElementKind::I32) => {
+                baracuda_kernels_sys::baracuda_kernels_index_select_u16_checked_run
+            }
+            (ElementKind::F32, IndexElementKind::I64) => {
+                baracuda_kernels_sys::baracuda_kernels_index_select_i64idx_f32_checked_run
+            }
+            (ElementKind::F64, IndexElementKind::I64) => {
+                baracuda_kernels_sys::baracuda_kernels_index_select_i64idx_f64_checked_run
+            }
+            (ElementKind::I32, IndexElementKind::I64) => {
+                baracuda_kernels_sys::baracuda_kernels_index_select_i64idx_i32_checked_run
+            }
+            (ElementKind::F16 | ElementKind::Bf16, IndexElementKind::I64) => {
+                baracuda_kernels_sys::baracuda_kernels_index_select_i64idx_u16_checked_run
+            }
             _ => {
                 return Err(Error::Unsupported(
                     "baracuda-kernels::IndexSelectPlan::run reached an unimplemented dtype \
                      — select() should have caught this",
                 ));
             }
+        };
+        // SAFETY: `can_implement` checked shapes and buffer lengths; `err` is null or a live word.
+        let status = unsafe {
+            launch(
+                out_numel,
+                rank,
+                self.desc.select_dim,
+                self.desc.src_dim_size,
+                out_shape.as_ptr(),
+                stride_src.as_ptr(),
+                stride_out.as_ptr(),
+                src_ptr,
+                idx_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                err,
+                stream_ptr,
+            )
         };
         super::gather::map_status(status)
     }

@@ -524,7 +524,8 @@ __global__ void index_select_kernel(
     int32_t src_dim_size,
     DimsI32 out_shape,
     DimsI64 stride_src,
-    DimsI64 stride_out)
+    DimsI64 stride_out,
+    uint32_t* __restrict__ oob)   // nullable: counts skipped out-of-range cells
 {
     int64_t tid  = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
     int64_t step = (int64_t)gridDim.x  * (int64_t)blockDim.x;
@@ -540,6 +541,7 @@ __global__ void index_select_kernel(
         // The select axis coord is used to look up the 1-D index.
         int64_t idx_val = (int64_t)idx[coord[select_dim]];
         if (idx_val < 0 || idx_val >= (int64_t)src_dim_size) {
+            if (oob != nullptr) atomicAdd(oob, 1u);
             continue;
         }
         int64_t out_off = 0;
@@ -563,7 +565,8 @@ __host__ inline int32_t launch_index_select(
     const int32_t* out_shape_host,
     const int64_t* stride_src_host,
     const int64_t* stride_out_host,
-    cudaStream_t stream)
+    cudaStream_t stream,
+    uint32_t* oob = nullptr)
 {
     if (rank < 0 || rank > MAX_RANK) return 2;
     if (select_dim < 0 || select_dim >= rank) return 2;
@@ -581,7 +584,7 @@ __host__ inline int32_t launch_index_select(
     if (blocks <= 0) blocks = 1;
     index_select_kernel<T, IndexT><<<blocks, kBlock, 0, stream>>>(
         src, idx, out, out_numel, rank, select_dim, src_dim_size,
-        sh, ss, so);
+        sh, ss, so, oob);
     cudaError_t err = cudaGetLastError();
     return (err == cudaSuccess) ? 0 : 5;
 }
@@ -1194,6 +1197,32 @@ __host__ inline int32_t launch_nonzero(
             static_cast<T*>(out),                                                                  \
             out_numel, rank, select_dim, src_dim_size,                                            \
             out_shape, stride_src, stride_out, stream);                                           \
+    }                                                                                              \
+    extern "C" int32_t baracuda_kernels_##NAME##_checked_run(                                      \
+        int64_t out_numel,                                                                         \
+        int32_t rank,                                                                              \
+        int32_t select_dim,                                                                        \
+        int32_t src_dim_size,                                                                      \
+        const int32_t* out_shape,                                                                  \
+        const int64_t* stride_src,                                                                 \
+        const int64_t* stride_out,                                                                 \
+        const void* src,                                                                           \
+        const void* idx,                                                                           \
+        void* out,                                                                                 \
+        void* /*workspace*/, size_t /*workspace_bytes*/,                                           \
+        void* oob, void* stream_ptr)                                                               \
+    {                                                                                              \
+        if (out_numel < 0) return 2;                                                               \
+        if (out_numel == 0) return 0;                                                              \
+        if (src == nullptr || idx == nullptr || out == nullptr) return 2;                          \
+        if (out_shape == nullptr || stride_src == nullptr || stride_out == nullptr) return 2;      \
+        cudaStream_t stream = static_cast<cudaStream_t>(stream_ptr);                               \
+        return baracuda::indexing::launch_index_select<T, INDEX_T>(                                \
+            static_cast<const T*>(src),                                                            \
+            static_cast<const INDEX_T*>(idx),                                                      \
+            static_cast<T*>(out),                                                                  \
+            out_numel, rank, select_dim, src_dim_size,                                             \
+            out_shape, stride_src, stride_out, stream, static_cast<uint32_t*>(oob));               \
     }                                                                                              \
     extern "C" int32_t baracuda_kernels_##NAME##_can_implement(                                   \
         int64_t out_numel,                                                                         \

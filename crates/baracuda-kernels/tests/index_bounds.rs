@@ -149,3 +149,44 @@ fn pairs_with_index_select() {
     assert_eq!(&got[6..9], &[9.0, 10.0, 11.0]); // row 3
     assert_eq!(&got[9..12], &[-7.0; 3], "skipped cell untouched");
 }
+
+/// ROADMAP E4b: the select launch itself counts the cells it skips, and the word is sticky.
+#[test]
+fn index_select_run_checked_counts_skipped_cells() {
+    let (ctx, stream) = setup();
+    let src: Vec<f32> = (0..12).map(|i| i as f32).collect(); // [4, 3]
+    let dsrc = DeviceBuffer::from_slice(&ctx, &src).unwrap();
+    let mut dout = DeviceBuffer::from_slice(&ctx, &[-7.0f32; 12]).unwrap();
+    let mut flag = DeviceBuffer::from_slice(&ctx, &[0u32]).unwrap();
+    let out_shape = [4, 3];
+    let desc = IndexSelectDescriptor {
+        out_shape,
+        select_dim: 0,
+        src_dim_size: 4,
+        element: ElementKind::F32,
+    };
+    let plan = IndexSelectPlan::<f32, 2>::select(&stream, &desc, PlanPreference::default())
+        .expect("select");
+    let mut launch = |idx: [i64; 4], flag: &mut DeviceBuffer<u32>| {
+        let didx = DeviceBuffer::from_slice(&ctx, &idx).unwrap();
+        plan.run_checked(
+            &stream,
+            Workspace::None,
+            IndexSelectArgs::<f32, 2, i64> {
+                src: TensorRef::new(dsrc.as_slice(), [4, 3], contiguous_stride([4, 3])).unwrap(),
+                idx: TensorRef::new(didx.as_slice(), [4], contiguous_stride([4])).unwrap(),
+                out: TensorMut::new(dout.as_slice_mut(), out_shape, contiguous_stride(out_shape))
+                    .unwrap(),
+            },
+            flag,
+        )
+        .expect("run_checked");
+        stream.synchronize().unwrap();
+    };
+    launch([0, 1, 2, 3], &mut flag);
+    assert_eq!(count(&stream, &flag), 0, "all in range");
+    launch([1, 9, 3, -1], &mut flag);
+    assert_eq!(count(&stream, &flag), 6, "two skipped rows of three cells");
+    launch([0, 1, 2, 4], &mut flag);
+    assert_eq!(count(&stream, &flag), 9, "sticky across launches");
+}
