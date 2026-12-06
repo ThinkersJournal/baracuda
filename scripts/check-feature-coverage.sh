@@ -32,8 +32,8 @@ ALL_FEATURES=(
 # MIXED crates: some features need the toolkit, so `--all-features` can't be used;
 # the CUDA-FREE feature(s) are enumerated in CI and pinned here. Any OTHER feature
 # that gates code must be either listed here or CUDA-denylisted below, or it reds.
-declare -A ENUMERATED=( [baracuda-optim]="distributed_optim" )
-declare -A CUDA_FEATURES=( [baracuda-optim]="sm80 sm89 sm90a" )
+declare -A ENUMERATED=( [baracuda-optim]="distributed_optim" [baracuda-cuda-sys]="gpu-run-guard" )
+declare -A CUDA_FEATURES=( [baracuda-optim]="sm80 sm89 sm90a" [baracuda-cuda-sys]="" )
 # Crates whose feature-gated code genuinely needs nvcc/CUDA headers → uncovered by
 # design (no CI CUDA runner); recorded so the absence is a stated blindness, not a
 # gap someone "fixes" by adding a step that then skips-green on the runner.
