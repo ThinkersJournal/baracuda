@@ -124,6 +124,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           powershell -NoProfile -File scripts/test-gpu-run-interleave.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      # The holder lockfile and log are in a directory every participant account can write.
+      - name: gpu-run shared state dir test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/test-gpu-run-state-dir.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -NoProfile -File scripts/test-gpu-run-state-dir.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       # Crate-licence guard: `MIT OR Apache-2.0` requires the licence text to
       # travel with every copy, and a published crate contains only files from its
       # own directory. alpha.79 shipped 69 crates with no licence text (the
