@@ -11,8 +11,10 @@
 
 use baracuda_driver::{Context, Device, DeviceBuffer, Stream, init};
 use baracuda_kernels::{
-    ElementKind, Error, IndexBoundsArgs, IndexBoundsPlan, IndexElement, IndexSelectArgs,
-    IndexSelectDescriptor, IndexSelectPlan, PlanPreference, TensorMut, TensorRef, Workspace,
+    ElementKind, Error, GatherArgs, GatherDescriptor, GatherPlan, IndexAddArgs, IndexAddDescriptor,
+    IndexAddPlan, IndexBoundsArgs, IndexBoundsPlan, IndexElement, IndexSelectArgs,
+    IndexSelectDescriptor, IndexSelectPlan, PlanPreference, ScatterAddArgs, ScatterAddDescriptor,
+    ScatterAddPlan, ScatterArgs, ScatterDescriptor, ScatterPlan, TensorMut, TensorRef, Workspace,
     contiguous_stride,
 };
 
@@ -148,4 +150,208 @@ fn pairs_with_index_select() {
     assert_eq!(&got[3..6], &[-7.0; 3], "skipped cell untouched");
     assert_eq!(&got[6..9], &[9.0, 10.0, 11.0]); // row 3
     assert_eq!(&got[9..12], &[-7.0; 3], "skipped cell untouched");
+}
+
+/// ROADMAP E4b: the select launch itself counts the cells it skips, and the word is sticky.
+#[test]
+fn index_select_run_checked_counts_skipped_cells() {
+    let (ctx, stream) = setup();
+    let src: Vec<f32> = (0..12).map(|i| i as f32).collect(); // [4, 3]
+    let dsrc = DeviceBuffer::from_slice(&ctx, &src).unwrap();
+    let mut dout = DeviceBuffer::from_slice(&ctx, &[-7.0f32; 12]).unwrap();
+    let mut flag = DeviceBuffer::from_slice(&ctx, &[0u32]).unwrap();
+    let out_shape = [4, 3];
+    let desc = IndexSelectDescriptor {
+        out_shape,
+        select_dim: 0,
+        src_dim_size: 4,
+        element: ElementKind::F32,
+    };
+    let plan = IndexSelectPlan::<f32, 2>::select(&stream, &desc, PlanPreference::default())
+        .expect("select");
+    let mut launch = |idx: [i64; 4], flag: &mut DeviceBuffer<u32>| {
+        let didx = DeviceBuffer::from_slice(&ctx, &idx).unwrap();
+        plan.run_checked(
+            &stream,
+            Workspace::None,
+            IndexSelectArgs::<f32, 2, i64> {
+                src: TensorRef::new(dsrc.as_slice(), [4, 3], contiguous_stride([4, 3])).unwrap(),
+                idx: TensorRef::new(didx.as_slice(), [4], contiguous_stride([4])).unwrap(),
+                out: TensorMut::new(dout.as_slice_mut(), out_shape, contiguous_stride(out_shape))
+                    .unwrap(),
+            },
+            flag,
+        )
+        .expect("run_checked");
+        stream.synchronize().unwrap();
+    };
+    launch([0, 1, 2, 3], &mut flag);
+    assert_eq!(count(&stream, &flag), 0, "all in range");
+    launch([1, 9, 3, -1], &mut flag);
+    assert_eq!(count(&stream, &flag), 6, "two skipped rows of three cells");
+    launch([0, 1, 2, 4], &mut flag);
+    assert_eq!(count(&stream, &flag), 9, "sticky across launches");
+}
+
+/// ROADMAP E4b: the gather launch itself counts the cells it skips, and the word is sticky.
+#[test]
+fn gather_run_checked_counts_skipped_cells() {
+    let (ctx, stream) = setup();
+    let src: Vec<f32> = (0..12).map(|i| i as f32).collect(); // [4, 3]
+    let dsrc = DeviceBuffer::from_slice(&ctx, &src).unwrap();
+    let mut dout = DeviceBuffer::from_slice(&ctx, &[-7.0f32; 6]).unwrap();
+    let mut flag = DeviceBuffer::from_slice(&ctx, &[0u32]).unwrap();
+    let out_shape = [2, 3];
+    let desc = GatherDescriptor {
+        out_shape,
+        gather_dim: 0,
+        src_dim_size: 4,
+        element: ElementKind::F32,
+    };
+    let plan =
+        GatherPlan::<f32, 2>::select(&stream, &desc, PlanPreference::default()).expect("select");
+    let mut launch = |idx: [i32; 6], flag: &mut DeviceBuffer<u32>| {
+        let didx = DeviceBuffer::from_slice(&ctx, &idx).unwrap();
+        plan.run_checked(
+            &stream,
+            Workspace::None,
+            GatherArgs::<f32, 2, i32> {
+                src: TensorRef::new(dsrc.as_slice(), [4, 3], contiguous_stride([4, 3])).unwrap(),
+                index: TensorRef::new(didx.as_slice(), [2, 3], contiguous_stride([2, 3])).unwrap(),
+                out: TensorMut::new(dout.as_slice_mut(), out_shape, contiguous_stride(out_shape))
+                    .unwrap(),
+            },
+            flag,
+        )
+        .expect("run_checked");
+        stream.synchronize().unwrap();
+    };
+    launch([0, 1, 2, 3, 0, 1], &mut flag);
+    assert_eq!(count(&stream, &flag), 0, "all in range");
+    launch([0, 9, 2, -1, 0, 4], &mut flag);
+    assert_eq!(count(&stream, &flag), 3, "9, -1 and 4 are out of range");
+    launch([0, 9, 2, 3, 0, 1], &mut flag);
+    assert_eq!(count(&stream, &flag), 4, "sticky across launches");
+}
+
+/// ROADMAP E4b: the scatter_add launch itself counts the updates it skips, and the word is sticky.
+#[test]
+fn scatter_add_run_checked_counts_skipped_cells() {
+    let (ctx, stream) = setup();
+    let upd: Vec<f32> = (0..6).map(|i| i as f32 + 1.0).collect(); // [2, 3]
+    let dupd = DeviceBuffer::from_slice(&ctx, &upd).unwrap();
+    let mut dout = DeviceBuffer::from_slice(&ctx, &[0.0f32; 12]).unwrap(); // [4, 3]
+    let mut flag = DeviceBuffer::from_slice(&ctx, &[0u32]).unwrap();
+    let desc = ScatterAddDescriptor {
+        upd_shape: [2, 3],
+        scatter_dim: 0,
+        out_dim_size: 4,
+        element: ElementKind::F32,
+    };
+    let plan = ScatterAddPlan::<f32, 2>::select(&stream, &desc, PlanPreference::default())
+        .expect("select");
+    let mut launch = |idx: [i32; 6], flag: &mut DeviceBuffer<u32>| {
+        let didx = DeviceBuffer::from_slice(&ctx, &idx).unwrap();
+        plan.run_checked(
+            &stream,
+            Workspace::None,
+            ScatterAddArgs::<f32, 2, i32> {
+                updates: TensorRef::new(dupd.as_slice(), [2, 3], contiguous_stride([2, 3]))
+                    .unwrap(),
+                index: TensorRef::new(didx.as_slice(), [2, 3], contiguous_stride([2, 3])).unwrap(),
+                out: TensorMut::new(dout.as_slice_mut(), [4, 3], contiguous_stride([4, 3]))
+                    .unwrap(),
+            },
+            flag,
+        )
+        .expect("run_checked");
+        stream.synchronize().unwrap();
+    };
+    launch([0, 1, 2, 3, 0, 1], &mut flag);
+    assert_eq!(count(&stream, &flag), 0, "all in range");
+    launch([0, 9, 2, -1, 0, 4], &mut flag);
+    assert_eq!(count(&stream, &flag), 3, "9, -1 and 4 are out of range");
+    launch([0, 9, 2, 3, 0, 1], &mut flag);
+    assert_eq!(count(&stream, &flag), 4, "sticky across launches");
+}
+
+/// ROADMAP E4b: the scatter launch itself counts the updates it skips, and the word is sticky.
+#[test]
+fn scatter_run_checked_counts_skipped_cells() {
+    let (ctx, stream) = setup();
+    let upd: Vec<f32> = (0..6).map(|i| i as f32 + 1.0).collect(); // [2, 3]
+    let dupd = DeviceBuffer::from_slice(&ctx, &upd).unwrap();
+    let mut dout = DeviceBuffer::from_slice(&ctx, &[0.0f32; 12]).unwrap(); // [4, 3]
+    let mut flag = DeviceBuffer::from_slice(&ctx, &[0u32]).unwrap();
+    let desc = ScatterDescriptor {
+        upd_shape: [2, 3],
+        scatter_dim: 0,
+        out_dim_size: 4,
+        element: ElementKind::F32,
+    };
+    let plan =
+        ScatterPlan::<f32, 2>::select(&stream, &desc, PlanPreference::default()).expect("select");
+    let mut launch = |idx: [i32; 6], flag: &mut DeviceBuffer<u32>| {
+        let didx = DeviceBuffer::from_slice(&ctx, &idx).unwrap();
+        plan.run_checked(
+            &stream,
+            Workspace::None,
+            ScatterArgs::<f32, 2, i32> {
+                updates: TensorRef::new(dupd.as_slice(), [2, 3], contiguous_stride([2, 3]))
+                    .unwrap(),
+                index: TensorRef::new(didx.as_slice(), [2, 3], contiguous_stride([2, 3])).unwrap(),
+                out: TensorMut::new(dout.as_slice_mut(), [4, 3], contiguous_stride([4, 3]))
+                    .unwrap(),
+            },
+            flag,
+        )
+        .expect("run_checked");
+        stream.synchronize().unwrap();
+    };
+    launch([0, 1, 2, 3, 0, 1], &mut flag);
+    assert_eq!(count(&stream, &flag), 0, "all in range");
+    launch([0, 9, 2, -1, 0, 4], &mut flag);
+    assert_eq!(count(&stream, &flag), 3, "9, -1 and 4 are out of range");
+    launch([0, 9, 2, 3, 0, 1], &mut flag);
+    assert_eq!(count(&stream, &flag), 4, "sticky across launches");
+}
+
+/// ROADMAP E4b: the index_add launch itself counts the cells it skips, and the word is sticky.
+#[test]
+fn index_add_run_checked_counts_skipped_cells() {
+    let (ctx, stream) = setup();
+    let src: Vec<f32> = (0..12).map(|i| i as f32).collect(); // [4, 3]
+    let dsrc = DeviceBuffer::from_slice(&ctx, &src).unwrap();
+    let mut ddst = DeviceBuffer::from_slice(&ctx, &[0.0f32; 12]).unwrap();
+    let mut flag = DeviceBuffer::from_slice(&ctx, &[0u32]).unwrap();
+    let desc = IndexAddDescriptor {
+        src_shape: [4, 3],
+        add_dim: 0,
+        dst_dim_size: 4,
+        element: ElementKind::F32,
+    };
+    let plan =
+        IndexAddPlan::<f32, 2>::select(&stream, &desc, PlanPreference::default()).expect("select");
+    let mut launch = |idx: [i64; 4], flag: &mut DeviceBuffer<u32>| {
+        let didx = DeviceBuffer::from_slice(&ctx, &idx).unwrap();
+        plan.run_checked(
+            &stream,
+            Workspace::None,
+            IndexAddArgs::<f32, 2, i64> {
+                src: TensorRef::new(dsrc.as_slice(), [4, 3], contiguous_stride([4, 3])).unwrap(),
+                idx: TensorRef::new(didx.as_slice(), [4], contiguous_stride([4])).unwrap(),
+                dst: TensorMut::new(ddst.as_slice_mut(), [4, 3], contiguous_stride([4, 3]))
+                    .unwrap(),
+            },
+            flag,
+        )
+        .expect("run_checked");
+        stream.synchronize().unwrap();
+    };
+    launch([0, 1, 2, 3], &mut flag);
+    assert_eq!(count(&stream, &flag), 0, "all in range");
+    launch([1, 9, 3, -1], &mut flag);
+    assert_eq!(count(&stream, &flag), 6, "two skipped rows of three cells");
+    launch([0, 1, 2, 4], &mut flag);
+    assert_eq!(count(&stream, &flag), 9, "sticky across launches");
 }

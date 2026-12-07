@@ -14,7 +14,7 @@
 //! skipped and the output cell is left untouched (it may hold stale data, for `index_select` /
 //! `gather` the buffer's previous contents). This holds for every element type, f32 and half alike
 //! To detect it, run [`crate::IndexBoundsPlan`] on the index buffer (it raises `Error::IndexOutOfRange`);
-//! ROADMAP E4 tracks fusing that check into these launches.
+//! [`GatherPlan::run_checked`] fuses that check into the launch.
 //!
 //! Trailblazer dtype coverage: `f32, f64, i32, f16, bf16` (half routes onto the 2-byte bit-copy kernel). The kernel is a pure
 //! load + store — no arithmetic — so output is bit-exact against
@@ -24,7 +24,7 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 
 use baracuda_cutlass::{Error, Result};
-use baracuda_driver::Stream;
+use baracuda_driver::{DeviceBuffer, Stream};
 use baracuda_kernels_types::{
     ArchSku, BackendKind, Element, ElementKind, IndexElement, IndexElementKind, IndexingKind,
     KernelSku, MathPrecision, OpCategory, PlanPreference, PrecisionGuarantee, TensorMut, TensorRef,
@@ -96,7 +96,7 @@ pub struct GatherArgs<'a, T: Element, const N: usize, I: IndexElement = i32> {
 /// skipped and the output cell is left untouched (it may hold stale data, for `index_select` /
 /// `gather` the buffer's previous contents). This holds for every element type, f32 and half alike
 /// To detect it, run [`crate::IndexBoundsPlan`] on the index buffer (it raises `Error::IndexOutOfRange`);
-/// ROADMAP E4 tracks fusing that check into these launches.
+/// [`run_checked`](Self::run_checked) fuses that check into the launch.
 #[derive(Debug)]
 pub struct GatherPlan<T: Element, const N: usize> {
     desc: GatherDescriptor<N>,
@@ -261,6 +261,32 @@ impl<T: Element, const N: usize> GatherPlan<T, N> {
         _workspace: Workspace<'_>,
         args: GatherArgs<'_, T, N, I>,
     ) -> Result<()> {
+        self.launch(stream, args, core::ptr::null_mut())
+    }
+
+    /// [`run`](Self::run), and the same launch adds one to `err[0]` for every output cell it skips
+    /// because its index is out of range. The word is never cleared here (it is sticky), so zero it
+    /// before the first launch. Read it with
+    /// [`IndexBoundsPlan::check`](crate::IndexBoundsPlan::check) at the next synchronisation point.
+    pub fn run_checked<I: IndexElement>(
+        &self,
+        stream: &Stream,
+        _workspace: Workspace<'_>,
+        args: GatherArgs<'_, T, N, I>,
+        err: &mut DeviceBuffer<u32>,
+    ) -> Result<()> {
+        if err.is_empty() {
+            return Err(Error::BufferTooSmall { needed: 1, got: 0 });
+        }
+        self.launch(stream, args, err.as_raw().0 as *mut c_void)
+    }
+
+    fn launch<I: IndexElement>(
+        &self,
+        stream: &Stream,
+        args: GatherArgs<'_, T, N, I>,
+        err: *mut c_void,
+    ) -> Result<()> {
         self.can_implement(&args)?;
         let out_numel = args.out.numel();
         if out_numel == 0 {
@@ -279,7 +305,7 @@ impl<T: Element, const N: usize> GatherPlan<T, N> {
 
         let status = match (T::KIND, I::KIND) {
             (ElementKind::F32, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_f32_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_f32_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -293,11 +319,12 @@ impl<T: Element, const N: usize> GatherPlan<T, N> {
                     out_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F64, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_f64_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_f64_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -311,11 +338,12 @@ impl<T: Element, const N: usize> GatherPlan<T, N> {
                     out_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::I32, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_i32_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_i32_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -329,12 +357,13 @@ impl<T: Element, const N: usize> GatherPlan<T, N> {
                     out_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F16 | ElementKind::Bf16, IndexElementKind::I32) => unsafe {
                 // A gather has no arithmetic: the 2-byte bit-copy kernel moves f16 and bf16 bit-for-bit.
-                baracuda_kernels_sys::baracuda_kernels_gather_u16_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_u16_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -348,12 +377,13 @@ impl<T: Element, const N: usize> GatherPlan<T, N> {
                     out_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F16 | ElementKind::Bf16, IndexElementKind::I64) => unsafe {
                 // A gather has no arithmetic: the 2-byte bit-copy kernel moves f16 and bf16 bit-for-bit.
-                baracuda_kernels_sys::baracuda_kernels_gather_i64idx_u16_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_i64idx_u16_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -367,11 +397,12 @@ impl<T: Element, const N: usize> GatherPlan<T, N> {
                     out_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F32, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_i64idx_f32_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_i64idx_f32_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -385,11 +416,12 @@ impl<T: Element, const N: usize> GatherPlan<T, N> {
                     out_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F64, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_i64idx_f64_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_i64idx_f64_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -403,11 +435,12 @@ impl<T: Element, const N: usize> GatherPlan<T, N> {
                     out_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::I32, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_i64idx_i32_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_i64idx_i32_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -421,6 +454,7 @@ impl<T: Element, const N: usize> GatherPlan<T, N> {
                     out_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
