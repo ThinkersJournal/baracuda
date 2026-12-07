@@ -1,0 +1,3 @@
+kind: device CI reports a risen skip count
+---
+The "skips ROSE" flag (ROADMAP S21) never fired in CI: nothing set `BARACUDA_PREVIOUS_RESULTS`. `xtask test-gpu` now takes `BARACUDA_PREVIOUS_RESULTS_DIR` (replacing it), compares each results file with the last passing record of the same name and then keeps the new one; `device-tests.yml` sets it for runs of main. A failed run does not replace the baseline. Test: `the_baseline_survives_a_failed_run_and_flags_the_next_rise`. The proposed job split is declined (one runner). The workflow step is not verified until a device run of main has executed it twice.

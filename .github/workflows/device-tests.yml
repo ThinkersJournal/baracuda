@@ -60,6 +60,12 @@ jobs:
           command -v cargo rustc
           cargo --version
           rustc --version
+      # Where each step's last passing record is kept between runs (outside the checkout, which is cleaned), so a skip count that
+      # ROSE is reported. Only runs of main read or write it.
+      - name: skip-count baseline directory
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: echo "BARACUDA_PREVIOUS_RESULTS_DIR=$RUNNER_TOOL_CACHE/baracuda-skip-baseline" >> "$GITHUB_ENV"
       # Takes the machine-wide gpu-run lock (shared with Fuel/Vulkane) and fails the step
       # if any test fails, if a required device resource is absent, or if 0 tests passed.
       - name: cargo gpu-test (baracuda-driver, device-tests)

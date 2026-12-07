@@ -503,6 +503,34 @@ fn rising_skips(
         .collect()
 }
 
+/// Compare `rec` with the record of the same file name in `dir`, then, only if this run passed, replace that record with `rec` (a
+/// failed or partial run reports fewer skips and would make the next good run look like a rise).
+fn compare_with_baseline(
+    dir: &Path,
+    results: &Path,
+    rec: &RunRecord,
+    commit: &str,
+    host: &str,
+) -> Vec<(String, u64, u64)> {
+    let Some(name) = results.file_name() else {
+        return Vec::new();
+    };
+    let baseline = dir.join(name);
+    let rising = std::fs::read_to_string(&baseline)
+        .map(|prev| rising_skips(&parse_skips_by_reason(&prev), &rec.skips_by_reason()))
+        .unwrap_or_default();
+    if rec.exit_code == 0
+        && let Err(e) = std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&baseline, rec.to_json(commit, host)))
+    {
+        eprintln!(
+            "xtask test-gpu: could not keep the baseline {}: {e}",
+            baseline.display()
+        );
+    }
+    rising
+}
+
 fn json_str(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
@@ -588,11 +616,10 @@ fn write_results(path: &Path, rec: &RunRecord) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    // `BARACUDA_PREVIOUS_RESULTS`: a record of an earlier run (CI downloads the last artifact; a local rerun can point at its own
-    // file). A reason whose skip count ROSE since then is reported: a library that used to be present went missing.
-    let rising = std::env::var_os("BARACUDA_PREVIOUS_RESULTS")
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|prev| rising_skips(&parse_skips_by_reason(&prev), &rec.skips_by_reason()))
+    // `BARACUDA_PREVIOUS_RESULTS_DIR`: a directory that outlives the checkout, holding the last PASSING record of each results file.
+    // A reason whose skip count ROSE since then is reported: a library that used to be present went missing.
+    let rising = std::env::var_os("BARACUDA_PREVIOUS_RESULTS_DIR")
+        .map(|dir| compare_with_baseline(Path::new(&dir), path, rec, &commit, &host))
         .unwrap_or_default();
     for (reason, before, after) in &rising {
         eprintln!("xtask test-gpu: skips ROSE for `{reason}`: {before} -> {after}");
@@ -825,6 +852,38 @@ mod tests {
         );
         assert!(rising_skips(&prev_map, &prev.skips_by_reason()).is_empty());
         assert!(parse_skips_by_reason("not json").is_empty());
+    }
+
+    #[test]
+    fn the_baseline_survives_a_failed_run_and_flags_the_next_rise() {
+        let dir = std::env::temp_dir().join(format!("xtask-baseline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let run = |exit_code: i32, n: usize| {
+            let rec = RunRecord {
+                started_unix: 1,
+                finished_unix: 2,
+                args: String::new(),
+                exit_code,
+                summary: RunSummary {
+                    passed: 9,
+                    failed: 0,
+                    ignored: 0,
+                },
+                skips: (0..n).map(|i| (i.to_string(), l("no NCCL"))).collect(),
+            };
+            compare_with_baseline(&dir, Path::new("r.json"), &rec, "abc", "h")
+        };
+        assert!(
+            run(0, 1).is_empty(),
+            "no baseline yet: nothing to compare with"
+        );
+        assert!(run(1, 0).is_empty(), "a failed run with fewer skips");
+        assert!(
+            run(0, 1).is_empty(),
+            "the failed run did not replace the baseline"
+        );
+        assert_eq!(run(0, 2), vec![(l("no NCCL"), 1, 2)]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
