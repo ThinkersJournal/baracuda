@@ -14,7 +14,7 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 
 use baracuda_cutlass::{Error, Result};
-use baracuda_driver::Stream;
+use baracuda_driver::{DeviceBuffer, Stream};
 use baracuda_kernels_types::{
     ArchSku, BackendKind, Element, ElementKind, IndexElement, IndexElementKind, IndexingKind,
     KernelSku, MathPrecision, OpCategory, PlanPreference, PrecisionGuarantee, TensorMut, TensorRef,
@@ -217,6 +217,32 @@ impl<T: Element, const N: usize> GatherBackwardPlan<T, N> {
         _workspace: Workspace<'_>,
         args: GatherBackwardArgs<'_, T, N, I>,
     ) -> Result<()> {
+        self.launch(stream, args, core::ptr::null_mut())
+    }
+
+    /// [`run`](Self::run), and the same launch adds one to `err[0]` for every cell it skips
+    /// because its index is out of range. The word is never cleared here (it is sticky), so zero it
+    /// before the first launch. Read it with
+    /// [`IndexBoundsPlan::check`](crate::IndexBoundsPlan::check) at the next synchronisation point.
+    pub fn run_checked<I: IndexElement>(
+        &self,
+        stream: &Stream,
+        _workspace: Workspace<'_>,
+        args: GatherBackwardArgs<'_, T, N, I>,
+        err: &mut DeviceBuffer<u32>,
+    ) -> Result<()> {
+        if err.is_empty() {
+            return Err(Error::BufferTooSmall { needed: 1, got: 0 });
+        }
+        self.launch(stream, args, err.as_raw().0 as *mut c_void)
+    }
+
+    fn launch<I: IndexElement>(
+        &self,
+        stream: &Stream,
+        args: GatherBackwardArgs<'_, T, N, I>,
+        err: *mut c_void,
+    ) -> Result<()> {
         self.can_implement(&args)?;
         let out_numel = args.dout.numel();
         if out_numel == 0 {
@@ -235,7 +261,7 @@ impl<T: Element, const N: usize> GatherBackwardPlan<T, N> {
 
         let status = match (T::KIND, I::KIND) {
             (ElementKind::F32, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_backward_f32_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_backward_f32_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -249,11 +275,12 @@ impl<T: Element, const N: usize> GatherBackwardPlan<T, N> {
                     dsrc_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F16, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_backward_f16_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_backward_f16_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -267,11 +294,12 @@ impl<T: Element, const N: usize> GatherBackwardPlan<T, N> {
                     dsrc_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::Bf16, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_backward_bf16_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_backward_bf16_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -285,11 +313,12 @@ impl<T: Element, const N: usize> GatherBackwardPlan<T, N> {
                     dsrc_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F16, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_backward_i64idx_f16_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_backward_i64idx_f16_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -303,11 +332,12 @@ impl<T: Element, const N: usize> GatherBackwardPlan<T, N> {
                     dsrc_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::Bf16, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_backward_i64idx_bf16_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_backward_i64idx_bf16_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -321,11 +351,12 @@ impl<T: Element, const N: usize> GatherBackwardPlan<T, N> {
                     dsrc_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F64, IndexElementKind::I32) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_backward_f64_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_backward_f64_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -339,11 +370,12 @@ impl<T: Element, const N: usize> GatherBackwardPlan<T, N> {
                     dsrc_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F32, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_backward_i64idx_f32_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_backward_i64idx_f32_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -357,11 +389,12 @@ impl<T: Element, const N: usize> GatherBackwardPlan<T, N> {
                     dsrc_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
             (ElementKind::F64, IndexElementKind::I64) => unsafe {
-                baracuda_kernels_sys::baracuda_kernels_gather_backward_i64idx_f64_run(
+                baracuda_kernels_sys::baracuda_kernels_gather_backward_i64idx_f64_checked_run(
                     out_numel,
                     rank,
                     self.desc.gather_dim,
@@ -375,6 +408,7 @@ impl<T: Element, const N: usize> GatherBackwardPlan<T, N> {
                     dsrc_ptr,
                     core::ptr::null_mut(),
                     0,
+                    err,
                     stream_ptr,
                 )
             },
