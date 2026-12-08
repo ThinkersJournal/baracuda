@@ -415,9 +415,8 @@ fn index_select_backward_run_checked_counts_skipped_cells() {
         src_dim_size: 4,
         element: ElementKind::F32,
     };
-    let plan =
-        IndexSelectBackwardPlan::<f32, 2>::select(&stream, &desc, PlanPreference::default())
-            .expect("select");
+    let plan = IndexSelectBackwardPlan::<f32, 2>::select(&stream, &desc, PlanPreference::default())
+        .expect("select");
     let mut launch = |idx: [i64; 4], flag: &mut DeviceBuffer<u32>| {
         let didx = DeviceBuffer::from_slice(&ctx, &idx).unwrap();
         plan.run_checked(
