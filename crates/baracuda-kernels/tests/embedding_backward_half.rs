@@ -62,7 +62,7 @@ fn plain<T: Half, I: IndexElement + DeviceRepr + Copy>(idx_of: fn(i64) -> I) {
     let host_idx: Vec<I> = idx.iter().map(|&k| idx_of(k)).collect();
     let dev_dout = DeviceBuffer::from_slice(&ctx, &dout).unwrap();
     let dev_idx = DeviceBuffer::from_slice(&ctx, &host_idx).unwrap();
-    let mut dev_dw = DeviceBuffer::from_slice(&ctx, &vec![T::of(0.0); V * D]).unwrap();
+    let mut dev_dw = DeviceBuffer::from_slice(&ctx, &[T::of(0.0); V * D]).unwrap();
     let desc = EmbeddingBackwardDescriptor {
         num_embeddings: V as i32,
         embedding_dim: D as i32,
@@ -111,7 +111,7 @@ fn bag<T: Half, I: IndexElement + DeviceRepr + Copy>(mode: EmbeddingBagMode, idx
     let dev_dout = DeviceBuffer::from_slice(&ctx, &dout).unwrap();
     let dev_idx = DeviceBuffer::from_slice(&ctx, &host_idx).unwrap();
     let dev_off = DeviceBuffer::from_slice(&ctx, &offsets).unwrap();
-    let mut dev_dw = DeviceBuffer::from_slice(&ctx, &vec![T::of(0.0); V * D]).unwrap();
+    let mut dev_dw = DeviceBuffer::from_slice(&ctx, &[T::of(0.0); V * D]).unwrap();
     let desc = EmbeddingBagBackwardDescriptor {
         num_embeddings: V as i32,
         embedding_dim: D as i32,
@@ -159,7 +159,7 @@ fn bag_max<T: Half>() {
     }
     let dev_dout = DeviceBuffer::from_slice(&ctx, &dout).unwrap();
     let dev_oi = DeviceBuffer::from_slice(&ctx, &out_index).unwrap();
-    let mut dev_dw = DeviceBuffer::from_slice(&ctx, &vec![T::of(0.0); V * D]).unwrap();
+    let mut dev_dw = DeviceBuffer::from_slice(&ctx, &[T::of(0.0); V * D]).unwrap();
     let desc = EmbeddingBagMaxBackwardDescriptor {
         num_embeddings: V as i32,
         embedding_dim: D as i32,
