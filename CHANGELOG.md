@@ -16,6 +16,13 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.260 - 2026-12-08
+
+ROADMAP E3: `EmbeddingBackwardPlan`, `EmbeddingBagBackwardPlan` and `EmbeddingBagMaxBackwardPlan` take `f16` and `bf16`
+(32-bit CAS atomic add; `i32` and `i64` indices where the plan is generic over them). New device tests:
+`embedding_backward_half.rs`, and `adaptive_pool_half.rs` (the adaptive pools already took both types).
+ROADMAP status: S18, S2, E4 and E4b marked done, S20 marked built with its done-when still unobserved.
+
 ## 0.1.0-alpha.259 - 2026-12-08
 
 `CONTRIBUTING.md` told contributors to `#[ignore]` GPU tests and `docs/DEVICE-TESTS.md` said the device lane was not running; both corrected. ROADMAP E0b and SA-38 are marked done. `mamba1_block_smoke` and `mamba2_block_smoke` assert the SSM output itself is non-zero, not only the residual sum (ROADMAP SA-17 pass 4).
