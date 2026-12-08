@@ -189,6 +189,11 @@ fn mamba2_block_tiny_end_to_end() {
 
     let mut y_ssm = vec![0.0f32; bsz * l * h * d];
     y_ssm_dev.copy_to_host(&mut y_ssm).expect("y_ssm dl");
+    // The residual below hides a SSD chunk-scan that wrote nothing: `x` alone passes the range checks.
+    assert!(
+        y_ssm.iter().any(|v| v.abs() > 1e-6),
+        "SSD chunk-scan output is all zero"
+    );
     let out: Vec<f32> = y_ssm
         .iter()
         .zip(x_host.iter())

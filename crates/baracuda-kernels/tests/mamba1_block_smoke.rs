@@ -191,6 +191,11 @@ fn mamba1_block_tiny_end_to_end() {
     // ---- Step 3: residual add against original x.
     let mut y_ssm = vec![0.0f32; bsz * l * dim];
     y_ssm_dev.copy_to_host(&mut y_ssm).expect("y dl");
+    // The residual below hides a selective-scan that wrote nothing: `x` alone passes the range checks.
+    assert!(
+        y_ssm.iter().any(|v| v.abs() > 1e-6),
+        "selective-scan output is all zero"
+    );
     let out: Vec<f32> = y_ssm
         .iter()
         .zip(x_host.iter())
