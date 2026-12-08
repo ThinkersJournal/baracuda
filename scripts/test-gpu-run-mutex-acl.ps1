@@ -32,6 +32,8 @@ try {
         if (Test-Path -LiteralPath $src) {
             $text = [IO.File]::ReadAllText($src)
             $text = $text.Replace("'Global\gpu-run'", "'$name'")
+            # Nor the real lockfile and log.
+            $text = $text.Replace('Join-Path $env:ProgramData ''gpu-run''', "Join-Path '$tmp' 'state'")
             [IO.File]::WriteAllText((Join-Path $tmp $f), $text, (New-Object System.Text.UTF8Encoding($true)))
         }
     }
