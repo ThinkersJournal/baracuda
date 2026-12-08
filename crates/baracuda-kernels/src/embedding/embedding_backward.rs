@@ -6,7 +6,7 @@
 //! Rows where `indices[n] == padding_idx` (or where `indices[n]` is
 //! negative / out-of-range) are skipped — no contribution.
 //!
-//! Trailblazer dtype coverage: `f32, f64`. atomicAdd is native-FP.
+//! Dtypes: `f32, f64` (native atomicAdd), `f16, bf16` (CAS loop).
 //!
 //! Caller MUST zero `dweight` before launch (or pre-populate to
 //! accumulate into a running gradient).
@@ -63,7 +63,7 @@ pub struct EmbeddingBackwardArgs<'a, T: Element, I: IndexElement = i32> {
 ///
 /// **When to use**: backward for [`EmbeddingPlan`](crate::EmbeddingPlan).
 ///
-/// **Dtypes**: `{f32, f64}` only — atomicAdd is native-FP.
+/// **Dtypes**: `f32`, `f64` (native atomicAdd) and `f16`, `bf16` (32-bit CAS loop).
 ///
 /// **Shape limits**: `dweight` is `[V, D]`, `dout` is `[N, D]`,
 /// `indices` is `[N]`, all extents non-negative.
@@ -98,18 +98,22 @@ impl<T: Element> EmbeddingBackwardPlan<T> {
                  num_indices must be non-negative",
             ));
         }
-        let supported = matches!(T::KIND, ElementKind::F32 | ElementKind::F64);
+        let supported = matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        );
         if !supported {
             return Err(Error::Unsupported(
-                "baracuda-kernels::EmbeddingBackwardPlan: today only `f32`, `f64` wired \
+                "baracuda-kernels::EmbeddingBackwardPlan: today only `f32`, `f64`, `f16`, `bf16` wired \
                  (BW uses atomicAdd)",
             ));
         }
         let precision_guarantee = PrecisionGuarantee {
-            math_precision: if T::KIND == ElementKind::F64 {
-                MathPrecision::F64
-            } else {
-                MathPrecision::F32
+            math_precision: match T::KIND {
+                ElementKind::F64 => MathPrecision::F64,
+                ElementKind::F16 => MathPrecision::F16,
+                ElementKind::Bf16 => MathPrecision::Bf16,
+                _ => MathPrecision::F32,
             },
             accumulator: T::KIND,
             // atomicAdd order is non-deterministic across launches.
@@ -241,6 +245,34 @@ impl<T: Element> EmbeddingBackwardPlan<T> {
                     stream_ptr,
                 )
             },
+            (ElementKind::F16, IndexElementKind::I32) => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_embedding_backward_f16_run(
+                    num_indices,
+                    self.desc.num_embeddings,
+                    self.desc.embedding_dim,
+                    padding_idx,
+                    dout_ptr,
+                    idx_ptr,
+                    dweight_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            (ElementKind::Bf16, IndexElementKind::I32) => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_embedding_backward_bf16_run(
+                    num_indices,
+                    self.desc.num_embeddings,
+                    self.desc.embedding_dim,
+                    padding_idx,
+                    dout_ptr,
+                    idx_ptr,
+                    dweight_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
             (ElementKind::F64, IndexElementKind::I32) => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_embedding_backward_f64_run(
                     num_indices,
@@ -257,6 +289,34 @@ impl<T: Element> EmbeddingBackwardPlan<T> {
             },
             (ElementKind::F32, IndexElementKind::I64) => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_embedding_backward_i64idx_f32_run(
+                    num_indices,
+                    self.desc.num_embeddings,
+                    self.desc.embedding_dim,
+                    padding_idx,
+                    dout_ptr,
+                    idx_ptr,
+                    dweight_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            (ElementKind::F16, IndexElementKind::I64) => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_embedding_backward_i64idx_f16_run(
+                    num_indices,
+                    self.desc.num_embeddings,
+                    self.desc.embedding_dim,
+                    padding_idx,
+                    dout_ptr,
+                    idx_ptr,
+                    dweight_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            (ElementKind::Bf16, IndexElementKind::I64) => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_embedding_backward_i64idx_bf16_run(
                     num_indices,
                     self.desc.num_embeddings,
                     self.desc.embedding_dim,

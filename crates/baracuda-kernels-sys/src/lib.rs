@@ -61937,6 +61937,32 @@ unsafe extern "C" {
         out: *const c_void,
     ) -> i32;
 
+    /// `embedding_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_backward_f16_run(
+        num_indices: i64,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        dweight: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `embedding_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_backward_bf16_run(
+        num_indices: i64,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        dweight: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
     /// `embedding` BW — `dweight[indices[n], :] += dout[n, :]` (atomicAdd),
     /// skipping rows where `indices[n] == padding_idx`. f32.
     pub fn baracuda_kernels_embedding_backward_f32_run(
@@ -61950,6 +61976,26 @@ unsafe extern "C" {
         workspace: *mut c_void,
         workspace_bytes: usize,
         stream: *mut c_void,
+    ) -> i32;
+    /// `embedding_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_backward_f16_can_implement(
+        num_indices: i64,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        dweight: *const c_void,
+    ) -> i32;
+    /// `embedding_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_backward_bf16_can_implement(
+        num_indices: i64,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        dweight: *const c_void,
     ) -> i32;
     /// Implementability check for `embedding_backward_f32`.
     pub fn baracuda_kernels_embedding_backward_f32_can_implement(
@@ -62113,6 +62159,38 @@ unsafe extern "C" {
         out: *const c_void,
     ) -> i32;
 
+    /// `embedding_bag_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_backward_f16_run(
+        total_indices: i32,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        mode: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        offsets: *const c_void,
+        dweight: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `embedding_bag_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_backward_bf16_run(
+        total_indices: i32,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        mode: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        offsets: *const c_void,
+        dweight: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
     /// `embedding_bag` BW — atomicAdd into `dweight`. f32.
     pub fn baracuda_kernels_embedding_bag_backward_f32_run(
         total_indices: i32,
@@ -62128,6 +62206,32 @@ unsafe extern "C" {
         workspace: *mut c_void,
         workspace_bytes: usize,
         stream: *mut c_void,
+    ) -> i32;
+    /// `embedding_bag_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_backward_f16_can_implement(
+        total_indices: i32,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        mode: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        offsets: *const c_void,
+        dweight: *const c_void,
+    ) -> i32;
+    /// `embedding_bag_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_backward_bf16_can_implement(
+        total_indices: i32,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        mode: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        offsets: *const c_void,
+        dweight: *const c_void,
     ) -> i32;
     /// Implementability check for `embedding_bag_backward_f32`.
     pub fn baracuda_kernels_embedding_bag_backward_f32_can_implement(
@@ -62279,6 +62383,32 @@ unsafe extern "C" {
         out: *const c_void,
     ) -> i32;
 
+    /// `embedding_backward_i64idx_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_backward_i64idx_f16_run(
+        num_indices: i64,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        dweight: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `embedding_backward_i64idx_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_backward_i64idx_bf16_run(
+        num_indices: i64,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        dweight: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
     /// `embedding` BW — f32, i64 indices.
     pub fn baracuda_kernels_embedding_backward_i64idx_f32_run(
         num_indices: i64,
@@ -62291,6 +62421,26 @@ unsafe extern "C" {
         workspace: *mut c_void,
         workspace_bytes: usize,
         stream: *mut c_void,
+    ) -> i32;
+    /// `embedding_backward_i64idx_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_backward_i64idx_f16_can_implement(
+        num_indices: i64,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        dweight: *const c_void,
+    ) -> i32;
+    /// `embedding_backward_i64idx_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_backward_i64idx_bf16_can_implement(
+        num_indices: i64,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        dweight: *const c_void,
     ) -> i32;
     /// Implementability check for `embedding_backward_i64idx_f32`.
     pub fn baracuda_kernels_embedding_backward_i64idx_f32_can_implement(
@@ -62447,6 +62597,38 @@ unsafe extern "C" {
         out: *const c_void,
     ) -> i32;
 
+    /// `embedding_bag_backward_i64idx_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_backward_i64idx_f16_run(
+        total_indices: i32,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        mode: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        offsets: *const c_void,
+        dweight: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `embedding_bag_backward_i64idx_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_backward_i64idx_bf16_run(
+        total_indices: i32,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        mode: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        offsets: *const c_void,
+        dweight: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
     /// `embedding_bag` BW — f32, i64 indices.
     pub fn baracuda_kernels_embedding_bag_backward_i64idx_f32_run(
         total_indices: i32,
@@ -62462,6 +62644,32 @@ unsafe extern "C" {
         workspace: *mut c_void,
         workspace_bytes: usize,
         stream: *mut c_void,
+    ) -> i32;
+    /// `embedding_bag_backward_i64idx_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_backward_i64idx_f16_can_implement(
+        total_indices: i32,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        mode: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        offsets: *const c_void,
+        dweight: *const c_void,
+    ) -> i32;
+    /// `embedding_bag_backward_i64idx_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_backward_i64idx_bf16_can_implement(
+        total_indices: i32,
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        mode: i32,
+        padding_idx: i64,
+        dout: *const c_void,
+        indices: *const c_void,
+        offsets: *const c_void,
+        dweight: *const c_void,
     ) -> i32;
     /// Implementability check for `embedding_bag_backward_i64idx_f32`.
     pub fn baracuda_kernels_embedding_bag_backward_i64idx_f32_can_implement(
@@ -62756,6 +62964,30 @@ unsafe extern "C" {
         out_index: *const c_void,
     ) -> i32;
 
+    /// `embedding_bag_max_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_max_backward_f16_run(
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        dout: *const c_void,
+        out_index: *const c_void,
+        dweight: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `embedding_bag_max_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_max_backward_bf16_run(
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        dout: *const c_void,
+        out_index: *const c_void,
+        dweight: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
     /// `embedding_bag_max` BW — f32. Index dtype is fixed at i32
     /// (set by the FW's `out_index` output).
     pub fn baracuda_kernels_embedding_bag_max_backward_f32_run(
@@ -62768,6 +63000,24 @@ unsafe extern "C" {
         workspace: *mut c_void,
         workspace_bytes: usize,
         stream: *mut c_void,
+    ) -> i32;
+    /// `embedding_bag_max_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_max_backward_f16_can_implement(
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        dout: *const c_void,
+        out_index: *const c_void,
+        dweight: *const c_void,
+    ) -> i32;
+    /// `embedding_bag_max_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_embedding_bag_max_backward_bf16_can_implement(
+        num_embeddings: i32,
+        embedding_dim: i32,
+        num_bags: i32,
+        dout: *const c_void,
+        out_index: *const c_void,
+        dweight: *const c_void,
     ) -> i32;
     /// Implementability check for `embedding_bag_max_backward_f32`.
     pub fn baracuda_kernels_embedding_bag_max_backward_f32_can_implement(
