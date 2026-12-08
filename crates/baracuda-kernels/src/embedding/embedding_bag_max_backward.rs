@@ -9,7 +9,7 @@
 //! Skips cells where `output_index[b, d] < 0` (empty / all-padded
 //! bags).
 //!
-//! Dtype coverage: `f32, f64` (atomicAdd is native-FP).
+//! Dtype coverage: `f32, f64` (native atomicAdd), `f16, bf16` (CAS loop).
 //! Caller MUST zero `dweight` before launch.
 
 use core::ffi::c_void;
@@ -51,7 +51,7 @@ pub struct EmbeddingBagMaxBackwardArgs<'a, T: Element> {
 
 /// `embedding_bag` Max-mode BW plan. Phase 25.
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `f32`, `f64`, `f16`, `bf16`.
 ///
 /// **Workspace**: none. Caller MUST zero `dweight` before launch.
 ///
@@ -81,17 +81,21 @@ impl<T: Element> EmbeddingBagMaxBackwardPlan<T> {
                 "baracuda-kernels::EmbeddingBagMaxBackwardPlan: extents must be non-negative",
             ));
         }
-        let supported = matches!(T::KIND, ElementKind::F32 | ElementKind::F64);
+        let supported = matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        );
         if !supported {
             return Err(Error::Unsupported(
-                "baracuda-kernels::EmbeddingBagMaxBackwardPlan: today only `f32`, `f64` wired (BW uses atomicAdd)",
+                "baracuda-kernels::EmbeddingBagMaxBackwardPlan: today only `f32`, `f64`, `f16`, `bf16` wired (BW uses atomicAdd)",
             ));
         }
         let precision_guarantee = PrecisionGuarantee {
-            math_precision: if T::KIND == ElementKind::F64 {
-                MathPrecision::F64
-            } else {
-                MathPrecision::F32
+            math_precision: match T::KIND {
+                ElementKind::F64 => MathPrecision::F64,
+                ElementKind::F16 => MathPrecision::F16,
+                ElementKind::Bf16 => MathPrecision::Bf16,
+                _ => MathPrecision::F32,
             },
             accumulator: T::KIND,
             bit_stable_on_same_hardware: false,
@@ -180,6 +184,32 @@ impl<T: Element> EmbeddingBagMaxBackwardPlan<T> {
         let status = match T::KIND {
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_embedding_bag_max_backward_f32_run(
+                    self.desc.num_embeddings,
+                    self.desc.embedding_dim,
+                    self.desc.num_bags,
+                    dout_ptr,
+                    idx_ptr,
+                    dw_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_embedding_bag_max_backward_f16_run(
+                    self.desc.num_embeddings,
+                    self.desc.embedding_dim,
+                    self.desc.num_bags,
+                    dout_ptr,
+                    idx_ptr,
+                    dw_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_embedding_bag_max_backward_bf16_run(
                     self.desc.num_embeddings,
                     self.desc.embedding_dim,
                     self.desc.num_bags,

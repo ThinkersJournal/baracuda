@@ -11,3 +11,7 @@
 
 BARACUDA_KERNELS_EMBEDDING_BAG_MAX_BACKWARD_INSTANTIATE(embedding_bag_max_backward_f32, float)
 BARACUDA_KERNELS_EMBEDDING_BAG_MAX_BACKWARD_INSTANTIATE(embedding_bag_max_backward_f64, double)
+
+// ROADMAP E3: half types, added with the CAS helper from baracuda_atomic.cuh.
+BARACUDA_KERNELS_EMBEDDING_BAG_MAX_BACKWARD_INSTANTIATE(embedding_bag_max_backward_f16, __half)
+BARACUDA_KERNELS_EMBEDDING_BAG_MAX_BACKWARD_INSTANTIATE(embedding_bag_max_backward_bf16, __nv_bfloat16)
