@@ -3838,6 +3838,10 @@ fn	baracuda-kernels-sys	baracuda_kernels_segment_max_backward_f32_can_implement	
 fn	baracuda-kernels-sys	baracuda_kernels_segment_max_backward_f32_run	2437cba0d727162e	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_max_backward_f64_can_implement	7e653e475f9bb194	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_max_backward_f64_run	2437cba0d727162e	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_max_bf16_can_implement	acec18a7e48e5cf2	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_max_bf16_run	65fcdf00a3e91edb	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_max_f16_can_implement	acec18a7e48e5cf2	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_max_f16_run	65fcdf00a3e91edb	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_max_f32_can_implement	acec18a7e48e5cf2	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_max_f32_run	65fcdf00a3e91edb	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_max_f64_can_implement	acec18a7e48e5cf2	-
@@ -3854,6 +3858,10 @@ fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_backward_i64idx_f32_can_im
 fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_backward_i64idx_f32_run	93ac46116ef02c95	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_backward_i64idx_f64_can_implement	887aeb6ea5a2774f	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_backward_i64idx_f64_run	93ac46116ef02c95	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_bf16_can_implement	acec18a7e48e5cf2	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_bf16_run	65fcdf00a3e91edb	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_f16_can_implement	acec18a7e48e5cf2	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_f16_run	65fcdf00a3e91edb	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_f32_can_implement	acec18a7e48e5cf2	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_f32_run	65fcdf00a3e91edb	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_mean_f64_can_implement	acec18a7e48e5cf2	-
@@ -3866,6 +3874,10 @@ fn	baracuda-kernels-sys	baracuda_kernels_segment_min_backward_f32_can_implement	
 fn	baracuda-kernels-sys	baracuda_kernels_segment_min_backward_f32_run	2437cba0d727162e	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_min_backward_f64_can_implement	7e653e475f9bb194	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_min_backward_f64_run	2437cba0d727162e	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_min_bf16_can_implement	acec18a7e48e5cf2	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_min_bf16_run	65fcdf00a3e91edb	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_min_f16_can_implement	acec18a7e48e5cf2	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_min_f16_run	65fcdf00a3e91edb	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_min_f32_can_implement	acec18a7e48e5cf2	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_min_f32_run	65fcdf00a3e91edb	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_min_f64_can_implement	acec18a7e48e5cf2	-
@@ -3878,6 +3890,10 @@ fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_backward_f32_can_implement
 fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_backward_f32_run	bcb3b8da4c70be18	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_backward_f64_can_implement	655712ca677e7d92	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_backward_f64_run	bcb3b8da4c70be18	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_bf16_can_implement	acec18a7e48e5cf2	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_bf16_run	65fcdf00a3e91edb	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_f16_can_implement	acec18a7e48e5cf2	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_f16_run	65fcdf00a3e91edb	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_f32_can_implement	acec18a7e48e5cf2	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_f32_run	65fcdf00a3e91edb	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_prod_f64_can_implement	acec18a7e48e5cf2	-
@@ -3894,6 +3910,10 @@ fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_backward_i64idx_f32_can_imp
 fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_backward_i64idx_f32_run	93ac46116ef02c95	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_backward_i64idx_f64_can_implement	887aeb6ea5a2774f	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_backward_i64idx_f64_run	93ac46116ef02c95	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_bf16_can_implement	acec18a7e48e5cf2	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_bf16_run	65fcdf00a3e91edb	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_f16_can_implement	acec18a7e48e5cf2	-
+fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_f16_run	65fcdf00a3e91edb	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_f32_can_implement	acec18a7e48e5cf2	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_f32_run	65fcdf00a3e91edb	-
 fn	baracuda-kernels-sys	baracuda_kernels_segment_sum_f64_can_implement	acec18a7e48e5cf2	-

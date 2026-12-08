@@ -19,7 +19,7 @@ use baracuda_kernels_types::{
 
 use super::segment_sum::{
     SegDescView, SegmentSumDescriptor, SortedFwOp, build_sku, run_sorted_fw, validate_args,
-    validate_desc,
+    validate_sorted_fw_desc,
 };
 
 /// Descriptor for a `segment_mean` op.
@@ -66,7 +66,7 @@ pub struct SegmentMeanArgs<'a, T: Element> {
 /// **When to use**: forward sorted segment-mean. Pair with
 /// [`SegmentMeanBackwardPlan`](crate::SegmentMeanBackwardPlan).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `f32`, `f64`, `f16`, `bf16` (half types accumulate in `f32`).
 ///
 /// **Shape limits**: `input` `[N, D]`; `segment_ids` `[N]` with values
 /// in `[0, num_segments)`; `output` `[num_segments, D]`.
@@ -92,7 +92,7 @@ impl<T: Element> SegmentMeanPlan<T> {
         desc: &SegmentMeanDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_desc(*desc, T::KIND, "SegmentMeanPlan")?;
+        validate_sorted_fw_desc(*desc, T::KIND, "SegmentMeanPlan")?;
         Ok(Self {
             desc: *desc,
             sku: build_sku::<T>(SegmentKind::SegmentMean),

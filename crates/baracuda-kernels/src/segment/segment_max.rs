@@ -21,7 +21,7 @@ use baracuda_kernels_types::{
 
 use super::segment_sum::{
     SegDescView, SegmentSumDescriptor, SortedFwOp, build_sku, run_sorted_fw, validate_args,
-    validate_desc,
+    validate_sorted_fw_desc,
 };
 
 /// Descriptor for a `segment_max` op.
@@ -68,7 +68,7 @@ pub struct SegmentMaxArgs<'a, T: Element> {
 /// **When to use**: forward sorted segment-max. **No BW plan** —
 /// argmax tracking from FW is needed (deferred).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `f32`, `f64`, `f16`, `bf16` (half types accumulate in `f32`).
 ///
 /// **Shape limits**: `input` `[N, D]`; `segment_ids` `[N]`;
 /// `output` `[num_segments, D]`.
@@ -93,7 +93,7 @@ impl<T: Element> SegmentMaxPlan<T> {
         desc: &SegmentMaxDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_desc(*desc, T::KIND, "SegmentMaxPlan")?;
+        validate_sorted_fw_desc(*desc, T::KIND, "SegmentMaxPlan")?;
         Ok(Self {
             desc: *desc,
             sku: build_sku::<T>(SegmentKind::SegmentMax),

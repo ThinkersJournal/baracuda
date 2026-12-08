@@ -122,3 +122,25 @@ BARACUDA_KERNELS_SEGMENT_PROD_BACKWARD_INSTANTIATE(unsorted_segment_prod_backwar
 // ---------- Phase 25: Unsorted Prod FW (atomicCAS retry loop) ----------
 BARACUDA_KERNELS_UNSORTED_SEGMENT_PROD_INSTANTIATE(unsorted_segment_prod_f32, float,  int32_t)
 BARACUDA_KERNELS_UNSORTED_SEGMENT_PROD_INSTANTIATE(unsorted_segment_prod_f64, double, int32_t)
+
+// ---------- ROADMAP E3: half sorted FW (f32 accumulator) ----------
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_sum_f16, __half, baracuda::segment::SEG_SUM, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_sum_bf16, __nv_bfloat16, baracuda::segment::SEG_SUM, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_mean_f16, __half, baracuda::segment::SEG_MEAN, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_mean_bf16, __nv_bfloat16, baracuda::segment::SEG_MEAN, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_max_f16, __half, baracuda::segment::SEG_MAX, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_max_bf16, __nv_bfloat16, baracuda::segment::SEG_MAX, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_min_f16, __half, baracuda::segment::SEG_MIN, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_min_bf16, __nv_bfloat16, baracuda::segment::SEG_MIN, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_prod_f16, __half, baracuda::segment::SEG_PROD, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_prod_bf16, __nv_bfloat16, baracuda::segment::SEG_PROD, int32_t)

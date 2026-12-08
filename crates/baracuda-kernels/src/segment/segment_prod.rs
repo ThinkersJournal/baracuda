@@ -23,7 +23,7 @@ use baracuda_kernels_types::{
 
 use super::segment_sum::{
     SegDescView, SegmentSumDescriptor, SortedFwOp, build_sku, run_sorted_fw, validate_args,
-    validate_desc,
+    validate_sorted_fw_desc,
 };
 
 /// Descriptor for a `segment_prod` op.
@@ -71,7 +71,7 @@ pub struct SegmentProdArgs<'a, T: Element> {
 /// would need numerically-stable `prod / x_n` per-input divides
 /// (deferred).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `f32`, `f64`, `f16`, `bf16` (half types accumulate in `f32`).
 ///
 /// **Shape limits**: `input` `[N, D]`; `segment_ids` `[N]`;
 /// `output` `[num_segments, D]`.
@@ -96,7 +96,7 @@ impl<T: Element> SegmentProdPlan<T> {
         desc: &SegmentProdDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_desc(*desc, T::KIND, "SegmentProdPlan")?;
+        validate_sorted_fw_desc(*desc, T::KIND, "SegmentProdPlan")?;
         Ok(Self {
             desc: *desc,
             sku: build_sku::<T>(SegmentKind::SegmentProd),

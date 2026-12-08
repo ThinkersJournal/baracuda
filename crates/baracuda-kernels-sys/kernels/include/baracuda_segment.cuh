@@ -183,6 +183,12 @@ __device__ inline int32_t seg_lower_bound(
     return lo;
 }
 
+// Accumulator type of the sorted reductions. Half types accumulate in f32
+// and round once at the store (a half-precision running sum stops growing).
+template <typename T> struct SegAcc { using type = T; };
+template <> struct SegAcc<__half>        { using type = float; };
+template <> struct SegAcc<__nv_bfloat16> { using type = float; };
+
 template <typename T, int OP, typename IndexT>
 __global__ void segment_sorted_kernel(
     const T*       __restrict__ input,        // [N, D]
@@ -202,15 +208,16 @@ __global__ void segment_sorted_kernel(
         int32_t hi = seg_lower_bound(segment_ids, N, s + 1);
         int32_t count = hi - lo;
 
-        T acc;
-        if      (OP == SEG_SUM)  acc = seg_zero<T>();
-        else if (OP == SEG_MEAN) acc = seg_zero<T>();
-        else if (OP == SEG_MAX)  acc = seg_max_init<T>();
-        else if (OP == SEG_MIN)  acc = seg_min_init<T>();
-        else /* SEG_PROD */      acc = seg_one<T>();
+        using A = typename SegAcc<T>::type;
+        A acc;
+        if      (OP == SEG_SUM)  acc = seg_zero<A>();
+        else if (OP == SEG_MEAN) acc = seg_zero<A>();
+        else if (OP == SEG_MAX)  acc = seg_max_init<A>();
+        else if (OP == SEG_MIN)  acc = seg_min_init<A>();
+        else /* SEG_PROD */      acc = seg_one<A>();
 
         for (int32_t k = lo; k < hi; ++k) {
-            T v = input[(int64_t)k * (int64_t)D + (int64_t)d];
+            A v = static_cast<A>(input[(int64_t)k * (int64_t)D + (int64_t)d]);
             if      (OP == SEG_SUM)  acc = acc + v;
             else if (OP == SEG_MEAN) acc = acc + v;
             else if (OP == SEG_MAX)  acc = (v > acc) ? v : acc;
@@ -218,22 +225,22 @@ __global__ void segment_sorted_kernel(
             else /* SEG_PROD */      acc = acc * v;
         }
 
-        T result;
+        A result;
         if (OP == SEG_MEAN) {
             // Empty segment → 0 (TF convention).
-            result = (count > 0) ? (acc / (T)(double)count) : seg_zero<T>();
+            result = (count > 0) ? (acc / (A)(double)count) : seg_zero<A>();
         } else if ((OP == SEG_MAX || OP == SEG_MIN) && count == 0) {
             // Empty max/min — leave the initial sentinel; PyTorch /
             // TF behavior here is implementation-defined. We emit 0
             // so the output isn't a sentinel that downstream
             // arithmetic can blow up on.
-            result = seg_zero<T>();
+            result = seg_zero<A>();
         } else if (OP == SEG_PROD && count == 0) {
-            result = seg_one<T>();
+            result = seg_one<A>();
         } else {
             result = acc;
         }
-        output[i] = result;
+        output[i] = static_cast<T>(result);
     }
 }
 
