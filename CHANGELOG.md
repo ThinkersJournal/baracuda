@@ -16,6 +16,14 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.258 - 2026-12-07
+
+`ReducePlan` `Sum`, `Mean` and `Norm2` kept the running total of an f16 / bf16 reduction in the element type (ROADMAP E0d). On
+the device (RTX 4070 Laptop, driver 621.47) an f16 `Mean` or `Norm2` of 300s returned `inf`, and where one thread folds the whole
+row (a non-contiguous reduce axis) a bf16 `Sum` of 4992 ones returned 256. The accumulator is now f32, narrowed once at the end,
+so numerics change for these dtypes. NaN and +-inf inputs already behaved as IEEE. f32 and f64 are unchanged.
+Test: `reduce_mean_norm2_var_nan.rs`, which failed on f16 and bf16 before the fix.
+
 ## 0.1.0-alpha.257 - 2026-12-07
 
 ROADMAP E4b, backward half: `GatherBackwardPlan` and `IndexSelectBackwardPlan` gain `run_checked`, which takes a device `u32` that the kernel adds one to for every cell it skips because its index is out of range; read it with `IndexBoundsPlan::check`. New `baracuda_kernels_{gather,index_select}_backward_*_checked_run` symbols (16); the existing symbols and `run` behave as before.

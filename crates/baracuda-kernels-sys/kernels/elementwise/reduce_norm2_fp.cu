@@ -6,8 +6,8 @@
 // the reduce axis accumulating x*x, then a `finalize()` sqrt step.
 //
 // All four FP dtypes are wired. The functor is templated on T;
-// f16 / bf16 specialize so accumulation and sqrt detour through f32
-// (consistent with the existing SumReduce f16 / bf16 specializations).
+// f16 / bf16 specialize to accumulate and take the sqrt in f32 (as the
+// SumReduce f16 / bf16 specializations accumulate in f32).
 
 #include "../include/baracuda_elementwise.cuh"
 #include <math.h>
@@ -48,42 +48,28 @@ struct Norm2Reduce<float> {
 
 template <>
 struct Norm2Reduce<__half> {
-    static __device__ __forceinline__ __half init() { return __float2half(0.0f); }
-    static __device__ __forceinline__ __half finalize(__half acc, int32_t /*extent*/) {
-        return __float2half(sqrtf(__half2float(acc)));
+    static __device__ __forceinline__ float init() { return 0.0f; }
+    static __device__ __forceinline__ __half finalize(float acc, int32_t /*extent*/) {
+        return __float2half(sqrtf(acc));
     }
-    __device__ __forceinline__ __half operator()(__half acc, __half x) const {
-        float a  = __half2float(acc);
+    __device__ __forceinline__ float operator()(float acc, __half x) const {
         float xf = __half2float(x);
-        return __float2half(a + xf * xf);
+        return acc + xf * xf;
     }
-    static __device__ __forceinline__ __half merge(__half a, __half b) {
-        return __float2half(__half2float(a) + __half2float(b));
-    }
+    static __device__ __forceinline__ float merge(float a, float b) { return a + b; }
 };
 
 template <>
 struct Norm2Reduce<__nv_bfloat16> {
-    static __device__ __forceinline__ __nv_bfloat16 init() {
-        return __float2bfloat16(0.0f);
+    static __device__ __forceinline__ float init() { return 0.0f; }
+    static __device__ __forceinline__ __nv_bfloat16 finalize(float acc, int32_t /*extent*/) {
+        return __float2bfloat16(sqrtf(acc));
     }
-    static __device__ __forceinline__ __nv_bfloat16 finalize(
-        __nv_bfloat16 acc, int32_t /*extent*/)
-    {
-        return __float2bfloat16(sqrtf(__bfloat162float(acc)));
-    }
-    __device__ __forceinline__ __nv_bfloat16 operator()(
-        __nv_bfloat16 acc, __nv_bfloat16 x) const
-    {
-        float a  = __bfloat162float(acc);
+    __device__ __forceinline__ float operator()(float acc, __nv_bfloat16 x) const {
         float xf = __bfloat162float(x);
-        return __float2bfloat16(a + xf * xf);
+        return acc + xf * xf;
     }
-    static __device__ __forceinline__ __nv_bfloat16 merge(
-        __nv_bfloat16 a, __nv_bfloat16 b)
-    {
-        return __float2bfloat16(__bfloat162float(a) + __bfloat162float(b));
-    }
+    static __device__ __forceinline__ float merge(float a, float b) { return a + b; }
 };
 
 } } // namespace baracuda::elementwise

@@ -3010,8 +3010,10 @@ __host__ inline int32_t launch_arg_reduce_axis(
 // axis. One thread per output cell — naive but correct; tile/warp
 // optimization is Phase 4 follow-up.
 //
-// `F` is a binary reduce functor `T operator()(T acc, T x) const` plus
-// a static `T init()` and a static `T finalize(T acc, int32_t extent)`
+// `F` is a binary reduce functor `Acc operator()(Acc acc, T x) const` plus
+// a static `Acc init()` and a static `T finalize(Acc acc, int32_t extent)`
+// (`Acc` is `T` except where a functor widens: half / bf16 Sum, Mean and
+// Norm2 accumulate in float)
 // step (Sum / Max / Min / Prod are pass-through; Mean uses it to divide
 // by the reduce extent). Examples:
 //   SumReduce:  { init = 0;   op(a, x) = a + x;       finalize = acc }
@@ -3032,6 +3034,7 @@ __global__ void reduce_axis_kernel(
     int32_t reduce_extent,
     int64_t reduce_stride_x)
 {
+    using Acc = decltype(F::init());
     int64_t tid  = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
     int64_t step = (int64_t)gridDim.x  * (int64_t)blockDim.x;
     for (int64_t i = tid; i < output_numel; i += step) {
@@ -3052,7 +3055,7 @@ __global__ void reduce_axis_kernel(
                 off_x_base += coord * stride_x.v[d];
             }
         }
-        T acc = F::init();
+        Acc acc = F::init();
         F op{};
         for (int32_t k = 0; k < reduce_extent; ++k) {
             int64_t off_x = off_x_base + (int64_t)k * reduce_stride_x;
@@ -3087,6 +3090,7 @@ __global__ void reduce_axis_block_kernel(
     int32_t reduce_axis,
     int32_t reduce_extent)
 {
+    using Acc = decltype(F::init());
     int64_t out_idx = (int64_t)blockIdx.x;
     if (out_idx >= output_numel) return;
 
@@ -3106,7 +3110,7 @@ __global__ void reduce_axis_block_kernel(
     }
 
     F op{};
-    T acc = F::init();
+    Acc acc = F::init();
 
     // Per-thread fold over a strided slice of the contiguous row.
     for (int32_t k = (int32_t)threadIdx.x; k < reduce_extent;
@@ -3118,12 +3122,12 @@ __global__ void reduce_axis_block_kernel(
     // Tree-merge across the warp via shuffles using F::merge.
     #pragma unroll
     for (int delta = 16; delta > 0; delta >>= 1) {
-        T peer = __shfl_xor_sync(0xffffffff, acc, delta, 32);
+        Acc peer = __shfl_xor_sync(0xffffffff, acc, delta, 32);
         acc = F::merge(acc, peer);
     }
 
     // Cross-warp merge via __shared__ warp_buf.
-    __shared__ T warp_buf[32];  // 32 = max warps per block (blockDim.x ≤ 1024)
+    __shared__ Acc warp_buf[32];  // 32 = max warps per block (blockDim.x ≤ 1024)
     int lane = (int)threadIdx.x & 31;
     int warp = (int)threadIdx.x >> 5;
     int num_warps = ((int)blockDim.x + 31) >> 5;
@@ -3132,10 +3136,10 @@ __global__ void reduce_axis_block_kernel(
     __syncthreads();
 
     if (warp == 0) {
-        T v = (lane < num_warps) ? warp_buf[lane] : F::init();
+        Acc v = (lane < num_warps) ? warp_buf[lane] : F::init();
         #pragma unroll
         for (int delta = 16; delta > 0; delta >>= 1) {
-            T peer = __shfl_xor_sync(0xffffffff, v, delta, 32);
+            Acc peer = __shfl_xor_sync(0xffffffff, v, delta, 32);
             v = F::merge(v, peer);
         }
         if (lane == 0) {
