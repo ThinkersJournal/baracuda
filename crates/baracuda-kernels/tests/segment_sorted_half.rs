@@ -5,10 +5,10 @@
 
 use baracuda_driver::{Context, Device, DeviceBuffer, Stream, init};
 use baracuda_kernels::{
-    Element, PlanPreference, SegmentMaxArgs, SegmentMaxDescriptor, SegmentMaxPlan, SegmentMeanArgs,
-    SegmentMeanDescriptor, SegmentMeanPlan, SegmentMinArgs, SegmentMinDescriptor, SegmentMinPlan,
-    SegmentProdArgs, SegmentProdDescriptor, SegmentProdPlan, SegmentSumArgs, SegmentSumDescriptor,
-    SegmentSumPlan, TensorMut, TensorRef, Workspace, contiguous_stride,
+    Element, KernelDtype, PlanPreference, SegmentMaxArgs, SegmentMaxDescriptor, SegmentMaxPlan,
+    SegmentMeanArgs, SegmentMeanDescriptor, SegmentMeanPlan, SegmentMinArgs, SegmentMinDescriptor,
+    SegmentMinPlan, SegmentProdArgs, SegmentProdDescriptor, SegmentProdPlan, SegmentSumArgs,
+    SegmentSumDescriptor, SegmentSumPlan, TensorMut, TensorRef, Workspace, contiguous_stride,
 };
 use baracuda_types::DeviceRepr;
 use half::{bf16, f16};
@@ -40,7 +40,7 @@ macro_rules! run_op {
             num_inputs: n,
             embedding_dim: 1,
             num_segments: 3,
-            element: <$t as Element>::KIND,
+            element: <$t as KernelDtype>::KIND,
         };
         let plan = $plan::<$t>::select(&$stream, &desc, PlanPreference::default()).unwrap();
         plan.run(
