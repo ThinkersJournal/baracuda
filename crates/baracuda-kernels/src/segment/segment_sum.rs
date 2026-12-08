@@ -89,7 +89,7 @@ impl<T: Element> SegmentSumPlan<T> {
         desc: &SegmentSumDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_sorted_fw_desc(*desc, T::KIND, "SegmentSumPlan")?;
+        validate_fw_desc(*desc, T::KIND, "SegmentSumPlan")?;
         let sku = build_sku::<T>(SegmentKind::SegmentSum);
         Ok(Self {
             desc: *desc,
@@ -182,9 +182,8 @@ pub(crate) fn validate_desc(
     Ok(())
 }
 
-/// [`validate_desc`] for the sorted forward plans, which also take `f16`
-/// and `bf16` (their kernels use no atomics).
-pub(crate) fn validate_sorted_fw_desc(
+/// [`validate_desc`] for the forward plans, which also take `f16` and `bf16`.
+pub(crate) fn validate_fw_desc(
     desc: impl SegDescView,
     expected_element: ElementKind,
     plan_name: &'static str,
@@ -259,7 +258,7 @@ pub(crate) fn build_sku<T: Element>(op: SegmentKind) -> KernelSku {
             ElementKind::Bf16 => MathPrecision::Bf16,
             _ => MathPrecision::F32,
         },
-        accumulator: T::KIND,
+        accumulator: accumulator_of(T::KIND),
         // Sorted: deterministic (single thread per output cell, in-order
         // sweep). Unsorted: atomic accumulation → not deterministic.
         // We set conservative defaults here and let unsorted plans
@@ -299,6 +298,14 @@ pub(crate) fn build_sku<T: Element>(op: SegmentKind) -> KernelSku {
         arch: ArchSku::Sm80,
         backend: BackendKind::Bespoke,
         precision_guarantee,
+    }
+}
+
+/// Half types accumulate in `f32` in every forward kernel.
+pub(crate) fn accumulator_of(kind: ElementKind) -> ElementKind {
+    match kind {
+        ElementKind::F16 | ElementKind::Bf16 => ElementKind::F32,
+        other => other,
     }
 }
 

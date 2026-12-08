@@ -19,7 +19,7 @@ use baracuda_kernels_types::{
 
 use super::segment_sum::{
     SegDescView, SegmentSumDescriptor, SortedFwOp, build_sku, run_sorted_fw, validate_args,
-    validate_sorted_fw_desc,
+    validate_fw_desc,
 };
 
 /// Descriptor for a `segment_mean` op.
@@ -92,7 +92,7 @@ impl<T: Element> SegmentMeanPlan<T> {
         desc: &SegmentMeanDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_sorted_fw_desc(*desc, T::KIND, "SegmentMeanPlan")?;
+        validate_fw_desc(*desc, T::KIND, "SegmentMeanPlan")?;
         Ok(Self {
             desc: *desc,
             sku: build_sku::<T>(SegmentKind::SegmentMean),

@@ -9,7 +9,7 @@
 //! accumulation order); on a fixed problem the magnitude of the
 //! float-summation drift is bounded by `O(eps · N)`.
 //!
-//! Dtype coverage: `f32, f64`.
+//! Dtype coverage: `f16, bf16, f32, f64`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -22,7 +22,7 @@ use baracuda_kernels_types::{
 };
 
 use super::map_status;
-use super::segment_sum::{SegDescView, validate_desc};
+use super::segment_sum::{SegDescView, SortedFwOp, accumulator_of, validate_fw_desc};
 
 /// Descriptor for an `unsorted_segment_sum` op.
 #[derive(Copy, Clone, Debug)]
@@ -75,7 +75,8 @@ pub struct UnsortedSegmentSumArgs<'a, T: Element> {
 /// [`SegmentSumBackwardPlan`](crate::SegmentSumBackwardPlan) with
 /// the sorted variant.
 ///
-/// **Dtypes**: `{f32, f64}` (native FP atomicAdd only).
+/// **Dtypes**: `{f16, bf16, f32, f64}`; the half types accumulate in an
+/// `f32` workspace, see [`Self::workspace_size`].
 ///
 /// **Shape limits**: `input` `[N, D]`; `segment_ids` `[N]` (any
 /// order); `output` `[num_segments, D]`. Out-of-range IDs dropped.
@@ -99,7 +100,7 @@ impl<T: Element> UnsortedSegmentSumPlan<T> {
         desc: &UnsortedSegmentSumDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_desc(*desc, T::KIND, "UnsortedSegmentSumPlan")?;
+        validate_fw_desc(*desc, T::KIND, "UnsortedSegmentSumPlan")?;
         Ok(Self {
             desc: *desc,
             sku: build_unsorted_sku::<T>(SegmentKind::UnsortedSegmentSum),
@@ -123,10 +124,14 @@ impl<T: Element> UnsortedSegmentSumPlan<T> {
         )
     }
 
-    /// Workspace size — zero.
+    /// Workspace size in bytes. For `f16` / `bf16` it holds the `f32` accumulator.
     #[inline]
     pub fn workspace_size(&self) -> usize {
-        0
+        unsorted_workspace_size::<T>(
+            SortedFwOp::Sum,
+            self.desc.num_segments,
+            self.desc.embedding_dim,
+        )
     }
 
     /// Identity of the kernel.
@@ -145,13 +150,29 @@ impl<T: Element> UnsortedSegmentSumPlan<T> {
     pub fn run(
         &self,
         stream: &Stream,
-        _workspace: Workspace<'_>,
+        workspace: Workspace<'_>,
         args: UnsortedSegmentSumArgs<'_, T>,
     ) -> Result<()> {
         self.can_implement(&args)?;
         let total = (self.desc.num_segments as i64) * (self.desc.embedding_dim as i64);
         if total == 0 {
             return Ok(());
+        }
+        if matches!(T::KIND, ElementKind::F16 | ElementKind::Bf16) {
+            return run_unsorted_half::<T>(
+                stream,
+                workspace,
+                self.workspace_size(),
+                [
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                ],
+                &args.input,
+                &args.segment_ids,
+                &args.output,
+                SortedFwOp::Sum,
+            );
         }
         let in_ptr = args.input.data().as_raw().0 as *const c_void;
         let id_ptr = args.segment_ids.data().as_raw().0 as *const c_void;
@@ -194,6 +215,89 @@ impl<T: Element> UnsortedSegmentSumPlan<T> {
     }
 }
 
+/// Workspace bytes of an unsorted forward plan: nothing (mean: the counts)
+/// for `f32` / `f64`; for `f16` / `bf16` the `f32` accumulator, plus the
+/// counts for mean.
+pub(crate) fn unsorted_workspace_size<T: Element>(
+    op: SortedFwOp,
+    num_segments: i32,
+    embedding_dim: i32,
+) -> usize {
+    let segments = num_segments.max(0) as usize;
+    let counts = match op {
+        SortedFwOp::Mean => segments.saturating_mul(4),
+        _ => 0,
+    };
+    if !matches!(T::KIND, ElementKind::F16 | ElementKind::Bf16) {
+        return counts;
+    }
+    segments
+        .saturating_mul(embedding_dim.max(0) as usize)
+        .saturating_mul(4)
+        .saturating_add(counts)
+}
+
+/// Shared `f16` / `bf16` unsorted-FW launch. `dims` is `[N, D, num_segments]`.
+pub(crate) fn run_unsorted_half<T: Element>(
+    stream: &Stream,
+    workspace: Workspace<'_>,
+    needed: usize,
+    dims: [i32; 3],
+    input: &TensorRef<'_, T, 2>,
+    segment_ids: &TensorRef<'_, i32, 1>,
+    output: &TensorMut<'_, T, 2>,
+    op: SortedFwOp,
+) -> Result<()> {
+    let Workspace::Borrowed(slice) = workspace else {
+        return Err(Error::WorkspaceTooSmall { needed, got: 0 });
+    };
+    if slice.len() < needed {
+        return Err(Error::WorkspaceTooSmall {
+            needed,
+            got: slice.len(),
+        });
+    }
+    use baracuda_kernels_sys as sys;
+    let launch = match (T::KIND, op) {
+        (ElementKind::F16, SortedFwOp::Sum) => sys::baracuda_kernels_unsorted_segment_sum_f16_run,
+        (ElementKind::Bf16, SortedFwOp::Sum) => sys::baracuda_kernels_unsorted_segment_sum_bf16_run,
+        (ElementKind::F16, SortedFwOp::Mean) => sys::baracuda_kernels_unsorted_segment_mean_f16_run,
+        (ElementKind::Bf16, SortedFwOp::Mean) => {
+            sys::baracuda_kernels_unsorted_segment_mean_bf16_run
+        }
+        (ElementKind::F16, SortedFwOp::Max) => sys::baracuda_kernels_unsorted_segment_max_f16_run,
+        (ElementKind::Bf16, SortedFwOp::Max) => sys::baracuda_kernels_unsorted_segment_max_bf16_run,
+        (ElementKind::F16, SortedFwOp::Min) => sys::baracuda_kernels_unsorted_segment_min_f16_run,
+        (ElementKind::Bf16, SortedFwOp::Min) => sys::baracuda_kernels_unsorted_segment_min_bf16_run,
+        (ElementKind::F16, SortedFwOp::Prod) => sys::baracuda_kernels_unsorted_segment_prod_f16_run,
+        (ElementKind::Bf16, SortedFwOp::Prod) => {
+            sys::baracuda_kernels_unsorted_segment_prod_bf16_run
+        }
+        _ => {
+            return Err(Error::Unsupported(
+                "baracuda-kernels::segment::run_unsorted_half: not a half dtype",
+            ));
+        }
+    };
+    let [n, d, num_segments] = dims;
+    // SAFETY: the shapes were checked by `can_implement` and the workspace
+    // length above; the launcher checks its alignment.
+    let status = unsafe {
+        launch(
+            n,
+            d,
+            num_segments,
+            input.data().as_raw().0 as *const c_void,
+            segment_ids.data().as_raw().0 as *const c_void,
+            output.data().as_raw().0 as *mut c_void,
+            slice.as_raw().0 as *mut c_void,
+            slice.len(),
+            stream.as_raw(),
+        )
+    };
+    map_status(status)
+}
+
 /// Build a `KernelSku` for an unsorted-segment plan. Unsorted variants
 /// are non-deterministic (atomic accumulation order).
 pub(crate) fn build_unsorted_sku<T: Element>(op: SegmentKind) -> KernelSku {
@@ -203,7 +307,7 @@ pub(crate) fn build_unsorted_sku<T: Element>(op: SegmentKind) -> KernelSku {
         } else {
             MathPrecision::F32
         },
-        accumulator: T::KIND,
+        accumulator: accumulator_of(T::KIND),
         bit_stable_on_same_hardware: false,
         deterministic: false,
     };

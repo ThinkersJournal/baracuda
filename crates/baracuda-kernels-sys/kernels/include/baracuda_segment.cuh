@@ -981,6 +981,111 @@ __host__ inline int32_t launch_unsorted_segment_prod(
     return (err == cudaSuccess) ? 0 : 5;
 }
 
+// =============================================================================
+// UNSORTED half FW — atomics into an f32 workspace, one rounding at the end.
+// =============================================================================
+//
+// A half-precision running sum stops growing, so `__half` / `__nv_bfloat16`
+// never accumulate in their own type. Workspace: f32 [num_segments * D], then
+// for mean i32 [num_segments].
+
+template <typename T, int OP, typename IndexT>
+__global__ void unsorted_segment_widen_kernel(
+    const T*       __restrict__ input,
+    const IndexT*  __restrict__ segment_ids,
+    float*         __restrict__ acc,
+    int32_t        N,
+    int32_t        D,
+    int32_t        num_segments)
+{
+    int64_t total = (int64_t)N * (int64_t)D;
+    int64_t tid  = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
+    int64_t step = (int64_t)gridDim.x  * (int64_t)blockDim.x;
+    for (int64_t i = tid; i < total; i += step) {
+        int32_t n = (int32_t)(i / (int64_t)D);
+        int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
+        int64_t s = (int64_t)segment_ids[n];
+        if (s < 0 || s >= (int64_t)num_segments) continue;
+        float* cell = &acc[s * (int64_t)D + (int64_t)d];
+        float v = static_cast<float>(input[i]);
+        if      (OP == SEG_MAX)  seg_atomic_max<float>(cell, v);
+        else if (OP == SEG_MIN)  seg_atomic_min<float>(cell, v);
+        else if (OP == SEG_PROD) atomic_mul_f32(cell, v);
+        else                     seg_atomic_add<float>(cell, v);
+    }
+}
+
+// `counts` is null except for mean; an empty mean segment stays 0.
+template <typename T>
+__global__ void unsorted_segment_narrow_kernel(
+    const float*   __restrict__ acc,
+    const int32_t* __restrict__ counts,
+    T*             __restrict__ output,
+    int64_t        total,
+    int32_t        D)
+{
+    int64_t tid  = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
+    int64_t step = (int64_t)gridDim.x  * (int64_t)blockDim.x;
+    for (int64_t i = tid; i < total; i += step) {
+        float v = acc[i];
+        if (counts != nullptr) {
+            int32_t c = counts[i / (int64_t)D];
+            if (c > 0) v = v / (float)c;
+        }
+        output[i] = static_cast<T>(v);
+    }
+}
+
+__host__ inline int seg_blocks(int64_t n) {
+    int64_t blocks = (n + 255) / 256;
+    return static_cast<int>(blocks > 65535 ? 65535 : (blocks > 0 ? blocks : 1));
+}
+
+template <typename T, int OP, typename IndexT>
+__host__ inline int32_t launch_unsorted_segment_half(
+    const T* input, const IndexT* segment_ids, T* output,
+    void* workspace, size_t workspace_bytes,
+    int32_t N, int32_t D, int32_t num_segments,
+    cudaStream_t stream)
+{
+    if (N < 0 || D < 0 || num_segments < 0) return 2;
+    int64_t out_total = (int64_t)num_segments * (int64_t)D;
+    if (out_total == 0) return 0;
+    if (output == nullptr) return 2;
+    if (N > 0 && (input == nullptr || segment_ids == nullptr)) return 2;
+    size_t need = (size_t)out_total * sizeof(float);
+    if (OP == SEG_MEAN) need += (size_t)num_segments * sizeof(int32_t);
+    if (workspace == nullptr || workspace_bytes < need) return 4;
+    if (reinterpret_cast<uintptr_t>(workspace) % alignof(float) != 0) return 1;
+
+    float* acc = static_cast<float*>(workspace);
+    float init = 0.0f;
+    if (OP == SEG_MAX)  init = seg_max_init<float>();
+    if (OP == SEG_MIN)  init = seg_min_init<float>();
+    if (OP == SEG_PROD) init = seg_one<float>();
+    launch_init_fill<float>(acc, out_total, init, stream);
+
+    int32_t* counts = nullptr;
+    if (OP == SEG_MEAN) {
+        counts = reinterpret_cast<int32_t*>(acc + out_total);
+        if (cudaMemsetAsync(counts, 0, (size_t)num_segments * sizeof(int32_t), stream)
+            != cudaSuccess) return 5;
+        if (N > 0) {
+            seg_count_kernel<IndexT><<<seg_blocks(N), 256, 0, stream>>>(
+                segment_ids, counts, N, num_segments);
+        }
+    }
+    int64_t total = (int64_t)N * (int64_t)D;
+    if (total > 0) {
+        unsorted_segment_widen_kernel<T, OP, IndexT><<<seg_blocks(total), 256, 0, stream>>>(
+            input, segment_ids, acc, N, D, num_segments);
+    }
+    unsorted_segment_narrow_kernel<T><<<seg_blocks(out_total), 256, 0, stream>>>(
+        acc, counts, output, out_total, D);
+    cudaError_t err = cudaGetLastError();
+    return (err == cudaSuccess) ? 0 : 5;
+}
+
 }} // namespace baracuda::segment
 
 // =============================================================================
@@ -1144,6 +1249,32 @@ __host__ inline int32_t launch_unsorted_segment_prod(
             static_cast<T*>(output),                                                              \
             static_cast<int32_t*>(workspace),                                                     \
             N, D, num_segments, stream);                                                          \
+    }                                                                                              \
+    extern "C" int32_t baracuda_kernels_##NAME##_can_implement(                                   \
+        int32_t N, int32_t D, int32_t num_segments,                                               \
+        const void* /*input*/,                                                                    \
+        const void* /*segment_ids*/,                                                              \
+        const void* /*output*/)                                                                   \
+    {                                                                                              \
+        if (N < 0 || D < 0 || num_segments < 0) return 2;                                         \
+        return 0;                                                                                  \
+    }
+
+#define BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(NAME, T, OP, INDEX_T)                  \
+    extern "C" int32_t baracuda_kernels_##NAME##_run(                                             \
+        int32_t N, int32_t D, int32_t num_segments,                                               \
+        const void* input,                                                                        \
+        const void* segment_ids,                                                                  \
+        void* output,                                                                             \
+        void* workspace, size_t workspace_bytes,                                                  \
+        void* stream_ptr)                                                                         \
+    {                                                                                              \
+        cudaStream_t stream = static_cast<cudaStream_t>(stream_ptr);                              \
+        return baracuda::segment::launch_unsorted_segment_half<T, OP, INDEX_T>(                   \
+            static_cast<const T*>(input),                                                         \
+            static_cast<const INDEX_T*>(segment_ids),                                             \
+            static_cast<T*>(output),                                                              \
+            workspace, workspace_bytes, N, D, num_segments, stream);                              \
     }                                                                                              \
     extern "C" int32_t baracuda_kernels_##NAME##_can_implement(                                   \
         int32_t N, int32_t D, int32_t num_segments,                                               \
