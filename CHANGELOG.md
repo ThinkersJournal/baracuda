@@ -16,6 +16,12 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.259 - 2026-12-08
+
+`CONTRIBUTING.md` told contributors to `#[ignore]` GPU tests and `docs/DEVICE-TESTS.md` said the device lane was not running; both corrected. ROADMAP E0b and SA-38 are marked done. `mamba1_block_smoke` and `mamba2_block_smoke` assert the SSM output itself is non-zero, not only the residual sum (ROADMAP SA-17 pass 4).
+
+Also: a device test pins logsumexp and max/min backward on infinite and NaN rows (ROADMAP E0d), run on the RTX 4070 (driver 621.47), 4 passed. The Mamba block tests ran on the same driver, 2 passed. No library behaviour change.
+
 ## 0.1.0-alpha.258 - 2026-12-07
 
 `ReducePlan` `Sum`, `Mean` and `Norm2` kept the running total of an f16 / bf16 reduction in the element type (ROADMAP E0d). On
