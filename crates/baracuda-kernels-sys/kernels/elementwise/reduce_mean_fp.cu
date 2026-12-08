@@ -10,9 +10,8 @@
 namespace baracuda { namespace elementwise {
 
 // Mean reduction functor. `init = 0`; op accumulates a running sum;
-// `finalize(acc, extent) = acc / extent`. For f16 / bf16 the divide
-// detours through f32 (the same pattern used throughout the unary
-// transcendental fanout).
+// `finalize(acc, extent) = acc / extent`. f16 / bf16 accumulate and
+// divide in f32, narrowing once.
 template <typename T>
 struct MeanReduce {
     static __device__ __forceinline__ T init() { return T(0); }
@@ -25,38 +24,26 @@ struct MeanReduce {
 
 template <>
 struct MeanReduce<__half> {
-    static __device__ __forceinline__ __half init() { return __float2half(0.0f); }
-    static __device__ __forceinline__ __half finalize(__half acc, int32_t extent) {
-        return __float2half(__half2float(acc) / static_cast<float>(extent));
+    static __device__ __forceinline__ float init() { return 0.0f; }
+    static __device__ __forceinline__ __half finalize(float acc, int32_t extent) {
+        return __float2half(acc / static_cast<float>(extent));
     }
-    __device__ __forceinline__ __half operator()(__half acc, __half x) const {
-        return __float2half(__half2float(acc) + __half2float(x));
+    __device__ __forceinline__ float operator()(float acc, __half x) const {
+        return acc + __half2float(x);
     }
-    static __device__ __forceinline__ __half merge(__half a, __half b) {
-        return __float2half(__half2float(a) + __half2float(b));
-    }
+    static __device__ __forceinline__ float merge(float a, float b) { return a + b; }
 };
 
 template <>
 struct MeanReduce<__nv_bfloat16> {
-    static __device__ __forceinline__ __nv_bfloat16 init() {
-        return __float2bfloat16(0.0f);
+    static __device__ __forceinline__ float init() { return 0.0f; }
+    static __device__ __forceinline__ __nv_bfloat16 finalize(float acc, int32_t extent) {
+        return __float2bfloat16(acc / static_cast<float>(extent));
     }
-    static __device__ __forceinline__ __nv_bfloat16 finalize(
-        __nv_bfloat16 acc, int32_t extent)
-    {
-        return __float2bfloat16(__bfloat162float(acc) / static_cast<float>(extent));
+    __device__ __forceinline__ float operator()(float acc, __nv_bfloat16 x) const {
+        return acc + __bfloat162float(x);
     }
-    __device__ __forceinline__ __nv_bfloat16 operator()(
-        __nv_bfloat16 acc, __nv_bfloat16 x) const
-    {
-        return __float2bfloat16(__bfloat162float(acc) + __bfloat162float(x));
-    }
-    static __device__ __forceinline__ __nv_bfloat16 merge(
-        __nv_bfloat16 a, __nv_bfloat16 b)
-    {
-        return __float2bfloat16(__bfloat162float(a) + __bfloat162float(b));
-    }
+    static __device__ __forceinline__ float merge(float a, float b) { return a + b; }
 };
 
 } } // namespace baracuda::elementwise
