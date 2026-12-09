@@ -16,6 +16,17 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.262 - 2026-12-09
+
+ROADMAP E3: `SegmentSumPlan`, `SegmentMeanPlan`, `SegmentMaxPlan`, `SegmentMinPlan` and `SegmentProdPlan` take `f16`
+and `bf16`; half types accumulate in `f32`. New device test: `segment_sorted_half.rs`.
+The five `UnsortedSegment*Plan`s take them too; they accumulate in an `f32` workspace (see `workspace_size()`),
+and an empty max / min segment is -inf / +inf. New device test: `segment_unsorted_half.rs`.
+The ten segment backward plans (sorted and unsorted sum, mean, max, min, prod) take them as well; mean and prod
+compute in `f32` and round once. New device test: `segment_backward_half.rs`.
+The device-test workflow sets `NVCC_APPEND_FLAGS` for now so nvcc builds on the runner.
+Dependency: `serde` 1.0.230.
+
 ## 0.1.0-alpha.261 - 2026-12-09
 
 `xtask test-gpu` now prints the baseline file and commit it compared skip counts against, or that no baseline was found, so a quiet log no longer looks like a comparison that ran (S21). Verified: `cargo test -p xtask baseline` (1 passed).
