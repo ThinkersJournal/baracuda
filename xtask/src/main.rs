@@ -516,9 +516,30 @@ fn compare_with_baseline(
         return Vec::new();
     };
     let baseline = dir.join(name);
-    let rising = std::fs::read_to_string(&baseline)
-        .map(|prev| rising_skips(&parse_skips_by_reason(&prev), &rec.skips_by_reason()))
-        .unwrap_or_default();
+    let rising = match std::fs::read_to_string(&baseline) {
+        Ok(prev) => {
+            // Name the baseline compared against: a silent comparison is indistinguishable from none.
+            let base_commit = prev
+                .split("\"commit\": \"")
+                .nth(1)
+                .and_then(|s| s.split('"').next())
+                .unwrap_or("unknown");
+            let rising = rising_skips(&parse_skips_by_reason(&prev), &rec.skips_by_reason());
+            eprintln!(
+                "xtask test-gpu: compared skips with baseline {} (commit {base_commit}): {} reason(s) rose",
+                baseline.display(),
+                rising.len()
+            );
+            rising
+        }
+        Err(e) => {
+            eprintln!(
+                "xtask test-gpu: no baseline at {} ({e}): skip comparison NOT done",
+                baseline.display()
+            );
+            Vec::new()
+        }
+    };
     if rec.exit_code == 0
         && let Err(e) = std::fs::create_dir_all(dir)
             .and_then(|()| std::fs::write(&baseline, rec.to_json(commit, host)))
