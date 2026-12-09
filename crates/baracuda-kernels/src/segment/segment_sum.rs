@@ -5,7 +5,7 @@
 //! `segment_ids` to be monotonically non-decreasing. TF / JAX
 //! `segment_sum`.
 //!
-//! Trailblazer dtype coverage: `f32, f64`.
+//! Dtypes: `f32, f64, f16, bf16`; half types accumulate in `f32`.
 //!
 //! BW: see [`crate::segment::SegmentSumBackwardPlan`].
 
@@ -59,8 +59,8 @@ pub struct SegmentSumArgs<'a, T: Element> {
 /// with [`SegmentSumBackwardPlan`](crate::SegmentSumBackwardPlan)
 /// for autograd.
 ///
-/// **Dtypes**: `{f32, f64}` (matches the family — kernels rely on
-/// FP atomic primitives even in the sorted variant for some paths).
+/// **Dtypes**: `f32`, `f64`, `f16`, `bf16`. Half types accumulate in
+/// `f32` and round once at the store.
 ///
 /// **Shape limits**: `input` is `[N, D]`, `segment_ids` is `[N]`
 /// with values in `[0, num_segments)`; `output` is `[num_segments, D]`.
@@ -174,9 +174,12 @@ pub(crate) fn validate_desc(
             "baracuda-kernels::segment: num_inputs / embedding_dim / num_segments must be non-negative",
         ));
     }
-    if !matches!(el, ElementKind::F32 | ElementKind::F64) {
+    if !matches!(
+        el,
+        ElementKind::F16 | ElementKind::Bf16 | ElementKind::F32 | ElementKind::F64
+    ) {
         return Err(Error::Unsupported(
-            "baracuda-kernels::segment: today only f32, f64 wired (atomicAdd / atomic-CAS restricted to native-FP-atomic types)",
+            "baracuda-kernels::segment: only f16, bf16, f32, f64 are wired",
         ));
     }
     Ok(())
@@ -230,12 +233,13 @@ pub(crate) fn validate_args(
 /// Construct a `KernelSku` for the segment-family plan.
 pub(crate) fn build_sku<T: Element>(op: SegmentKind) -> KernelSku {
     let precision_guarantee = PrecisionGuarantee {
-        math_precision: if T::KIND == ElementKind::F64 {
-            MathPrecision::F64
-        } else {
-            MathPrecision::F32
+        math_precision: match T::KIND {
+            ElementKind::F64 => MathPrecision::F64,
+            ElementKind::F16 => MathPrecision::F16,
+            ElementKind::Bf16 => MathPrecision::Bf16,
+            _ => MathPrecision::F32,
         },
-        accumulator: T::KIND,
+        accumulator: accumulator_of(T::KIND),
         // Sorted: deterministic (single thread per output cell, in-order
         // sweep). Unsorted: atomic accumulation → not deterministic.
         // We set conservative defaults here and let unsorted plans
@@ -275,6 +279,14 @@ pub(crate) fn build_sku<T: Element>(op: SegmentKind) -> KernelSku {
         arch: ArchSku::Sm80,
         backend: BackendKind::Bespoke,
         precision_guarantee,
+    }
+}
+
+/// Half types accumulate in `f32` in every forward kernel.
+pub(crate) fn accumulator_of(kind: ElementKind) -> ElementKind {
+    match kind {
+        ElementKind::F16 | ElementKind::Bf16 => ElementKind::F32,
+        other => other,
     }
 }
 
@@ -318,6 +330,32 @@ pub(crate) fn run_sorted_fw<T: Element>(
                 stream_ptr,
             )
         },
+        (ElementKind::F16, SortedFwOp::Sum) => unsafe {
+            baracuda_kernels_sys::baracuda_kernels_segment_sum_f16_run(
+                n,
+                d,
+                num_segments,
+                in_ptr,
+                id_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                stream_ptr,
+            )
+        },
+        (ElementKind::Bf16, SortedFwOp::Sum) => unsafe {
+            baracuda_kernels_sys::baracuda_kernels_segment_sum_bf16_run(
+                n,
+                d,
+                num_segments,
+                in_ptr,
+                id_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                stream_ptr,
+            )
+        },
         (ElementKind::F64, SortedFwOp::Sum) => unsafe {
             baracuda_kernels_sys::baracuda_kernels_segment_sum_f64_run(
                 n,
@@ -333,6 +371,32 @@ pub(crate) fn run_sorted_fw<T: Element>(
         },
         (ElementKind::F32, SortedFwOp::Mean) => unsafe {
             baracuda_kernels_sys::baracuda_kernels_segment_mean_f32_run(
+                n,
+                d,
+                num_segments,
+                in_ptr,
+                id_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                stream_ptr,
+            )
+        },
+        (ElementKind::F16, SortedFwOp::Mean) => unsafe {
+            baracuda_kernels_sys::baracuda_kernels_segment_mean_f16_run(
+                n,
+                d,
+                num_segments,
+                in_ptr,
+                id_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                stream_ptr,
+            )
+        },
+        (ElementKind::Bf16, SortedFwOp::Mean) => unsafe {
+            baracuda_kernels_sys::baracuda_kernels_segment_mean_bf16_run(
                 n,
                 d,
                 num_segments,
@@ -370,6 +434,32 @@ pub(crate) fn run_sorted_fw<T: Element>(
                 stream_ptr,
             )
         },
+        (ElementKind::F16, SortedFwOp::Max) => unsafe {
+            baracuda_kernels_sys::baracuda_kernels_segment_max_f16_run(
+                n,
+                d,
+                num_segments,
+                in_ptr,
+                id_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                stream_ptr,
+            )
+        },
+        (ElementKind::Bf16, SortedFwOp::Max) => unsafe {
+            baracuda_kernels_sys::baracuda_kernels_segment_max_bf16_run(
+                n,
+                d,
+                num_segments,
+                in_ptr,
+                id_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                stream_ptr,
+            )
+        },
         (ElementKind::F64, SortedFwOp::Max) => unsafe {
             baracuda_kernels_sys::baracuda_kernels_segment_max_f64_run(
                 n,
@@ -396,6 +486,32 @@ pub(crate) fn run_sorted_fw<T: Element>(
                 stream_ptr,
             )
         },
+        (ElementKind::F16, SortedFwOp::Min) => unsafe {
+            baracuda_kernels_sys::baracuda_kernels_segment_min_f16_run(
+                n,
+                d,
+                num_segments,
+                in_ptr,
+                id_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                stream_ptr,
+            )
+        },
+        (ElementKind::Bf16, SortedFwOp::Min) => unsafe {
+            baracuda_kernels_sys::baracuda_kernels_segment_min_bf16_run(
+                n,
+                d,
+                num_segments,
+                in_ptr,
+                id_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                stream_ptr,
+            )
+        },
         (ElementKind::F64, SortedFwOp::Min) => unsafe {
             baracuda_kernels_sys::baracuda_kernels_segment_min_f64_run(
                 n,
@@ -411,6 +527,32 @@ pub(crate) fn run_sorted_fw<T: Element>(
         },
         (ElementKind::F32, SortedFwOp::Prod) => unsafe {
             baracuda_kernels_sys::baracuda_kernels_segment_prod_f32_run(
+                n,
+                d,
+                num_segments,
+                in_ptr,
+                id_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                stream_ptr,
+            )
+        },
+        (ElementKind::F16, SortedFwOp::Prod) => unsafe {
+            baracuda_kernels_sys::baracuda_kernels_segment_prod_f16_run(
+                n,
+                d,
+                num_segments,
+                in_ptr,
+                id_ptr,
+                out_ptr,
+                core::ptr::null_mut(),
+                0,
+                stream_ptr,
+            )
+        },
+        (ElementKind::Bf16, SortedFwOp::Prod) => unsafe {
+            baracuda_kernels_sys::baracuda_kernels_segment_prod_bf16_run(
                 n,
                 d,
                 num_segments,

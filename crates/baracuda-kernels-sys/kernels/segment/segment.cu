@@ -122,3 +122,89 @@ BARACUDA_KERNELS_SEGMENT_PROD_BACKWARD_INSTANTIATE(unsorted_segment_prod_backwar
 // ---------- Phase 25: Unsorted Prod FW (atomicCAS retry loop) ----------
 BARACUDA_KERNELS_UNSORTED_SEGMENT_PROD_INSTANTIATE(unsorted_segment_prod_f32, float,  int32_t)
 BARACUDA_KERNELS_UNSORTED_SEGMENT_PROD_INSTANTIATE(unsorted_segment_prod_f64, double, int32_t)
+
+// ---------- ROADMAP E3: half sorted FW (f32 accumulator) ----------
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_sum_f16, __half, baracuda::segment::SEG_SUM, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_sum_bf16, __nv_bfloat16, baracuda::segment::SEG_SUM, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_mean_f16, __half, baracuda::segment::SEG_MEAN, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_mean_bf16, __nv_bfloat16, baracuda::segment::SEG_MEAN, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_max_f16, __half, baracuda::segment::SEG_MAX, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_max_bf16, __nv_bfloat16, baracuda::segment::SEG_MAX, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_min_f16, __half, baracuda::segment::SEG_MIN, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_min_bf16, __nv_bfloat16, baracuda::segment::SEG_MIN, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_prod_f16, __half, baracuda::segment::SEG_PROD, int32_t)
+BARACUDA_KERNELS_SEGMENT_SORTED_INSTANTIATE(
+    segment_prod_bf16, __nv_bfloat16, baracuda::segment::SEG_PROD, int32_t)
+
+// ---------- ROADMAP E3: half unsorted FW (f32 workspace accumulator) ----------
+BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(
+    unsorted_segment_sum_f16, __half, baracuda::segment::SEG_SUM, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(
+    unsorted_segment_sum_bf16, __nv_bfloat16, baracuda::segment::SEG_SUM, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(
+    unsorted_segment_mean_f16, __half, baracuda::segment::SEG_MEAN, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(
+    unsorted_segment_mean_bf16, __nv_bfloat16, baracuda::segment::SEG_MEAN, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(
+    unsorted_segment_max_f16, __half, baracuda::segment::SEG_MAX, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(
+    unsorted_segment_max_bf16, __nv_bfloat16, baracuda::segment::SEG_MAX, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(
+    unsorted_segment_min_f16, __half, baracuda::segment::SEG_MIN, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(
+    unsorted_segment_min_bf16, __nv_bfloat16, baracuda::segment::SEG_MIN, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(
+    unsorted_segment_prod_f16, __half, baracuda::segment::SEG_PROD, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(
+    unsorted_segment_prod_bf16, __nv_bfloat16, baracuda::segment::SEG_PROD, int32_t)
+
+// ---------- ROADMAP E3: half BW ----------
+BARACUDA_KERNELS_SEGMENT_SUM_BACKWARD_INSTANTIATE(
+    segment_sum_backward_f16, __half, int32_t)
+BARACUDA_KERNELS_SEGMENT_SUM_BACKWARD_INSTANTIATE(
+    segment_sum_backward_bf16, __nv_bfloat16, int32_t)
+BARACUDA_KERNELS_SEGMENT_MEAN_BACKWARD_INSTANTIATE(
+    segment_mean_backward_f16, __half, int32_t)
+BARACUDA_KERNELS_SEGMENT_MEAN_BACKWARD_INSTANTIATE(
+    segment_mean_backward_bf16, __nv_bfloat16, int32_t)
+BARACUDA_KERNELS_SEGMENT_ARG_BACKWARD_INSTANTIATE(
+    segment_max_backward_f16, __half, baracuda::segment::SEG_ARG_MAX, int32_t)
+BARACUDA_KERNELS_SEGMENT_ARG_BACKWARD_INSTANTIATE(
+    segment_max_backward_bf16, __nv_bfloat16, baracuda::segment::SEG_ARG_MAX, int32_t)
+BARACUDA_KERNELS_SEGMENT_ARG_BACKWARD_INSTANTIATE(
+    segment_min_backward_f16, __half, baracuda::segment::SEG_ARG_MIN, int32_t)
+BARACUDA_KERNELS_SEGMENT_ARG_BACKWARD_INSTANTIATE(
+    segment_min_backward_bf16, __nv_bfloat16, baracuda::segment::SEG_ARG_MIN, int32_t)
+BARACUDA_KERNELS_SEGMENT_PROD_BACKWARD_INSTANTIATE(
+    segment_prod_backward_f16, __half, int32_t)
+BARACUDA_KERNELS_SEGMENT_PROD_BACKWARD_INSTANTIATE(
+    segment_prod_backward_bf16, __nv_bfloat16, int32_t)
+BARACUDA_KERNELS_SEGMENT_SUM_BACKWARD_INSTANTIATE(
+    unsorted_segment_sum_backward_f16, __half, int32_t)
+BARACUDA_KERNELS_SEGMENT_SUM_BACKWARD_INSTANTIATE(
+    unsorted_segment_sum_backward_bf16, __nv_bfloat16, int32_t)
+BARACUDA_KERNELS_SEGMENT_MEAN_BACKWARD_INSTANTIATE(
+    unsorted_segment_mean_backward_f16, __half, int32_t)
+BARACUDA_KERNELS_SEGMENT_MEAN_BACKWARD_INSTANTIATE(
+    unsorted_segment_mean_backward_bf16, __nv_bfloat16, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_ARG_BACKWARD_INSTANTIATE(
+    unsorted_segment_max_backward_f16, __half, baracuda::segment::SEG_ARG_MAX, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_ARG_BACKWARD_INSTANTIATE(
+    unsorted_segment_max_backward_bf16, __nv_bfloat16, baracuda::segment::SEG_ARG_MAX, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_ARG_BACKWARD_INSTANTIATE(
+    unsorted_segment_min_backward_f16, __half, baracuda::segment::SEG_ARG_MIN, int32_t)
+BARACUDA_KERNELS_UNSORTED_SEGMENT_ARG_BACKWARD_INSTANTIATE(
+    unsorted_segment_min_backward_bf16, __nv_bfloat16, baracuda::segment::SEG_ARG_MIN, int32_t)
+BARACUDA_KERNELS_SEGMENT_PROD_BACKWARD_INSTANTIATE(
+    unsorted_segment_prod_backward_f16, __half, int32_t)
+BARACUDA_KERNELS_SEGMENT_PROD_BACKWARD_INSTANTIATE(
+    unsorted_segment_prod_backward_bf16, __nv_bfloat16, int32_t)

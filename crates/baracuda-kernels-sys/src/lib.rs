@@ -63110,6 +63110,48 @@ unsafe extern "C" {
         segment_ids: *const c_void,
         output: *const c_void,
     ) -> i32;
+    /// `segment_sum_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_sum_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_sum_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_sum_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_sum_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_sum_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `segment_sum_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_sum_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
 
     /// `segment_sum` — f64.
     pub fn baracuda_kernels_segment_sum_f64_run(
@@ -63147,6 +63189,48 @@ unsafe extern "C" {
     ) -> i32;
     /// Implementability check for `segment_mean_f32`.
     pub fn baracuda_kernels_segment_mean_f32_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `segment_mean_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_mean_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_mean_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_mean_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_mean_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_mean_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `segment_mean_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_mean_bf16_can_implement(
         n: i32,
         d: i32,
         num_segments: i32,
@@ -63198,6 +63282,48 @@ unsafe extern "C" {
         segment_ids: *const c_void,
         output: *const c_void,
     ) -> i32;
+    /// `segment_max_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_max_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_max_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_max_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_max_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_max_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `segment_max_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_max_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
 
     /// `segment_max` — f64.
     pub fn baracuda_kernels_segment_max_f64_run(
@@ -63242,6 +63368,48 @@ unsafe extern "C" {
         segment_ids: *const c_void,
         output: *const c_void,
     ) -> i32;
+    /// `segment_min_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_min_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_min_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_min_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_min_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_min_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `segment_min_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_min_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
 
     /// `segment_min` — f64.
     pub fn baracuda_kernels_segment_min_f64_run(
@@ -63279,6 +63447,48 @@ unsafe extern "C" {
     ) -> i32;
     /// Implementability check for `segment_prod_f32`.
     pub fn baracuda_kernels_segment_prod_f32_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `segment_prod_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_prod_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_prod_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_prod_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_prod_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_prod_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `segment_prod_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_prod_bf16_can_implement(
         n: i32,
         d: i32,
         num_segments: i32,
@@ -63334,6 +63544,48 @@ unsafe extern "C" {
         segment_ids: *const c_void,
         output: *const c_void,
     ) -> i32;
+    /// `unsorted_segment_sum` for f16. Workspace: `num_segments * d * 4` bytes.
+    pub fn baracuda_kernels_unsorted_segment_sum_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// Implementability check for `unsorted_segment_sum_f16`.
+    pub fn baracuda_kernels_unsorted_segment_sum_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_sum` for bf16. Workspace: `num_segments * d * 4` bytes.
+    pub fn baracuda_kernels_unsorted_segment_sum_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// Implementability check for `unsorted_segment_sum_bf16`.
+    pub fn baracuda_kernels_unsorted_segment_sum_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
 
     /// `unsorted_segment_sum` — f64.
     pub fn baracuda_kernels_unsorted_segment_sum_f64_run(
@@ -63373,6 +63625,48 @@ unsafe extern "C" {
     ) -> i32;
     /// Implementability check for `unsorted_segment_mean_f32`.
     pub fn baracuda_kernels_unsorted_segment_mean_f32_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_mean` for f16. Workspace: `num_segments * (d * 4 + 4)` bytes.
+    pub fn baracuda_kernels_unsorted_segment_mean_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// Implementability check for `unsorted_segment_mean_f16`.
+    pub fn baracuda_kernels_unsorted_segment_mean_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_mean` for bf16. Workspace: `num_segments * (d * 4 + 4)` bytes.
+    pub fn baracuda_kernels_unsorted_segment_mean_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// Implementability check for `unsorted_segment_mean_bf16`.
+    pub fn baracuda_kernels_unsorted_segment_mean_bf16_can_implement(
         n: i32,
         d: i32,
         num_segments: i32,
@@ -63426,6 +63720,48 @@ unsafe extern "C" {
         segment_ids: *const c_void,
         output: *const c_void,
     ) -> i32;
+    /// `unsorted_segment_max` for f16. Workspace: `num_segments * d * 4` bytes.
+    pub fn baracuda_kernels_unsorted_segment_max_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// Implementability check for `unsorted_segment_max_f16`.
+    pub fn baracuda_kernels_unsorted_segment_max_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_max` for bf16. Workspace: `num_segments * d * 4` bytes.
+    pub fn baracuda_kernels_unsorted_segment_max_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// Implementability check for `unsorted_segment_max_bf16`.
+    pub fn baracuda_kernels_unsorted_segment_max_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
 
     /// `unsorted_segment_max` — f64.
     pub fn baracuda_kernels_unsorted_segment_max_f64_run(
@@ -63463,6 +63799,48 @@ unsafe extern "C" {
     ) -> i32;
     /// Implementability check for `unsorted_segment_min_f32`.
     pub fn baracuda_kernels_unsorted_segment_min_f32_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_min` for f16. Workspace: `num_segments * d * 4` bytes.
+    pub fn baracuda_kernels_unsorted_segment_min_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// Implementability check for `unsorted_segment_min_f16`.
+    pub fn baracuda_kernels_unsorted_segment_min_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_min` for bf16. Workspace: `num_segments * d * 4` bytes.
+    pub fn baracuda_kernels_unsorted_segment_min_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// Implementability check for `unsorted_segment_min_bf16`.
+    pub fn baracuda_kernels_unsorted_segment_min_bf16_can_implement(
         n: i32,
         d: i32,
         num_segments: i32,
@@ -64571,6 +64949,500 @@ unsafe extern "C" {
         input: *const c_void,
         segment_ids: *const c_void,
         output: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_prod` for f16. Workspace: `num_segments * d * 4` bytes.
+    pub fn baracuda_kernels_unsorted_segment_prod_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// Implementability check for `unsorted_segment_prod_f16`.
+    pub fn baracuda_kernels_unsorted_segment_prod_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_prod` for bf16. Workspace: `num_segments * d * 4` bytes.
+    pub fn baracuda_kernels_unsorted_segment_prod_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// Implementability check for `unsorted_segment_prod_bf16`.
+    pub fn baracuda_kernels_unsorted_segment_prod_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `segment_sum_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_sum_backward_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_sum_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_sum_backward_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_sum_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_sum_backward_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `segment_sum_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_sum_backward_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `segment_mean_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_mean_backward_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_mean_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_mean_backward_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_mean_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_mean_backward_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `segment_mean_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_mean_backward_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `segment_max_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_max_backward_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_max_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_max_backward_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_max_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_max_backward_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `segment_max_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_max_backward_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `segment_min_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_min_backward_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_min_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_min_backward_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_min_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_min_backward_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `segment_min_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_min_backward_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `segment_prod_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_prod_backward_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_prod_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_prod_backward_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `segment_prod_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_prod_backward_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `segment_prod_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_segment_prod_backward_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_sum_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_sum_backward_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unsorted_segment_sum_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_sum_backward_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unsorted_segment_sum_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_sum_backward_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_sum_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_sum_backward_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_mean_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_mean_backward_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unsorted_segment_mean_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_mean_backward_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unsorted_segment_mean_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_mean_backward_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_mean_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_mean_backward_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_max_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_max_backward_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unsorted_segment_max_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_max_backward_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unsorted_segment_max_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_max_backward_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_max_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_max_backward_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_min_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_min_backward_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unsorted_segment_min_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_min_backward_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unsorted_segment_min_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_min_backward_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_min_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_min_backward_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_prod_backward_f16_run` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_prod_backward_f16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unsorted_segment_prod_backward_bf16_run` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_prod_backward_bf16_run(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unsorted_segment_prod_backward_f16_can_implement` (the f16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_prod_backward_f16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
+    ) -> i32;
+    /// `unsorted_segment_prod_backward_bf16_can_implement` (the bf16 form of the f32 entry).
+    pub fn baracuda_kernels_unsorted_segment_prod_backward_bf16_can_implement(
+        n: i32,
+        d: i32,
+        num_segments: i32,
+        d_output: *const c_void,
+        input: *const c_void,
+        output: *const c_void,
+        segment_ids: *const c_void,
+        d_input: *const c_void,
     ) -> i32;
 
     /// `unsorted_segment_prod` FW — f64.

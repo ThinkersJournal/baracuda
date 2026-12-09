@@ -10,7 +10,7 @@
 //! a zero input is possible, a safer-divide path (saved running prods
 //! split around the zero) is needed; we ship the simple variant here.
 //!
-//! Dtype coverage: `f32, f64`.
+//! Dtype coverage: `f16, bf16, f32, f64`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -73,7 +73,7 @@ pub struct SegmentProdBackwardArgs<'a, T: Element> {
 /// **When to use**: BW pass for [`SegmentProdPlan`](crate::SegmentProdPlan).
 /// Caller MUST pass the FW `output` (the saved `prod`).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f16, bf16, f32, f64}`.
 ///
 /// **Shape limits**: `d_output` and `output` `[num_segments, D]`;
 /// `input` and `d_input` `[N, D]`; `segment_ids` `[N]`.
@@ -181,6 +181,36 @@ impl<T: Element> SegmentProdBackwardPlan<T> {
         let di_ptr = args.d_input.data().as_raw().0 as *mut c_void;
         let stream_ptr = stream.as_raw();
         let status = match T::KIND {
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_segment_prod_backward_f16_run(
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                    do_ptr,
+                    in_ptr,
+                    out_ptr,
+                    id_ptr,
+                    di_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_segment_prod_backward_bf16_run(
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                    do_ptr,
+                    in_ptr,
+                    out_ptr,
+                    id_ptr,
+                    di_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_segment_prod_backward_f32_run(
                     self.desc.num_inputs,

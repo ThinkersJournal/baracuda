@@ -11,7 +11,7 @@
 //! Workspace: `num_segments * sizeof(i32)` for the per-segment count
 //! buffer.
 //!
-//! Dtype coverage: `f32, f64`.
+//! Dtype coverage: `f16, bf16, f32, f64`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -24,8 +24,10 @@ use baracuda_kernels_types::{
 };
 
 use super::map_status;
-use super::segment_sum::{SegDescView, validate_desc};
-use super::unsorted_segment_sum::{build_unsorted_sku, validate_unsorted_args};
+use super::segment_sum::{SegDescView, SortedFwOp, validate_desc};
+use super::unsorted_segment_sum::{
+    build_unsorted_sku, run_unsorted_half, unsorted_workspace_size, validate_unsorted_args,
+};
 
 /// Descriptor for an `unsorted_segment_mean` op.
 #[derive(Copy, Clone, Debug)]
@@ -73,7 +75,8 @@ pub struct UnsortedSegmentMeanArgs<'a, T: Element> {
 /// use [`SegmentMeanPlan`](crate::SegmentMeanPlan). BW pass shares
 /// [`SegmentMeanBackwardPlan`](crate::SegmentMeanBackwardPlan).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f16, bf16, f32, f64}`; the half types accumulate in an
+/// `f32` workspace, see [`Self::workspace_size`].
 ///
 /// **Shape limits**: `input` `[N, D]`; `segment_ids` `[N]` (any
 /// order); `output` `[num_segments, D]`. Out-of-range IDs dropped;
@@ -122,10 +125,14 @@ impl<T: Element> UnsortedSegmentMeanPlan<T> {
         )
     }
 
-    /// Workspace size — `num_segments * sizeof(i32)`.
+    /// Workspace size in bytes. For `f16` / `bf16` it holds the `f32` accumulator.
     #[inline]
     pub fn workspace_size(&self) -> usize {
-        (self.desc.num_segments as usize).saturating_mul(core::mem::size_of::<i32>())
+        unsorted_workspace_size::<T>(
+            SortedFwOp::Mean,
+            self.desc.num_segments,
+            self.desc.embedding_dim,
+        )
     }
 
     /// Identity of the kernel.
@@ -151,6 +158,22 @@ impl<T: Element> UnsortedSegmentMeanPlan<T> {
         let total = (self.desc.num_segments as i64) * (self.desc.embedding_dim as i64);
         if total == 0 {
             return Ok(());
+        }
+        if matches!(T::KIND, ElementKind::F16 | ElementKind::Bf16) {
+            return run_unsorted_half::<T>(
+                stream,
+                workspace,
+                self.workspace_size(),
+                [
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                ],
+                &args.input,
+                &args.segment_ids,
+                &args.output,
+                SortedFwOp::Mean,
+            );
         }
         let needed = self.workspace_size();
         let (ws_ptr, ws_bytes): (*mut c_void, usize) = match workspace {

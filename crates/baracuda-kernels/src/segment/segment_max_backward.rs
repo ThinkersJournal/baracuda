@@ -17,7 +17,7 @@
 //!   *last* occurrence; the divergence is documented but not yet patched.
 //! - Out-of-range / empty segments: `d_input` for the row is left as 0.
 //!
-//! Dtype coverage: `f32, f64`.
+//! Dtype coverage: `f16, bf16, f32, f64`.
 //!
 //! This plan reuses [`crate::segment::SegmentMaxPlan`]'s descriptor
 //! and arg shape; the only new tensor in BW is the upstream `d_output`
@@ -84,7 +84,7 @@ pub struct SegmentMaxBackwardArgs<'a, T: Element> {
 /// Pair with the FW pass — both descriptors must agree on
 /// `num_inputs`, `embedding_dim`, `num_segments`.
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f16, bf16, f32, f64}`.
 ///
 /// **Shape limits**: `d_output` `[num_segments, D]`; `input` and
 /// `d_input` `[N, D]`; `segment_ids` `[N]`.
@@ -183,6 +183,34 @@ impl<T: Element> SegmentMaxBackwardPlan<T> {
         let di_ptr = args.d_input.data().as_raw().0 as *mut c_void;
         let stream_ptr = stream.as_raw();
         let status = match T::KIND {
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_segment_max_backward_f16_run(
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                    do_ptr,
+                    in_ptr,
+                    id_ptr,
+                    di_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_segment_max_backward_bf16_run(
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                    do_ptr,
+                    in_ptr,
+                    id_ptr,
+                    di_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_segment_max_backward_f32_run(
                     self.desc.num_inputs,

@@ -66,7 +66,7 @@ pub struct SegmentMeanArgs<'a, T: Element> {
 /// **When to use**: forward sorted segment-mean. Pair with
 /// [`SegmentMeanBackwardPlan`](crate::SegmentMeanBackwardPlan).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `f32`, `f64`, `f16`, `bf16` (half types accumulate in `f32`).
 ///
 /// **Shape limits**: `input` `[N, D]`; `segment_ids` `[N]` with values
 /// in `[0, num_segments)`; `output` `[num_segments, D]`.

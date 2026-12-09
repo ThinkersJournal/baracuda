@@ -17,8 +17,10 @@ use baracuda_kernels_types::{
 };
 
 use super::map_status;
-use super::segment_sum::{SegDescView, validate_desc};
-use super::unsorted_segment_sum::{build_unsorted_sku, validate_unsorted_args};
+use super::segment_sum::{SegDescView, SortedFwOp, validate_desc};
+use super::unsorted_segment_sum::{
+    build_unsorted_sku, run_unsorted_half, unsorted_workspace_size, validate_unsorted_args,
+};
 
 /// Descriptor for an `unsorted_segment_min` op.
 #[derive(Copy, Clone, Debug)]
@@ -66,7 +68,8 @@ pub struct UnsortedSegmentMinArgs<'a, T: Element> {
 /// **When to use**: forward unsorted segment-min. **No BW plan** —
 /// argmin tracking deferred.
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f16, bf16, f32, f64}`; the half types accumulate in an
+/// `f32` workspace, see [`Self::workspace_size`].
 ///
 /// **Shape limits**: `input` `[N, D]`; `segment_ids` `[N]`;
 /// `output` `[num_segments, D]`. Empty segments emit
@@ -113,10 +116,14 @@ impl<T: Element> UnsortedSegmentMinPlan<T> {
         )
     }
 
-    /// Workspace size — zero.
+    /// Workspace size in bytes. For `f16` / `bf16` it holds the `f32` accumulator.
     #[inline]
     pub fn workspace_size(&self) -> usize {
-        0
+        unsorted_workspace_size::<T>(
+            SortedFwOp::Min,
+            self.desc.num_segments,
+            self.desc.embedding_dim,
+        )
     }
 
     /// Identity of the kernel.
@@ -135,13 +142,29 @@ impl<T: Element> UnsortedSegmentMinPlan<T> {
     pub fn run(
         &self,
         stream: &Stream,
-        _workspace: Workspace<'_>,
+        workspace: Workspace<'_>,
         args: UnsortedSegmentMinArgs<'_, T>,
     ) -> Result<()> {
         self.can_implement(&args)?;
         let total = (self.desc.num_segments as i64) * (self.desc.embedding_dim as i64);
         if total == 0 {
             return Ok(());
+        }
+        if matches!(T::KIND, ElementKind::F16 | ElementKind::Bf16) {
+            return run_unsorted_half::<T>(
+                stream,
+                workspace,
+                self.workspace_size(),
+                [
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                ],
+                &args.input,
+                &args.segment_ids,
+                &args.output,
+                SortedFwOp::Min,
+            );
         }
         let in_ptr = args.input.data().as_raw().0 as *const c_void;
         let id_ptr = args.segment_ids.data().as_raw().0 as *const c_void;

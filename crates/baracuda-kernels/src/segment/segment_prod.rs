@@ -71,7 +71,7 @@ pub struct SegmentProdArgs<'a, T: Element> {
 /// would need numerically-stable `prod / x_n` per-input divides
 /// (deferred).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `f32`, `f64`, `f16`, `bf16` (half types accumulate in `f32`).
 ///
 /// **Shape limits**: `input` `[N, D]`; `segment_ids` `[N]`;
 /// `output` `[num_segments, D]`.

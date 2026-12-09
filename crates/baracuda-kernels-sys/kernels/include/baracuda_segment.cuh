@@ -183,6 +183,12 @@ __device__ inline int32_t seg_lower_bound(
     return lo;
 }
 
+// Accumulator type of the sorted reductions. Half types accumulate in f32
+// and round once at the store (a half-precision running sum stops growing).
+template <typename T> struct SegAcc { using type = T; };
+template <> struct SegAcc<__half>        { using type = float; };
+template <> struct SegAcc<__nv_bfloat16> { using type = float; };
+
 template <typename T, int OP, typename IndexT>
 __global__ void segment_sorted_kernel(
     const T*       __restrict__ input,        // [N, D]
@@ -202,15 +208,16 @@ __global__ void segment_sorted_kernel(
         int32_t hi = seg_lower_bound(segment_ids, N, s + 1);
         int32_t count = hi - lo;
 
-        T acc;
-        if      (OP == SEG_SUM)  acc = seg_zero<T>();
-        else if (OP == SEG_MEAN) acc = seg_zero<T>();
-        else if (OP == SEG_MAX)  acc = seg_max_init<T>();
-        else if (OP == SEG_MIN)  acc = seg_min_init<T>();
-        else /* SEG_PROD */      acc = seg_one<T>();
+        using A = typename SegAcc<T>::type;
+        A acc;
+        if      (OP == SEG_SUM)  acc = seg_zero<A>();
+        else if (OP == SEG_MEAN) acc = seg_zero<A>();
+        else if (OP == SEG_MAX)  acc = seg_max_init<A>();
+        else if (OP == SEG_MIN)  acc = seg_min_init<A>();
+        else /* SEG_PROD */      acc = seg_one<A>();
 
         for (int32_t k = lo; k < hi; ++k) {
-            T v = input[(int64_t)k * (int64_t)D + (int64_t)d];
+            A v = static_cast<A>(input[(int64_t)k * (int64_t)D + (int64_t)d]);
             if      (OP == SEG_SUM)  acc = acc + v;
             else if (OP == SEG_MEAN) acc = acc + v;
             else if (OP == SEG_MAX)  acc = (v > acc) ? v : acc;
@@ -218,22 +225,22 @@ __global__ void segment_sorted_kernel(
             else /* SEG_PROD */      acc = acc * v;
         }
 
-        T result;
+        A result;
         if (OP == SEG_MEAN) {
             // Empty segment → 0 (TF convention).
-            result = (count > 0) ? (acc / (T)(double)count) : seg_zero<T>();
+            result = (count > 0) ? (acc / (A)(double)count) : seg_zero<A>();
         } else if ((OP == SEG_MAX || OP == SEG_MIN) && count == 0) {
             // Empty max/min — leave the initial sentinel; PyTorch /
             // TF behavior here is implementation-defined. We emit 0
             // so the output isn't a sentinel that downstream
             // arithmetic can blow up on.
-            result = seg_zero<T>();
+            result = seg_zero<A>();
         } else if (OP == SEG_PROD && count == 0) {
-            result = seg_one<T>();
+            result = seg_one<A>();
         } else {
             result = acc;
         }
-        output[i] = result;
+        output[i] = static_cast<T>(result);
     }
 }
 
@@ -547,7 +554,7 @@ __global__ void segment_sum_backward_kernel(
         int32_t n = (int32_t)(i / (int64_t)D);
         int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
         int64_t s = (int64_t)segment_ids[n];
-        T v = seg_zero<T>();
+        T v = static_cast<T>(0.0f);
         if (s >= 0 && s < (int64_t)num_segments) {
             v = d_output[s * (int64_t)D + (int64_t)d];
         }
@@ -593,11 +600,13 @@ __global__ void segment_mean_backward_kernel(
         int32_t n = (int32_t)(i / (int64_t)D);
         int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
         int64_t s = (int64_t)segment_ids[n];
-        T v = seg_zero<T>();
+        T v = static_cast<T>(0.0f);
         if (s >= 0 && s < (int64_t)num_segments) {
             int32_t c = counts[s];
             if (c > 0) {
-                v = d_output[s * (int64_t)D + (int64_t)d] / (T)(double)c;
+                using A = typename SegAcc<T>::type;
+                v = static_cast<T>(
+                    static_cast<A>(d_output[s * (int64_t)D + (int64_t)d]) / (A)(double)c);
             }
         }
         d_input[i] = v;
@@ -731,7 +740,7 @@ __global__ void segment_arg_backward_kernel(
         int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
         int64_t s = (int64_t)segment_ids[n];
         if (s < 0 || s >= (int64_t)num_segments) {
-            d_input[i] = seg_zero<T>();
+            d_input[i] = static_cast<T>(0.0f);
             continue;
         }
         // Find [lo, hi) for this segment via binary search.
@@ -739,9 +748,10 @@ __global__ void segment_arg_backward_kernel(
         int32_t hi = seg_lower_bound<IndexT>(segment_ids, N, (int32_t)s + 1);
         // Find first-occurrence argmax (or argmin) at column d.
         int32_t arg = lo;
-        T best = input[(int64_t)lo * (int64_t)D + (int64_t)d];
+        using A = typename SegAcc<T>::type;
+        A best = static_cast<A>(input[(int64_t)lo * (int64_t)D + (int64_t)d]);
         for (int32_t k = lo + 1; k < hi; ++k) {
-            T v = input[(int64_t)k * (int64_t)D + (int64_t)d];
+            A v = static_cast<A>(input[(int64_t)k * (int64_t)D + (int64_t)d]);
             if (OP == SEG_ARG_MAX) {
                 if (v > best) { best = v; arg = k; }
             } else {
@@ -751,7 +761,7 @@ __global__ void segment_arg_backward_kernel(
         if (n == arg) {
             d_input[i] = d_output[s * (int64_t)D + (int64_t)d];
         } else {
-            d_input[i] = seg_zero<T>();
+            d_input[i] = static_cast<T>(0.0f);
         }
     }
 }
@@ -806,15 +816,18 @@ __global__ void segment_prod_backward_kernel(
         int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
         int64_t s = (int64_t)segment_ids[n];
         if (s < 0 || s >= (int64_t)num_segments) {
-            d_input[i] = seg_zero<T>();
+            d_input[i] = static_cast<T>(0.0f);
             continue;
         }
         int64_t out_off = s * (int64_t)D + (int64_t)d;
-        T x_nd = input[i];
-        T prod = output[out_off];
-        T dy = d_output[out_off];
+        // Half types divide and multiply in f32: `prod / x` can exceed the
+        // half range when the gradient itself does not.
+        using A = typename SegAcc<T>::type;
+        A x_nd = static_cast<A>(input[i]);
+        A prod = static_cast<A>(output[out_off]);
+        A dy = static_cast<A>(d_output[out_off]);
         // Direct division — yields NaN/Inf if x_nd == 0.
-        d_input[i] = dy * (prod / x_nd);
+        d_input[i] = static_cast<T>(dy * (prod / x_nd));
     }
 }
 
@@ -871,18 +884,19 @@ __global__ void unsorted_segment_arg_backward_kernel(
         int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
         int64_t s = (int64_t)segment_ids[n];
         if (s < 0 || s >= (int64_t)num_segments) {
-            d_input[i] = seg_zero<T>();
+            d_input[i] = static_cast<T>(0.0f);
             continue;
         }
         // Scan full input to find first-occurrence arg-extreme in seg s.
         int32_t arg = -1;
-        T best;
-        if (OP == SEG_ARG_MAX) best = seg_max_init<T>();
-        else                   best = seg_min_init<T>();
+        using A = typename SegAcc<T>::type;
+        A best;
+        if (OP == SEG_ARG_MAX) best = seg_max_init<A>();
+        else                   best = seg_min_init<A>();
         for (int32_t m = 0; m < N; ++m) {
             int64_t sm = (int64_t)segment_ids[m];
             if (sm != s) continue;
-            T v = input[(int64_t)m * (int64_t)D + (int64_t)d];
+            A v = static_cast<A>(input[(int64_t)m * (int64_t)D + (int64_t)d]);
             if (arg < 0) {
                 best = v; arg = m;
                 continue;
@@ -896,7 +910,7 @@ __global__ void unsorted_segment_arg_backward_kernel(
         if (n == arg) {
             d_input[i] = d_output[s * (int64_t)D + (int64_t)d];
         } else {
-            d_input[i] = seg_zero<T>();
+            d_input[i] = static_cast<T>(0.0f);
         }
     }
 }
@@ -970,6 +984,111 @@ __host__ inline int32_t launch_unsorted_segment_prod(
     if (blocks <= 0) blocks = 1;
     unsorted_segment_prod_kernel<T, IndexT><<<blocks, kBlock, 0, stream>>>(
         input, segment_ids, output, N, D, num_segments);
+    cudaError_t err = cudaGetLastError();
+    return (err == cudaSuccess) ? 0 : 5;
+}
+
+// =============================================================================
+// UNSORTED half FW — atomics into an f32 workspace, one rounding at the end.
+// =============================================================================
+//
+// A half-precision running sum stops growing, so `__half` / `__nv_bfloat16`
+// never accumulate in their own type. Workspace: f32 [num_segments * D], then
+// for mean i32 [num_segments].
+
+template <typename T, int OP, typename IndexT>
+__global__ void unsorted_segment_widen_kernel(
+    const T*       __restrict__ input,
+    const IndexT*  __restrict__ segment_ids,
+    float*         __restrict__ acc,
+    int32_t        N,
+    int32_t        D,
+    int32_t        num_segments)
+{
+    int64_t total = (int64_t)N * (int64_t)D;
+    int64_t tid  = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
+    int64_t step = (int64_t)gridDim.x  * (int64_t)blockDim.x;
+    for (int64_t i = tid; i < total; i += step) {
+        int32_t n = (int32_t)(i / (int64_t)D);
+        int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
+        int64_t s = (int64_t)segment_ids[n];
+        if (s < 0 || s >= (int64_t)num_segments) continue;
+        float* cell = &acc[s * (int64_t)D + (int64_t)d];
+        float v = static_cast<float>(input[i]);
+        if      (OP == SEG_MAX)  seg_atomic_max<float>(cell, v);
+        else if (OP == SEG_MIN)  seg_atomic_min<float>(cell, v);
+        else if (OP == SEG_PROD) atomic_mul_f32(cell, v);
+        else                     seg_atomic_add<float>(cell, v);
+    }
+}
+
+// `counts` is null except for mean; an empty mean segment stays 0.
+template <typename T>
+__global__ void unsorted_segment_narrow_kernel(
+    const float*   __restrict__ acc,
+    const int32_t* __restrict__ counts,
+    T*             __restrict__ output,
+    int64_t        total,
+    int32_t        D)
+{
+    int64_t tid  = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
+    int64_t step = (int64_t)gridDim.x  * (int64_t)blockDim.x;
+    for (int64_t i = tid; i < total; i += step) {
+        float v = acc[i];
+        if (counts != nullptr) {
+            int32_t c = counts[i / (int64_t)D];
+            if (c > 0) v = v / (float)c;
+        }
+        output[i] = static_cast<T>(v);
+    }
+}
+
+__host__ inline int seg_blocks(int64_t n) {
+    int64_t blocks = (n + 255) / 256;
+    return static_cast<int>(blocks > 65535 ? 65535 : (blocks > 0 ? blocks : 1));
+}
+
+template <typename T, int OP, typename IndexT>
+__host__ inline int32_t launch_unsorted_segment_half(
+    const T* input, const IndexT* segment_ids, T* output,
+    void* workspace, size_t workspace_bytes,
+    int32_t N, int32_t D, int32_t num_segments,
+    cudaStream_t stream)
+{
+    if (N < 0 || D < 0 || num_segments < 0) return 2;
+    int64_t out_total = (int64_t)num_segments * (int64_t)D;
+    if (out_total == 0) return 0;
+    if (output == nullptr) return 2;
+    if (N > 0 && (input == nullptr || segment_ids == nullptr)) return 2;
+    size_t need = (size_t)out_total * sizeof(float);
+    if (OP == SEG_MEAN) need += (size_t)num_segments * sizeof(int32_t);
+    if (workspace == nullptr || workspace_bytes < need) return 4;
+    if (reinterpret_cast<uintptr_t>(workspace) % alignof(float) != 0) return 1;
+
+    float* acc = static_cast<float*>(workspace);
+    float init = 0.0f;
+    if (OP == SEG_MAX)  init = seg_max_init<float>();
+    if (OP == SEG_MIN)  init = seg_min_init<float>();
+    if (OP == SEG_PROD) init = seg_one<float>();
+    launch_init_fill<float>(acc, out_total, init, stream);
+
+    int32_t* counts = nullptr;
+    if (OP == SEG_MEAN) {
+        counts = reinterpret_cast<int32_t*>(acc + out_total);
+        if (cudaMemsetAsync(counts, 0, (size_t)num_segments * sizeof(int32_t), stream)
+            != cudaSuccess) return 5;
+        if (N > 0) {
+            seg_count_kernel<IndexT><<<seg_blocks(N), 256, 0, stream>>>(
+                segment_ids, counts, N, num_segments);
+        }
+    }
+    int64_t total = (int64_t)N * (int64_t)D;
+    if (total > 0) {
+        unsorted_segment_widen_kernel<T, OP, IndexT><<<seg_blocks(total), 256, 0, stream>>>(
+            input, segment_ids, acc, N, D, num_segments);
+    }
+    unsorted_segment_narrow_kernel<T><<<seg_blocks(out_total), 256, 0, stream>>>(
+        acc, counts, output, out_total, D);
     cudaError_t err = cudaGetLastError();
     return (err == cudaSuccess) ? 0 : 5;
 }
@@ -1137,6 +1256,32 @@ __host__ inline int32_t launch_unsorted_segment_prod(
             static_cast<T*>(output),                                                              \
             static_cast<int32_t*>(workspace),                                                     \
             N, D, num_segments, stream);                                                          \
+    }                                                                                              \
+    extern "C" int32_t baracuda_kernels_##NAME##_can_implement(                                   \
+        int32_t N, int32_t D, int32_t num_segments,                                               \
+        const void* /*input*/,                                                                    \
+        const void* /*segment_ids*/,                                                              \
+        const void* /*output*/)                                                                   \
+    {                                                                                              \
+        if (N < 0 || D < 0 || num_segments < 0) return 2;                                         \
+        return 0;                                                                                  \
+    }
+
+#define BARACUDA_KERNELS_UNSORTED_SEGMENT_HALF_INSTANTIATE(NAME, T, OP, INDEX_T)                  \
+    extern "C" int32_t baracuda_kernels_##NAME##_run(                                             \
+        int32_t N, int32_t D, int32_t num_segments,                                               \
+        const void* input,                                                                        \
+        const void* segment_ids,                                                                  \
+        void* output,                                                                             \
+        void* workspace, size_t workspace_bytes,                                                  \
+        void* stream_ptr)                                                                         \
+    {                                                                                              \
+        cudaStream_t stream = static_cast<cudaStream_t>(stream_ptr);                              \
+        return baracuda::segment::launch_unsorted_segment_half<T, OP, INDEX_T>(                   \
+            static_cast<const T*>(input),                                                         \
+            static_cast<const INDEX_T*>(segment_ids),                                             \
+            static_cast<T*>(output),                                                              \
+            workspace, workspace_bytes, N, D, num_segments, stream);                              \
     }                                                                                              \
     extern "C" int32_t baracuda_kernels_##NAME##_can_implement(                                   \
         int32_t N, int32_t D, int32_t num_segments,                                               \

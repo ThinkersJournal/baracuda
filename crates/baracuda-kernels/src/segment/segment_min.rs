@@ -65,7 +65,7 @@ pub struct SegmentMinArgs<'a, T: Element> {
 /// **When to use**: forward sorted segment-min. **No BW plan** —
 /// argmin tracking deferred.
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `f32`, `f64`, `f16`, `bf16` (half types accumulate in `f32`).
 ///
 /// **Shape limits**: `input` `[N, D]`; `segment_ids` `[N]`;
 /// `output` `[num_segments, D]`.
