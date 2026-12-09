@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.261 - 2026-12-09
+
+`xtask test-gpu` now prints the baseline file and commit it compared skip counts against, or that no baseline was found, so a quiet log no longer looks like a comparison that ran (S21). Verified: `cargo test -p xtask baseline` (1 passed).
+
 ## 0.1.0-alpha.260 - 2026-12-08
 
 ROADMAP E3: `EmbeddingBackwardPlan`, `EmbeddingBagBackwardPlan` and `EmbeddingBagMaxBackwardPlan` take `f16` and `bf16`
