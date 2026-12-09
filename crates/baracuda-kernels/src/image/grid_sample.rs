@@ -6,7 +6,7 @@
 //! PyTorch defaults: `mode='bilinear'`, `padding_mode='zeros'`,
 //! `align_corners=false`.
 //!
-//! Trailblazer dtype coverage: `f32, f64`.
+//! Trailblazer dtype coverage: `f32, f64, f16, bf16`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -60,7 +60,7 @@ pub struct GridSampleArgs<'a, T: Element> {
 /// **When to use**: forward 2-D grid sample. Pair with
 /// [`GridSampleBackwardPlan`](crate::GridSampleBackwardPlan).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f32, f64, f16, bf16}`. Half types compute in `f32`.
 ///
 /// **Shape limits**: rank-4 NCHW input; rank-4 grid `[N, OH, OW, 2]`;
 /// output `[N, C, OH, OW]`.
@@ -92,9 +92,12 @@ impl<T: Element> GridSamplePlan<T> {
                 "baracuda-kernels::GridSamplePlan: all extents must be non-negative",
             ));
         }
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::GridSamplePlan: only `f32`, `f64` wired",
+                "baracuda-kernels::GridSamplePlan: only `f32`, `f64`, `f16`, `bf16` wired",
             ));
         }
         let precision_guarantee = PrecisionGuarantee {
@@ -103,7 +106,11 @@ impl<T: Element> GridSamplePlan<T> {
             } else {
                 MathPrecision::F32
             },
-            accumulator: T::KIND,
+            accumulator: if matches!(T::KIND, ElementKind::F16 | ElementKind::Bf16) {
+                ElementKind::F32
+            } else {
+                T::KIND
+            },
             bit_stable_on_same_hardware: true,
             deterministic: true,
         };
@@ -200,6 +207,38 @@ impl<T: Element> GridSamplePlan<T> {
             },
             ElementKind::F64 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_grid_sample_2d_f64_run(
+                    self.desc.n,
+                    self.desc.c,
+                    self.desc.ih,
+                    self.desc.iw,
+                    self.desc.oh,
+                    self.desc.ow,
+                    input_ptr,
+                    grid_ptr,
+                    out_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_grid_sample_2d_f16_run(
+                    self.desc.n,
+                    self.desc.c,
+                    self.desc.ih,
+                    self.desc.iw,
+                    self.desc.oh,
+                    self.desc.ow,
+                    input_ptr,
+                    grid_ptr,
+                    out_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_grid_sample_2d_bf16_run(
                     self.desc.n,
                     self.desc.c,
                     self.desc.ih,

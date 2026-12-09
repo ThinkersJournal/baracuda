@@ -60,7 +60,9 @@ pub struct RoiPoolBackwardArgs<'a, T: Element> {
 /// **When to use**: BW for [`RoiPoolPlan`](crate::RoiPoolPlan).
 /// Caller retains FW `rois` and `argmax`.
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f32, f64, f16, bf16}`. Half types compute in `f32`.
+/// `batch_idx` is stored in `rois` as `T`, so `n` is limited to 256
+/// for `bf16` and 2048 for `f16`.
 ///
 /// **Shape limits**: as for FW.
 ///
@@ -100,9 +102,24 @@ impl<T: Element> RoiPoolBackwardPlan<T> {
                 "baracuda-kernels::RoiPoolBackwardPlan: extents must be non-negative",
             ));
         }
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::RoiPoolBackwardPlan: only `f32`, `f64` wired",
+                "baracuda-kernels::RoiPoolBackwardPlan: only `f32`, `f64`, `f16`, `bf16` wired",
+            ));
+        }
+        // `batch_idx` is stored in `rois` as `T`, so every batch index must
+        // be exact in `T`.
+        let max_batch = match T::KIND {
+            ElementKind::Bf16 => 256,
+            ElementKind::F16 => 2048,
+            _ => i32::MAX,
+        };
+        if desc.n > max_batch {
+            return Err(Error::Unsupported(
+                "baracuda-kernels::RoiPoolBackwardPlan: batch too large for `batch_idx` to be exact in this dtype (bf16: 256, f16: 2048)",
             ));
         }
         let precision_guarantee = PrecisionGuarantee {
@@ -111,7 +128,11 @@ impl<T: Element> RoiPoolBackwardPlan<T> {
             } else {
                 MathPrecision::F32
             },
-            accumulator: T::KIND,
+            accumulator: if matches!(T::KIND, ElementKind::F16 | ElementKind::Bf16) {
+                ElementKind::F32
+            } else {
+                T::KIND
+            },
             bit_stable_on_same_hardware: false,
             deterministic: false,
         };
@@ -218,6 +239,42 @@ impl<T: Element> RoiPoolBackwardPlan<T> {
             },
             ElementKind::F64 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_roi_pool_backward_f64_run(
+                    self.desc.n,
+                    self.desc.c,
+                    self.desc.h,
+                    self.desc.w,
+                    self.desc.num_rois,
+                    self.desc.pooled_h,
+                    self.desc.pooled_w,
+                    dout_ptr,
+                    rois_ptr,
+                    arg_ptr,
+                    din_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_roi_pool_backward_f16_run(
+                    self.desc.n,
+                    self.desc.c,
+                    self.desc.h,
+                    self.desc.w,
+                    self.desc.num_rois,
+                    self.desc.pooled_h,
+                    self.desc.pooled_w,
+                    dout_ptr,
+                    rois_ptr,
+                    arg_ptr,
+                    din_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_roi_pool_backward_bf16_run(
                     self.desc.n,
                     self.desc.c,
                     self.desc.h,
