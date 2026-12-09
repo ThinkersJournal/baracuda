@@ -37,6 +37,10 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   BARACUDA_RESULTS_FILE: device-test-results.json
+  # TEMPORARY: nvcc on the runner crashes (cudafe++ 0xC0000005) without this; the cause is not
+  # established. The define mutes MSVC's STL version check, so report a build error under it
+  # with that fact. Remove when a toolset + CUDA combination compiles without it.
+  NVCC_APPEND_FLAGS: -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
 
 jobs:
   device:
