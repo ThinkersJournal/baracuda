@@ -25,7 +25,7 @@ use baracuda_kernels_types::{
 };
 
 use super::map_status;
-use super::segment_sum::{SegDescView, SortedFwOp, validate_fw_desc};
+use super::segment_sum::{SegDescView, SortedFwOp, validate_desc};
 use super::unsorted_segment_sum::{
     build_unsorted_sku, run_unsorted_half, unsorted_workspace_size, validate_unsorted_args,
 };
@@ -98,7 +98,7 @@ impl<T: Element> UnsortedSegmentProdPlan<T> {
         desc: &UnsortedSegmentProdDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_fw_desc(*desc, T::KIND, "UnsortedSegmentProdPlan")?;
+        validate_desc(*desc, T::KIND, "UnsortedSegmentProdPlan")?;
         Ok(Self {
             desc: *desc,
             sku: build_unsorted_sku::<T>(SegmentKind::UnsortedSegmentProd),

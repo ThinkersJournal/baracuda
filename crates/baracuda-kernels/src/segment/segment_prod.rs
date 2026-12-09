@@ -23,7 +23,7 @@ use baracuda_kernels_types::{
 
 use super::segment_sum::{
     SegDescView, SegmentSumDescriptor, SortedFwOp, build_sku, run_sorted_fw, validate_args,
-    validate_fw_desc,
+    validate_desc,
 };
 
 /// Descriptor for a `segment_prod` op.
@@ -96,7 +96,7 @@ impl<T: Element> SegmentProdPlan<T> {
         desc: &SegmentProdDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_fw_desc(*desc, T::KIND, "SegmentProdPlan")?;
+        validate_desc(*desc, T::KIND, "SegmentProdPlan")?;
         Ok(Self {
             desc: *desc,
             sku: build_sku::<T>(SegmentKind::SegmentProd),

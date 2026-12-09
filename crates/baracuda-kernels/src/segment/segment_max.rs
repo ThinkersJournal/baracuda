@@ -21,7 +21,7 @@ use baracuda_kernels_types::{
 
 use super::segment_sum::{
     SegDescView, SegmentSumDescriptor, SortedFwOp, build_sku, run_sorted_fw, validate_args,
-    validate_fw_desc,
+    validate_desc,
 };
 
 /// Descriptor for a `segment_max` op.
@@ -93,7 +93,7 @@ impl<T: Element> SegmentMaxPlan<T> {
         desc: &SegmentMaxDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_fw_desc(*desc, T::KIND, "SegmentMaxPlan")?;
+        validate_desc(*desc, T::KIND, "SegmentMaxPlan")?;
         Ok(Self {
             desc: *desc,
             sku: build_sku::<T>(SegmentKind::SegmentMax),

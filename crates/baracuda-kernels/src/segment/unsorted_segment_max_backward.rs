@@ -13,7 +13,7 @@
 //! guaranteed to equal (FW argmax) when there are ties — in tie-free
 //! cases both pick the same cell.
 //!
-//! Dtype coverage: `f32, f64`.
+//! Dtype coverage: `f16, bf16, f32, f64`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -68,7 +68,7 @@ pub struct UnsortedSegmentMaxBackwardArgs<'a, T: Element> {
 
 /// `unsorted_segment_max_backward` plan. Phase 25.
 ///
-/// **Dtypes**: `{f32, f64}`. **Tie-break**: first occurrence (lowest k).
+/// **Dtypes**: `{f16, bf16, f32, f64}`. **Tie-break**: first occurrence (lowest k).
 /// **Precision**: deterministic at the BW level (single thread per
 /// cell, no atomics) but inconsistent with the FW when the FW's CAS
 /// ordering broke a tie differently — see module-level note.
@@ -159,6 +159,34 @@ impl<T: Element> UnsortedSegmentMaxBackwardPlan<T> {
         let di_ptr = args.d_input.data().as_raw().0 as *mut c_void;
         let stream_ptr = stream.as_raw();
         let status = match T::KIND {
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_unsorted_segment_max_backward_f16_run(
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                    do_ptr,
+                    in_ptr,
+                    id_ptr,
+                    di_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_unsorted_segment_max_backward_bf16_run(
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                    do_ptr,
+                    in_ptr,
+                    id_ptr,
+                    di_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_unsorted_segment_max_backward_f32_run(
                     self.desc.num_inputs,
@@ -207,7 +235,7 @@ pub(crate) fn build_unsorted_bw_sku<T: Element>(op: SegmentKind) -> KernelSku {
         } else {
             MathPrecision::F32
         },
-        accumulator: T::KIND,
+        accumulator: super::segment_sum::accumulator_of(T::KIND),
         // Kernel itself is deterministic; FW-vs-BW consistency depends
         // on the tie-break alignment which the unsorted FW doesn't
         // guarantee. We flag deterministic=true (true at the per-

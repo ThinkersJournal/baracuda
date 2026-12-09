@@ -7,7 +7,7 @@
 //! (the access pattern is identical, only the FW kernel's structure
 //! differs).
 //!
-//! Dtype coverage: `f32, f64`.
+//! Dtype coverage: `f16, bf16, f32, f64`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -68,7 +68,7 @@ pub struct SegmentSumBackwardArgs<'a, T: Element> {
 /// **When to use**: BW for `segment_sum` and `unsorted_segment_sum`
 /// alike.
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f16, bf16, f32, f64}`.
 ///
 /// **Shape limits**: `d_output` `[num_segments, D]`; `segment_ids`
 /// `[N]`; `d_input` `[N, D]`.
@@ -157,6 +157,32 @@ impl<T: Element> SegmentSumBackwardPlan<T> {
         let di_ptr = args.d_input.data().as_raw().0 as *mut c_void;
         let stream_ptr = stream.as_raw();
         let status = match T::KIND {
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_segment_sum_backward_f16_run(
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                    do_ptr,
+                    id_ptr,
+                    di_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_segment_sum_backward_bf16_run(
+                    self.desc.num_inputs,
+                    self.desc.embedding_dim,
+                    self.desc.num_segments,
+                    do_ptr,
+                    id_ptr,
+                    di_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_segment_sum_backward_f32_run(
                     self.desc.num_inputs,

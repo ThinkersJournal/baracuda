@@ -554,7 +554,7 @@ __global__ void segment_sum_backward_kernel(
         int32_t n = (int32_t)(i / (int64_t)D);
         int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
         int64_t s = (int64_t)segment_ids[n];
-        T v = seg_zero<T>();
+        T v = static_cast<T>(0.0f);
         if (s >= 0 && s < (int64_t)num_segments) {
             v = d_output[s * (int64_t)D + (int64_t)d];
         }
@@ -600,11 +600,13 @@ __global__ void segment_mean_backward_kernel(
         int32_t n = (int32_t)(i / (int64_t)D);
         int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
         int64_t s = (int64_t)segment_ids[n];
-        T v = seg_zero<T>();
+        T v = static_cast<T>(0.0f);
         if (s >= 0 && s < (int64_t)num_segments) {
             int32_t c = counts[s];
             if (c > 0) {
-                v = d_output[s * (int64_t)D + (int64_t)d] / (T)(double)c;
+                using A = typename SegAcc<T>::type;
+                v = static_cast<T>(
+                    static_cast<A>(d_output[s * (int64_t)D + (int64_t)d]) / (A)(double)c);
             }
         }
         d_input[i] = v;
@@ -738,7 +740,7 @@ __global__ void segment_arg_backward_kernel(
         int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
         int64_t s = (int64_t)segment_ids[n];
         if (s < 0 || s >= (int64_t)num_segments) {
-            d_input[i] = seg_zero<T>();
+            d_input[i] = static_cast<T>(0.0f);
             continue;
         }
         // Find [lo, hi) for this segment via binary search.
@@ -746,9 +748,10 @@ __global__ void segment_arg_backward_kernel(
         int32_t hi = seg_lower_bound<IndexT>(segment_ids, N, (int32_t)s + 1);
         // Find first-occurrence argmax (or argmin) at column d.
         int32_t arg = lo;
-        T best = input[(int64_t)lo * (int64_t)D + (int64_t)d];
+        using A = typename SegAcc<T>::type;
+        A best = static_cast<A>(input[(int64_t)lo * (int64_t)D + (int64_t)d]);
         for (int32_t k = lo + 1; k < hi; ++k) {
-            T v = input[(int64_t)k * (int64_t)D + (int64_t)d];
+            A v = static_cast<A>(input[(int64_t)k * (int64_t)D + (int64_t)d]);
             if (OP == SEG_ARG_MAX) {
                 if (v > best) { best = v; arg = k; }
             } else {
@@ -758,7 +761,7 @@ __global__ void segment_arg_backward_kernel(
         if (n == arg) {
             d_input[i] = d_output[s * (int64_t)D + (int64_t)d];
         } else {
-            d_input[i] = seg_zero<T>();
+            d_input[i] = static_cast<T>(0.0f);
         }
     }
 }
@@ -813,15 +816,18 @@ __global__ void segment_prod_backward_kernel(
         int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
         int64_t s = (int64_t)segment_ids[n];
         if (s < 0 || s >= (int64_t)num_segments) {
-            d_input[i] = seg_zero<T>();
+            d_input[i] = static_cast<T>(0.0f);
             continue;
         }
         int64_t out_off = s * (int64_t)D + (int64_t)d;
-        T x_nd = input[i];
-        T prod = output[out_off];
-        T dy = d_output[out_off];
+        // Half types divide and multiply in f32: `prod / x` can exceed the
+        // half range when the gradient itself does not.
+        using A = typename SegAcc<T>::type;
+        A x_nd = static_cast<A>(input[i]);
+        A prod = static_cast<A>(output[out_off]);
+        A dy = static_cast<A>(d_output[out_off]);
         // Direct division — yields NaN/Inf if x_nd == 0.
-        d_input[i] = dy * (prod / x_nd);
+        d_input[i] = static_cast<T>(dy * (prod / x_nd));
     }
 }
 
@@ -878,18 +884,19 @@ __global__ void unsorted_segment_arg_backward_kernel(
         int32_t d = (int32_t)(i - (int64_t)n * (int64_t)D);
         int64_t s = (int64_t)segment_ids[n];
         if (s < 0 || s >= (int64_t)num_segments) {
-            d_input[i] = seg_zero<T>();
+            d_input[i] = static_cast<T>(0.0f);
             continue;
         }
         // Scan full input to find first-occurrence arg-extreme in seg s.
         int32_t arg = -1;
-        T best;
-        if (OP == SEG_ARG_MAX) best = seg_max_init<T>();
-        else                   best = seg_min_init<T>();
+        using A = typename SegAcc<T>::type;
+        A best;
+        if (OP == SEG_ARG_MAX) best = seg_max_init<A>();
+        else                   best = seg_min_init<A>();
         for (int32_t m = 0; m < N; ++m) {
             int64_t sm = (int64_t)segment_ids[m];
             if (sm != s) continue;
-            T v = input[(int64_t)m * (int64_t)D + (int64_t)d];
+            A v = static_cast<A>(input[(int64_t)m * (int64_t)D + (int64_t)d]);
             if (arg < 0) {
                 best = v; arg = m;
                 continue;
@@ -903,7 +910,7 @@ __global__ void unsorted_segment_arg_backward_kernel(
         if (n == arg) {
             d_input[i] = d_output[s * (int64_t)D + (int64_t)d];
         } else {
-            d_input[i] = seg_zero<T>();
+            d_input[i] = static_cast<T>(0.0f);
         }
     }
 }

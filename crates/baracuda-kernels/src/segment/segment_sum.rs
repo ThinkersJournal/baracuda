@@ -89,7 +89,7 @@ impl<T: Element> SegmentSumPlan<T> {
         desc: &SegmentSumDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_fw_desc(*desc, T::KIND, "SegmentSumPlan")?;
+        validate_desc(*desc, T::KIND, "SegmentSumPlan")?;
         let sku = build_sku::<T>(SegmentKind::SegmentSum);
         Ok(Self {
             desc: *desc,
@@ -174,34 +174,15 @@ pub(crate) fn validate_desc(
             "baracuda-kernels::segment: num_inputs / embedding_dim / num_segments must be non-negative",
         ));
     }
-    if !matches!(el, ElementKind::F32 | ElementKind::F64) {
+    if !matches!(
+        el,
+        ElementKind::F16 | ElementKind::Bf16 | ElementKind::F32 | ElementKind::F64
+    ) {
         return Err(Error::Unsupported(
-            "baracuda-kernels::segment: today only f32, f64 wired (atomicAdd / atomic-CAS restricted to native-FP-atomic types)",
+            "baracuda-kernels::segment: only f16, bf16, f32, f64 are wired",
         ));
     }
     Ok(())
-}
-
-/// [`validate_desc`] for the forward plans, which also take `f16` and `bf16`.
-pub(crate) fn validate_fw_desc(
-    desc: impl SegDescView,
-    expected_element: ElementKind,
-    plan_name: &'static str,
-) -> Result<()> {
-    let (n, d, ns, el) = desc.view();
-    // A half descriptor that matches `T` is checked as `f32` for the rest.
-    if el == expected_element && matches!(el, ElementKind::F16 | ElementKind::Bf16) {
-        let f32_view = (n, d, ns, ElementKind::F32);
-        return validate_desc(f32_view, ElementKind::F32, plan_name);
-    }
-    validate_desc((n, d, ns, el), expected_element, plan_name)
-}
-
-impl SegDescView for (i32, i32, i32, ElementKind) {
-    #[inline]
-    fn view(&self) -> (i32, i32, i32, ElementKind) {
-        *self
-    }
 }
 
 /// Trait abstracting the four descriptor fields shared by every sorted

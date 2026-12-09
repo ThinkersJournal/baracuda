@@ -22,7 +22,7 @@ use baracuda_kernels_types::{
 };
 
 use super::map_status;
-use super::segment_sum::{SegDescView, SortedFwOp, accumulator_of, validate_fw_desc};
+use super::segment_sum::{SegDescView, SortedFwOp, accumulator_of, validate_desc};
 
 /// Descriptor for an `unsorted_segment_sum` op.
 #[derive(Copy, Clone, Debug)]
@@ -100,7 +100,7 @@ impl<T: Element> UnsortedSegmentSumPlan<T> {
         desc: &UnsortedSegmentSumDescriptor,
         _pref: PlanPreference,
     ) -> Result<Self> {
-        validate_fw_desc(*desc, T::KIND, "UnsortedSegmentSumPlan")?;
+        validate_desc(*desc, T::KIND, "UnsortedSegmentSumPlan")?;
         Ok(Self {
             desc: *desc,
             sku: build_unsorted_sku::<T>(SegmentKind::UnsortedSegmentSum),
