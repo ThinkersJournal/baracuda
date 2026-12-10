@@ -28,8 +28,8 @@ unpopped-vocab = { workspace = true }
 # normal (library) deps: serde derives the manifest structs, and serde_json's
 # `to_string_pretty` runs in `Manifest::to_json()` (lib code) — the self-tests
 # also use serde_json's parser, but the lib use is what makes it a normal dep.
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 
 [lints]
 workspace = true
