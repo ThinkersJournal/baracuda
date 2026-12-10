@@ -9,7 +9,7 @@ against the code at `origin/main` on 2026-10-25 (ROADMAP SA-37): the
 pool, and strided siblings. On 2026-12-10 the dtype cells of the Indexing,
 Segment and Sort tables (rows `Gather` to `MaskedFill`, all segment rows,
 `Msort`, `Unique`, `UniqueConsecutive`), the Image table (at `f7fdc537`) and the `Pad`, `Sdpa` backward and CTC
-notes were re-read from the source at `a1d0a653` (read, not run). The other rows have **not** been re-audited for
+notes were re-read from the source at `a1d0a653` On 2026-12-10, at `26e19d03`, a script compared the Backend and BW cells of the op tables with what each plan source calls (four batched QR / ormqr Backend cells were wrong and are fixed), and the numeric shape limits were compared with the source constants for the sort, top-k, sparsemax, FlashAttention and N-D FFT rows (read, not run). The other cells have **not** been re-audited for
 alpha.78 onward, except that the Plans with no row at all are listed
 in the last section (SA-37 coverage pass, alpha.65). `baracuda-kernelgen` has since left this repo (it lives in
 `unpopped` / `unpopped-vocab`), so read its "Kernelgen audit" notes below as
@@ -215,10 +215,10 @@ cuSOLVER-backed; cuSOLVER's dense API does not expose f16/bf16 for these ops.
 | `CholeskyPlan<T>` | Cusolver | `{f32, f64}` | 2-D, SPD | ✓ | N/A | |
 | `LuPlan<T>` | Cusolver | `{f32, f64}` | 2-D | ✓ | N/A | Returns L, U, pivot. |
 | `QrPlan<T>` | Cusolver | `{f32, f64}` | 2-D | ✓ | N/A | Returns A (R packed in upper) + tau. |
-| `BatchedQrPlan<T>` | Cusolver | `{f32, f64, Complex32, Complex64}` | uniform batch | ✓ | N/A | All 4 fp dtypes (real + complex). |
-| `BatchedQrMaterializePlan<T>` | Cusolver | `{f32, f64}` | 2-D batched | ✓ | N/A | Materializes explicit Q from packed tau output. |
-| `BatchedOrmqrPlan<T>` | Cusolver | `{f32, f64, Complex32, Complex64}` | reflector-by-reflector | ✓ | N/A | `Q^T · C` / `Q · C` family. Side ∈ `{Left, Right}`, Op ∈ `{NoTrans, Trans, ConjTrans}`. |
-| `BatchedOrmqrWyPlan<T>` | Cusolver | `{f32, f64, Complex32, Complex64}` | WY-blocked, `WY_NB` = block size | ✓ | N/A | WY-blocked variant for cache locality. Phase 26 added Complex32/64 via bespoke WY-block kernels + cuBLAS C/Z gemmStridedBatched. |
+| `BatchedQrPlan<T>` | Cublas | `{f32, f64, Complex32, Complex64}` | uniform batch | ✓ | N/A | All 4 fp dtypes (real + complex). |
+| `BatchedQrMaterializePlan<T>` | Bespoke | `{f32, f64}` | 2-D batched | ✓ | N/A | Materializes explicit Q from packed tau output. |
+| `BatchedOrmqrPlan<T>` | Bespoke | `{f32, f64, Complex32, Complex64}` | reflector-by-reflector | ✓ | N/A | `Q^T · C` / `Q · C` family. Side ∈ `{Left, Right}`, Op ∈ `{NoTrans, Trans, ConjTrans}`. |
+| `BatchedOrmqrWyPlan<T>` | Bespoke + Cublas | `{f32, f64, Complex32, Complex64}` | WY-blocked, `WY_NB` = block size | ✓ | N/A | WY-blocked variant for cache locality. Phase 26 added Complex32/64 via bespoke WY-block kernels + cuBLAS C/Z gemmStridedBatched. |
 | `SvdPlan<T>` | Cusolver | `{f32, f64}` | 2-D, `m ≥ n` | ✓ | N/A | `cusolverDnSgesvd` / `Dgesvd`. |
 | `BatchedSvdPlan<T>` | Cusolver | `{f32, f64}` | square `[N, N]` per slot | ✓ | N/A | Batched-Jacobi-SVD; cuSOLVER requires square matrices. |
 | `BatchedSvdaPlan<T>` | Cusolver | `{f32, f64}` | strided batched | ✓ | N/A | `gesvdaStridedBatched`. Supports approximate / truncated SVD via `rank` cap. |
