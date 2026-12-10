@@ -85,8 +85,7 @@ measurement; the on-device bench gate (v1) and the Fuel `dispatch_record` feed
 | `WherePlan<T, N>` | Bespoke | FP-family (cond: `Bool`) | broadcast-compatible | ✓ | ✓ via `WhereBackwardPlan` | `y = cond ? x : y_alt`. |
 | `CastPlan<TIn, TOut>` | Bespoke | full FP-family × `{i32, i64}` cross product | rank N | ✓ | N/A | 36-cell cross product; no Bool input/output. F32 accumulator for FP→FP. |
 | `CastSubBytePlan<TIn, TOut>` | Bespoke | sub-byte endpoints: `Bool`, `Fp8E4M3`, `Fp8E5M2`, `S4`, `U4` ↔ FP / int peers | rank N | ✓ | N/A | Phase 13.3 sibling to `CastPlan` (relaxed trait bound `T: DeviceRepr + Copy` since S4/U4/Fp8 don't impl `Element`). 34 FFI symbols. Uses `__nv_cvt_fp8_to_halfraw` / `__nv_cvt_float_to_fp8`. S4/U4 pack+unpack both directions. |
-| `AffinePlan<T, N>` | Bespoke | `{f32, f64, i32, i64, u8, f16, bf16}` | rank N | ✓ | N/A | `y = mul * x + add`. Phase 11.x core; Phase 14.1 added strided FFI sibling (canonical-contig fast-path → existing contig FFI; non-canonical → strided). |
-| `AffinePlan<T>` | Bespoke | `{f32, f64, f16, bf16, i32, i64}` | rank-1 contig | ✓ | N/A | Fused `y = a·x + b` with scalar `a, b`. Contig only. |
+| `AffinePlan<T>` | Bespoke | `{f32, f64, f16, bf16, i32, i64}` | rank-1, contiguous or strided | ✓ | N/A | `y = a·x + b` with scalar `a, b`. Contiguous views take the contig FFI; others take the strided one (Phase 14.1). |
 | `PReluPlan<T, N>` | Bespoke | FP-family | rank N, per-channel `α` | ✓ | ✓ via `PReluBackwardPlan` | Parametric ReLU with per-channel slope. |
 | `GatedActivationPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `GatedActivationBackwardPlan` | Kinds: `{SwiGlu, Glu, ReGlu, GeGlu}`. Input is `[..., 2D]` halved along last axis. |
 
