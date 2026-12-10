@@ -74437,6 +74437,61 @@ unsafe extern "C" {
         output: *const c_void,
     ) -> i32;
 
+    /// `grid_sample_2d` run, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_grid_sample_2d_f16_run(
+        N: i32,
+        C: i32,
+        IH: i32,
+        IW: i32,
+        OH: i32,
+        OW: i32,
+        input: *const c_void,
+        grid: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `grid_sample_2d` can_implement, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_grid_sample_2d_f16_can_implement(
+        N: i32,
+        C: i32,
+        IH: i32,
+        IW: i32,
+        OH: i32,
+        OW: i32,
+        input: *const c_void,
+        grid: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `grid_sample_2d` run, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_grid_sample_2d_bf16_run(
+        N: i32,
+        C: i32,
+        IH: i32,
+        IW: i32,
+        OH: i32,
+        OW: i32,
+        input: *const c_void,
+        grid: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `grid_sample_2d` can_implement, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_grid_sample_2d_bf16_can_implement(
+        N: i32,
+        C: i32,
+        IH: i32,
+        IW: i32,
+        OH: i32,
+        OW: i32,
+        input: *const c_void,
+        grid: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+
     /// `grid_sample_2d` BW, f32. Caller pre-zeros `dinput` and `dgrid`.
     /// `dgrid`: `[N, OH, OW, 2]`. # Safety: as FW.
     pub fn baracuda_kernels_grid_sample_2d_backward_f32_run(
@@ -74502,6 +74557,69 @@ unsafe extern "C" {
         dgrid: *const c_void,
     ) -> i32;
 
+    /// `grid_sample_2d_backward` run, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_grid_sample_2d_backward_f16_run(
+        N: i32,
+        C: i32,
+        IH: i32,
+        IW: i32,
+        OH: i32,
+        OW: i32,
+        dout: *const c_void,
+        input: *const c_void,
+        grid: *const c_void,
+        dinput: *mut c_void,
+        dgrid: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `grid_sample_2d_backward` can_implement, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_grid_sample_2d_backward_f16_can_implement(
+        N: i32,
+        C: i32,
+        IH: i32,
+        IW: i32,
+        OH: i32,
+        OW: i32,
+        dout: *const c_void,
+        input: *const c_void,
+        grid: *const c_void,
+        dinput: *const c_void,
+        dgrid: *const c_void,
+    ) -> i32;
+    /// `grid_sample_2d_backward` run, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_grid_sample_2d_backward_bf16_run(
+        N: i32,
+        C: i32,
+        IH: i32,
+        IW: i32,
+        OH: i32,
+        OW: i32,
+        dout: *const c_void,
+        input: *const c_void,
+        grid: *const c_void,
+        dinput: *mut c_void,
+        dgrid: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `grid_sample_2d_backward` can_implement, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_grid_sample_2d_backward_bf16_can_implement(
+        N: i32,
+        C: i32,
+        IH: i32,
+        IW: i32,
+        OH: i32,
+        OW: i32,
+        dout: *const c_void,
+        input: *const c_void,
+        grid: *const c_void,
+        dinput: *const c_void,
+        dgrid: *const c_void,
+    ) -> i32;
+
     // ---- affine_grid (2D) ----
 
     /// `affine_grid(theta, size)` — produce `[N, OH, OW, 2]` grid from
@@ -74539,6 +74657,45 @@ unsafe extern "C" {
 
     /// `baracuda_kernels_affine_grid_2d_f64_can_implement` (baracuda kernels affine grid 2d f64 can implement).
     pub fn baracuda_kernels_affine_grid_2d_f64_can_implement(
+        N: i32,
+        OH: i32,
+        OW: i32,
+        theta: *const c_void,
+        grid: *const c_void,
+    ) -> i32;
+
+    /// `affine_grid_2d` run, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_affine_grid_2d_f16_run(
+        N: i32,
+        OH: i32,
+        OW: i32,
+        theta: *const c_void,
+        grid: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `affine_grid_2d` can_implement, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_affine_grid_2d_f16_can_implement(
+        N: i32,
+        OH: i32,
+        OW: i32,
+        theta: *const c_void,
+        grid: *const c_void,
+    ) -> i32;
+    /// `affine_grid_2d` run, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_affine_grid_2d_bf16_run(
+        N: i32,
+        OH: i32,
+        OW: i32,
+        theta: *const c_void,
+        grid: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `affine_grid_2d` can_implement, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_affine_grid_2d_bf16_can_implement(
         N: i32,
         OH: i32,
         OW: i32,
@@ -74827,6 +74984,77 @@ unsafe extern "C" {
         output: *const c_void,
     ) -> i32;
 
+    /// `roi_align` run, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_align_f16_run(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        sampling_ratio: i32,
+        aligned: i32,
+        input: *const c_void,
+        rois: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `roi_align` can_implement, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_align_f16_can_implement(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        sampling_ratio: i32,
+        aligned: i32,
+        input: *const c_void,
+        rois: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `roi_align` run, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_align_bf16_run(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        sampling_ratio: i32,
+        aligned: i32,
+        input: *const c_void,
+        rois: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `roi_align` can_implement, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_align_bf16_can_implement(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        sampling_ratio: i32,
+        aligned: i32,
+        input: *const c_void,
+        rois: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+
     /// `roi_align` BW, f32. Caller pre-zeros `dinput`. # Safety: as FW.
     pub fn baracuda_kernels_roi_align_backward_f32_run(
         N: i32,
@@ -74884,6 +75112,77 @@ unsafe extern "C" {
     ) -> i32;
     /// `baracuda_kernels_roi_align_backward_f64_can_implement` (baracuda kernels roi align backward f64 can implement).
     pub fn baracuda_kernels_roi_align_backward_f64_can_implement(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        sampling_ratio: i32,
+        aligned: i32,
+        dout: *const c_void,
+        rois: *const c_void,
+        dinput: *const c_void,
+    ) -> i32;
+
+    /// `roi_align_backward` run, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_align_backward_f16_run(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        sampling_ratio: i32,
+        aligned: i32,
+        dout: *const c_void,
+        rois: *const c_void,
+        dinput: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `roi_align_backward` can_implement, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_align_backward_f16_can_implement(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        sampling_ratio: i32,
+        aligned: i32,
+        dout: *const c_void,
+        rois: *const c_void,
+        dinput: *const c_void,
+    ) -> i32;
+    /// `roi_align_backward` run, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_align_backward_bf16_run(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        sampling_ratio: i32,
+        aligned: i32,
+        dout: *const c_void,
+        rois: *const c_void,
+        dinput: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `roi_align_backward` can_implement, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_align_backward_bf16_can_implement(
         N: i32,
         C: i32,
         H: i32,
@@ -74969,6 +75268,73 @@ unsafe extern "C" {
         argmax: *const c_void,
     ) -> i32;
 
+    /// `roi_pool` run, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_pool_f16_run(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        input: *const c_void,
+        rois: *const c_void,
+        output: *mut c_void,
+        argmax: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `roi_pool` can_implement, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_pool_f16_can_implement(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        input: *const c_void,
+        rois: *const c_void,
+        output: *const c_void,
+        argmax: *const c_void,
+    ) -> i32;
+    /// `roi_pool` run, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_pool_bf16_run(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        input: *const c_void,
+        rois: *const c_void,
+        output: *mut c_void,
+        argmax: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `roi_pool` can_implement, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_pool_bf16_can_implement(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        spatial_scale: f32,
+        input: *const c_void,
+        rois: *const c_void,
+        output: *const c_void,
+        argmax: *const c_void,
+    ) -> i32;
+
     /// `roi_pool` BW, f32. Caller pre-zeros `dinput`. # Safety: as FW.
     pub fn baracuda_kernels_roi_pool_backward_f32_run(
         N: i32,
@@ -75033,6 +75399,69 @@ unsafe extern "C" {
         dinput: *const c_void,
     ) -> i32;
 
+    /// `roi_pool_backward` run, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_pool_backward_f16_run(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        dout: *const c_void,
+        rois: *const c_void,
+        argmax: *const c_void,
+        dinput: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `roi_pool_backward` can_implement, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_pool_backward_f16_can_implement(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        dout: *const c_void,
+        rois: *const c_void,
+        argmax: *const c_void,
+        dinput: *const c_void,
+    ) -> i32;
+    /// `roi_pool_backward` run, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_pool_backward_bf16_run(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        dout: *const c_void,
+        rois: *const c_void,
+        argmax: *const c_void,
+        dinput: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `roi_pool_backward` can_implement, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_roi_pool_backward_bf16_can_implement(
+        N: i32,
+        C: i32,
+        H: i32,
+        W: i32,
+        num_rois: i32,
+        pooled_h: i32,
+        pooled_w: i32,
+        dout: *const c_void,
+        rois: *const c_void,
+        argmax: *const c_void,
+        dinput: *const c_void,
+    ) -> i32;
+
     // ---- nms (non-max suppression) ----
 
     /// `nms(boxes, iou_thresh)`. Caller supplies boxes pre-sorted by
@@ -75071,6 +75500,45 @@ unsafe extern "C" {
     ) -> i32;
     /// `baracuda_kernels_nms_f64_can_implement` (baracuda kernels nms f64 can implement).
     pub fn baracuda_kernels_nms_f64_can_implement(
+        num_boxes: i32,
+        iou_thresh: f32,
+        boxes: *const c_void,
+        keep_mask: *const c_void,
+        count_out: *const c_void,
+    ) -> i32;
+
+    /// `nms` run, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_nms_f16_run(
+        num_boxes: i32,
+        iou_thresh: f32,
+        boxes: *const c_void,
+        keep_mask: *mut c_void,
+        count_out: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `nms` can_implement, f16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_nms_f16_can_implement(
+        num_boxes: i32,
+        iou_thresh: f32,
+        boxes: *const c_void,
+        keep_mask: *const c_void,
+        count_out: *const c_void,
+    ) -> i32;
+    /// `nms` run, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_nms_bf16_run(
+        num_boxes: i32,
+        iou_thresh: f32,
+        boxes: *const c_void,
+        keep_mask: *mut c_void,
+        count_out: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `nms` can_implement, bf16. # Safety: as the f32 form.
+    pub fn baracuda_kernels_nms_bf16_can_implement(
         num_boxes: i32,
         iou_thresh: f32,
         boxes: *const c_void,

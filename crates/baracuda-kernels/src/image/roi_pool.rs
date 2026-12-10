@@ -7,7 +7,7 @@
 //! plane-relative index per output cell; `-1` for empty bins) that
 //! the BW reads to route gradient.
 //!
-//! Trailblazer dtype coverage: `f32, f64`.
+//! Trailblazer dtype coverage: `f32, f64, f16, bf16`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -70,7 +70,9 @@ pub struct RoiPoolArgs<'a, T: Element> {
 /// [`RoiAlignPlan`](crate::RoiAlignPlan). Pair with
 /// [`RoiPoolBackwardPlan`](crate::RoiPoolBackwardPlan).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f32, f64, f16, bf16}`. Half types compute in `f32`.
+/// `batch_idx` is stored in `rois` as `T`, so `n` is limited to 256
+/// for `bf16` and 2048 for `f16`.
 ///
 /// **Shape limits**: rank-4 NCHW input; RoIs `[num_rois, 5]`;
 /// outputs (`output` + `argmax`) `[num_rois, C, pooled_h, pooled_w]`.
@@ -110,9 +112,24 @@ impl<T: Element> RoiPoolPlan<T> {
                 "baracuda-kernels::RoiPoolPlan: extents must be non-negative",
             ));
         }
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::RoiPoolPlan: only `f32`, `f64` wired",
+                "baracuda-kernels::RoiPoolPlan: only `f32`, `f64`, `f16`, `bf16` wired",
+            ));
+        }
+        // `batch_idx` is stored in `rois` as `T`, so every batch index must
+        // be exact in `T`.
+        let max_batch = match T::KIND {
+            ElementKind::Bf16 => 256,
+            ElementKind::F16 => 2048,
+            _ => i32::MAX,
+        };
+        if desc.n > max_batch {
+            return Err(Error::Unsupported(
+                "baracuda-kernels::RoiPoolPlan: batch too large for `batch_idx` to be exact in this dtype (bf16: 256, f16: 2048)",
             ));
         }
         let precision_guarantee = PrecisionGuarantee {
@@ -121,7 +138,11 @@ impl<T: Element> RoiPoolPlan<T> {
             } else {
                 MathPrecision::F32
             },
-            accumulator: T::KIND,
+            accumulator: if matches!(T::KIND, ElementKind::F16 | ElementKind::Bf16) {
+                ElementKind::F32
+            } else {
+                T::KIND
+            },
             bit_stable_on_same_hardware: true,
             deterministic: true,
         };
@@ -229,6 +250,44 @@ impl<T: Element> RoiPoolPlan<T> {
             },
             ElementKind::F64 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_roi_pool_f64_run(
+                    self.desc.n,
+                    self.desc.c,
+                    self.desc.h,
+                    self.desc.w,
+                    self.desc.num_rois,
+                    self.desc.pooled_h,
+                    self.desc.pooled_w,
+                    self.desc.spatial_scale,
+                    input_ptr,
+                    rois_ptr,
+                    out_ptr,
+                    arg_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_roi_pool_f16_run(
+                    self.desc.n,
+                    self.desc.c,
+                    self.desc.h,
+                    self.desc.w,
+                    self.desc.num_rois,
+                    self.desc.pooled_h,
+                    self.desc.pooled_w,
+                    self.desc.spatial_scale,
+                    input_ptr,
+                    rois_ptr,
+                    out_ptr,
+                    arg_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_roi_pool_bf16_run(
                     self.desc.n,
                     self.desc.c,
                     self.desc.h,

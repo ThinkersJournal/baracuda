@@ -10,7 +10,7 @@
 //!   x = theta[n, 0, 0] * bx + theta[n, 0, 1] * by + theta[n, 0, 2]
 //!   y = theta[n, 1, 0] * bx + theta[n, 1, 1] * by + theta[n, 1, 2]
 //!
-//! Dtype coverage: `f32, f64`.
+//! Dtype coverage: `f32, f64, f16, bf16`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -58,7 +58,7 @@ pub struct AffineGridArgs<'a, T: Element> {
 /// through grid_sample's `dgrid` and is handled at the autograd
 /// surface, not here).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f32, f64, f16, bf16}`. Half types compute in `f32`.
 ///
 /// **Shape limits**: theta `[N, 2, 3]`; grid `[N, OH, OW, 2]`.
 ///
@@ -89,9 +89,12 @@ impl<T: Element> AffineGridPlan<T> {
                 "baracuda-kernels::AffineGridPlan: all extents must be non-negative",
             ));
         }
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::AffineGridPlan: only `f32`, `f64` wired",
+                "baracuda-kernels::AffineGridPlan: only `f32`, `f64`, `f16`, `bf16` wired",
             ));
         }
         let precision_guarantee = PrecisionGuarantee {
@@ -100,7 +103,11 @@ impl<T: Element> AffineGridPlan<T> {
             } else {
                 MathPrecision::F32
             },
-            accumulator: T::KIND,
+            accumulator: if matches!(T::KIND, ElementKind::F16 | ElementKind::Bf16) {
+                ElementKind::F32
+            } else {
+                T::KIND
+            },
             bit_stable_on_same_hardware: true,
             deterministic: true,
         };
@@ -186,6 +193,30 @@ impl<T: Element> AffineGridPlan<T> {
             },
             ElementKind::F64 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_affine_grid_2d_f64_run(
+                    self.desc.n,
+                    self.desc.oh,
+                    self.desc.ow,
+                    theta_ptr,
+                    grid_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_affine_grid_2d_f16_run(
+                    self.desc.n,
+                    self.desc.oh,
+                    self.desc.ow,
+                    theta_ptr,
+                    grid_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_affine_grid_2d_bf16_run(
                     self.desc.n,
                     self.desc.oh,
                     self.desc.ow,

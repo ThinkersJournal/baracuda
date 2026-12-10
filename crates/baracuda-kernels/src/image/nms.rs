@@ -8,7 +8,7 @@
 //!
 //! No backward — NMS is a set-valued / non-differentiable op.
 //!
-//! Trailblazer dtype coverage: `f32, f64` (box coordinate dtype).
+//! Trailblazer dtype coverage: `f32, f64, f16, bf16` (box coordinate dtype).
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -54,7 +54,7 @@ pub struct NmsArgs<'a, T: Element> {
 ///
 /// **When to use**: forward NMS for detection. Set-valued — no BW.
 ///
-/// **Dtypes**: box coords `{f32, f64}`; output mask always `u8`,
+/// **Dtypes**: box coords `{f32, f64, f16, bf16}`; output mask always `u8`,
 /// count always `i32`.
 ///
 /// **Shape limits**: `boxes` `[num_boxes, 4]`; `keep_mask`
@@ -84,9 +84,12 @@ impl<T: Element> NmsPlan<T> {
                 "baracuda-kernels::NmsPlan: num_boxes must be non-negative",
             ));
         }
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::NmsPlan: only `f32`, `f64` wired",
+                "baracuda-kernels::NmsPlan: only `f32`, `f64`, `f16`, `bf16` wired",
             ));
         }
         let precision_guarantee = PrecisionGuarantee {
@@ -95,7 +98,11 @@ impl<T: Element> NmsPlan<T> {
             } else {
                 MathPrecision::F32
             },
-            accumulator: T::KIND,
+            accumulator: if matches!(T::KIND, ElementKind::F16 | ElementKind::Bf16) {
+                ElementKind::F32
+            } else {
+                T::KIND
+            },
             bit_stable_on_same_hardware: true,
             deterministic: true,
         };
@@ -186,6 +193,30 @@ impl<T: Element> NmsPlan<T> {
             },
             ElementKind::F64 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_nms_f64_run(
+                    self.desc.num_boxes,
+                    self.desc.iou_threshold,
+                    boxes_ptr,
+                    mask_ptr,
+                    count_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_nms_f16_run(
+                    self.desc.num_boxes,
+                    self.desc.iou_threshold,
+                    boxes_ptr,
+                    mask_ptr,
+                    count_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_nms_bf16_run(
                     self.desc.num_boxes,
                     self.desc.iou_threshold,
                     boxes_ptr,

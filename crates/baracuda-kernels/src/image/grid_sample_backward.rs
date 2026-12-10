@@ -64,7 +64,7 @@ pub struct GridSampleBackwardArgs<'a, T: Element> {
 /// **When to use**: BW for [`GridSamplePlan`](crate::GridSamplePlan).
 /// Caller retains FW `input` and `grid`.
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f32, f64, f16, bf16}`. Half types compute in `f32`.
 ///
 /// **Shape limits**: rank-4 NCHW + grid `[N, OH, OW, 2]`.
 ///
@@ -97,9 +97,12 @@ impl<T: Element> GridSampleBackwardPlan<T> {
                 "baracuda-kernels::GridSampleBackwardPlan: all extents must be non-negative",
             ));
         }
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::GridSampleBackwardPlan: only `f32`, `f64` wired",
+                "baracuda-kernels::GridSampleBackwardPlan: only `f32`, `f64`, `f16`, `bf16` wired",
             ));
         }
         let precision_guarantee = PrecisionGuarantee {
@@ -108,7 +111,11 @@ impl<T: Element> GridSampleBackwardPlan<T> {
             } else {
                 MathPrecision::F32
             },
-            accumulator: T::KIND,
+            accumulator: if matches!(T::KIND, ElementKind::F16 | ElementKind::Bf16) {
+                ElementKind::F32
+            } else {
+                T::KIND
+            },
             bit_stable_on_same_hardware: false,
             deterministic: false,
         };
@@ -206,6 +213,42 @@ impl<T: Element> GridSampleBackwardPlan<T> {
             },
             ElementKind::F64 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_grid_sample_2d_backward_f64_run(
+                    self.desc.n,
+                    self.desc.c,
+                    self.desc.ih,
+                    self.desc.iw,
+                    self.desc.oh,
+                    self.desc.ow,
+                    dout_ptr,
+                    input_ptr,
+                    grid_ptr,
+                    din_ptr,
+                    dgrid_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_grid_sample_2d_backward_f16_run(
+                    self.desc.n,
+                    self.desc.c,
+                    self.desc.ih,
+                    self.desc.iw,
+                    self.desc.oh,
+                    self.desc.ow,
+                    dout_ptr,
+                    input_ptr,
+                    grid_ptr,
+                    din_ptr,
+                    dgrid_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_grid_sample_2d_backward_bf16_run(
                     self.desc.n,
                     self.desc.c,
                     self.desc.ih,

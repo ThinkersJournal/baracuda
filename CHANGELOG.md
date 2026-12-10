@@ -16,6 +16,13 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.263 - 2026-12-09
+
+ROADMAP E3: `GridSamplePlan`, `GridSampleBackwardPlan`, `AffineGridPlan`, `RoiAlignPlan`, `RoiAlignBackwardPlan`,
+`RoiPoolPlan`, `RoiPoolBackwardPlan` and `NmsPlan` take `f16` and `bf16`; half types compute in `f32`.
+The four RoI plans refuse a half-precision batch above 256 (`bf16`) or 2048 (`f16`), because `batch_idx` is stored
+in `rois` in the value dtype. New device test: `image_half.rs`.
+
 ## 0.1.0-alpha.262 - 2026-12-09
 
 ROADMAP E3: `SegmentSumPlan`, `SegmentMeanPlan`, `SegmentMaxPlan`, `SegmentMinPlan` and `SegmentProdPlan` take `f16`
