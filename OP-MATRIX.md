@@ -8,7 +8,7 @@ against the code at `origin/main` on 2026-10-25 (ROADMAP SA-37): the
 `RepeatPlan` / `InterpolatePlan` dtypes, the `ArgsortPlan` row length, adaptive
 pool, and strided siblings. On 2026-12-10 the dtype cells of the Indexing,
 Segment and Sort tables (rows `Gather` to `MaskedFill`, all segment rows,
-`Msort`, `Unique`, `UniqueConsecutive`) and the `Pad`, `Sdpa` backward and CTC
+`Msort`, `Unique`, `UniqueConsecutive`), the Image table (at `f7fdc537`) and the `Pad`, `Sdpa` backward and CTC
 notes were re-read from the source at `a1d0a653` (read, not run). The other rows have **not** been re-audited for
 alpha.78 onward, except that the Plans with no row at all are listed
 in the last section (SA-37 coverage pass, alpha.65). `baracuda-kernelgen` has since left this repo (it lives in
@@ -405,19 +405,21 @@ Block-bitonic sort + topk: one block per row. `row_len ≤ SORT_MAX_ROW = 1024`,
 
 ## OpCategory: Image / Spatial Transforms
 
-NCHW. f32 + f64 for math-bearing ops; `pixel_shuffle` / `pixel_unshuffle` add
-f16 + bf16 (memory-bound, no math).
+NCHW. Every plan here takes `{f32, f64, f16, bf16}`; half types compute or
+accumulate in `f32`. The four RoI plans refuse a half-precision batch above 256
+(`bf16`) or 2048 (`f16`), because `batch_idx` is stored in `rois` in the value
+dtype.
 
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
 | `InterpolatePlan<T>` | Bespoke | `{f32, f64, f16, bf16}` (halves accumulate in f32) | NCHW 4-D | ✓ | ✓ via `InterpolateBackwardPlan` | Modes: bilinear 2-D (`interpolate.rs:226`). |
-| `GridSamplePlan<T>` | Bespoke | `{f32, f64}` | NCHW 4-D + `[N, H_out, W_out, 2]` grid | ✓ | ✓ via `GridSampleBackwardPlan` | |
-| `AffineGridPlan<T>` | Bespoke | `{f32, f64}` | `[N, 2, 3]` theta → `[N, H, W, 2]` grid | ✓ | N/A | Pairs with `GridSample`. |
+| `GridSamplePlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | NCHW 4-D + `[N, H_out, W_out, 2]` grid | ✓ | ✓ via `GridSampleBackwardPlan` | |
+| `AffineGridPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | `[N, 2, 3]` theta → `[N, H, W, 2]` grid | ✓ | N/A | Pairs with `GridSample`. |
 | `PixelShufflePlan<T>` | Bespoke | FP-family | NCHW 4-D | ✓ | N/A (use `PixelUnshufflePlan`) | Memory-bound; FP-family supported. |
 | `PixelUnshufflePlan<T>` | Bespoke | FP-family | NCHW 4-D | ✓ | N/A (use `PixelShufflePlan`) | The two are exact inverses. |
-| `RoiAlignPlan<T>` | Bespoke | `{f32, f64}` | NCHW + `[N_rois, 5]` rois | ✓ | ✓ via `RoiAlignBackwardPlan` | |
-| `RoiPoolPlan<T>` | Bespoke | `{f32, f64}` | NCHW + `[N_rois, 5]` rois | ✓ | ✓ via `RoiPoolBackwardPlan` | |
-| `NmsPlan<T>` | Bespoke | `{f32, f64}` | `[N, 4]` boxes + `[N]` scores | ✓ | N/A | Non-max suppression. |
+| `RoiAlignPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | NCHW + `[N_rois, 5]` rois | ✓ | ✓ via `RoiAlignBackwardPlan` | |
+| `RoiPoolPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | NCHW + `[N_rois, 5]` rois | ✓ | ✓ via `RoiPoolBackwardPlan` | |
+| `NmsPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | `[N, 4]` boxes + `[N]` scores | ✓ | N/A | Non-max suppression. |
 
 ---
 
