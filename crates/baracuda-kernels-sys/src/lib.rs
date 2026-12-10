@@ -58118,6 +58118,25 @@ unsafe extern "C" {
         clear: i32,
         stream: *mut c_void,
     ) -> i32;
+    /// As `index_bounds_i32`, but `flag` is **two** `uint32` words: the count, then the bitwise
+    /// NOT of the smallest out-of-range position (0 when there is none).
+    pub fn baracuda_kernels_index_bounds_first_i32_run(
+        n: i64,
+        bound: i64,
+        index: *const c_void,
+        flag: *mut c_void,
+        clear: i32,
+        stream: *mut c_void,
+    ) -> i32;
+    /// As `index_bounds_first_i32`, for an i64 index buffer.
+    pub fn baracuda_kernels_index_bounds_first_i64_run(
+        n: i64,
+        bound: i64,
+        index: *const c_void,
+        flag: *mut c_void,
+        clear: i32,
+        stream: *mut c_void,
+    ) -> i32;
 
     // ---------- one_hot (FW) ----------
 

@@ -55,9 +55,93 @@ fn enqueue<I: IndexElement + Copy>(
 fn count(stream: &Stream, flag: &DeviceBuffer<u32>) -> u32 {
     match IndexBoundsPlan::check(stream, flag) {
         Ok(()) => 0,
-        Err(Error::IndexOutOfRange { count }) => count,
+        Err(Error::IndexOutOfRange { count, first: None }) => count,
         Err(e) => panic!("unexpected error {e:?}"),
     }
+}
+
+/// Enqueue one locating check of `idx` onto the two-word `flag`, then read `(count, first)`.
+fn locate<I: IndexElement + Copy>(
+    ctx: &Context,
+    stream: &Stream,
+    flag: &mut DeviceBuffer<u32>,
+    bound: i64,
+    idx: &[I],
+    clear: bool,
+) -> (u32, Option<u64>) {
+    let didx = DeviceBuffer::from_slice(ctx, idx).unwrap();
+    let n = idx.len() as i32;
+    IndexBoundsPlan::new(bound)
+        .unwrap()
+        .run_locating(
+            stream,
+            flag,
+            IndexBoundsArgs::<I> {
+                index: TensorRef::new(didx.as_slice(), [n], contiguous_stride([n])).unwrap(),
+                clear,
+            },
+        )
+        .expect("run_locating");
+    match IndexBoundsPlan::check_located(stream, flag) {
+        Ok(()) => (0, None),
+        Err(Error::IndexOutOfRange { count, first }) => (count, first),
+        Err(e) => panic!("unexpected error {e:?}"),
+    }
+}
+
+/// ROADMAP E4c: the first out-of-range position is named, including position 0, and `clear`
+/// resets it.
+#[test]
+fn locating_names_the_first_position() {
+    let (ctx, stream) = setup();
+    let mut flag = DeviceBuffer::from_slice(&ctx, &[7u32, 7]).unwrap();
+    let f = &mut flag;
+    assert_eq!(
+        locate(&ctx, &stream, f, 5, &[0i32, 4, -1, 2, 5], true),
+        (2, Some(2))
+    );
+    assert_eq!(
+        locate(&ctx, &stream, f, 5, &[5i32, 0, 9], true),
+        (2, Some(0))
+    );
+    assert_eq!(locate(&ctx, &stream, f, 5, &[0i32, 1], true), (0, None));
+    assert_eq!(
+        locate(&ctx, &stream, f, 5, &[0i64, 1, (1i64 << 32) + 1], true),
+        (1, Some(2))
+    );
+    // accumulating keeps the smallest position of either buffer
+    assert_eq!(locate(&ctx, &stream, f, 5, &[0i32, 9], false), (2, Some(1)));
+    assert_eq!(
+        locate(&ctx, &stream, f, 5, &[0i32, 1, 2, 9], false),
+        (3, Some(1))
+    );
+}
+
+/// Past one grid stride, where many threads race and a later position may be written first.
+#[test]
+fn locating_finds_the_smallest_in_a_large_buffer() {
+    let (ctx, stream) = setup();
+    let mut flag = DeviceBuffer::from_slice(&ctx, &[0u32, 0]).unwrap();
+    let n = 2_000_000usize;
+    let mut idx = vec![0i32; n];
+    for k in (777_777..n).step_by(1009) {
+        idx[k] = -1;
+    }
+    let expect = (777_777..n).step_by(1009).count() as u32;
+    assert_eq!(
+        locate(&ctx, &stream, &mut flag, 100, &idx, true),
+        (expect, Some(777_777))
+    );
+}
+
+#[test]
+fn locating_needs_two_words() {
+    let (ctx, stream) = setup();
+    let flag = DeviceBuffer::from_slice(&ctx, &[0u32]).unwrap();
+    assert!(matches!(
+        IndexBoundsPlan::check_located(&stream, &flag),
+        Err(Error::BufferTooSmall { needed: 2, got: 1 })
+    ));
 }
 
 #[test]
