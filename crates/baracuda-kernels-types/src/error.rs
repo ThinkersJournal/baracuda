@@ -44,10 +44,17 @@ pub enum Error {
     /// An index tensor held `count` values outside `[0, bound)`, found by the
     /// device-side bounds check (`IndexBoundsPlan`). torch raises on such an index;
     /// the indexing kernels themselves skip it.
-    #[error("baracuda-kernels: {count} index value(s) out of range")]
+    #[error(
+        "baracuda-kernels: {count} index value(s) out of range{at}",
+        at = first_position_detail(.first)
+    )]
     IndexOutOfRange {
         /// Number of out-of-range index values the check counted.
         count: u32,
+        /// Flat row-major position, in the index buffer, of the first out-of-range value.
+        /// `None` when the check that raised only counted (`IndexBoundsPlan::check`);
+        /// `IndexBoundsPlan::check_located` fills it.
+        first: Option<u64>,
     },
 
     /// The provided workspace is too small for the selected plan or
@@ -100,6 +107,14 @@ impl Error {
         } else {
             Self::KernelInternal(status)
         }
+    }
+}
+
+/// The `, the first at position n` suffix of an `IndexOutOfRange` message, empty when unknown.
+fn first_position_detail(first: &Option<u64>) -> String {
+    match first {
+        Some(p) => format!(", the first at row-major position {p}"),
+        None => String::new(),
     }
 }
 
@@ -174,6 +189,16 @@ mod kernel_status_tests {
             "baracuda-cutlass: kernel internal error (status code 1000)"
         );
     }
+    #[test]
+    fn index_out_of_range_names_the_position_only_when_known() {
+        let at = |first| Error::IndexOutOfRange { count: 2, first }.to_string();
+        assert_eq!(
+            at(Some(7)),
+            "baracuda-kernels: 2 index value(s) out of range, the first at row-major position 7"
+        );
+        assert_eq!(at(None), "baracuda-kernels: 2 index value(s) out of range");
+    }
+
     #[test]
     fn status_3_maps_to_unsupported_naming_the_capture_remedy_and_others_stay_internal() {
         match Error::from_kernel_status(3) {
