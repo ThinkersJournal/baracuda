@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Batched QR factorization — `A_b = Q_b · R_b` per batch slot.
 //!
-//! Wraps **cuBLAS**'s `cublasSgeqrfBatched` / `DgeqrfBatched` (note:
+//! Wraps **cuBLAS**'s `cublas{S,D,C,Z}geqrfBatched` (note:
 //! despite belonging to the linalg family conceptually, batched-QR lives
 //! in cuBLAS, not cuSOLVER — cuSOLVER-Dn has no batched-geqrf entry
 //! point). Unlike the non-batched [`super::qr::QrPlan`] which materializes
@@ -13,8 +13,8 @@
 //! dense `Q` / `R` per batch slot can post-process via the non-batched
 //! plan in a follow-up sweep, or apply `ormqr` themselves.
 //!
-//! **Dtypes**: `f32` + `f64` only — cuBLAS's batched-geqrf API does
-//! not expose `f16` / `bf16`.
+//! **Dtypes**: `f32`, `f64`, `Complex64`, `Complex128`. cuBLAS's
+//! batched-geqrf API does not expose `f16` / `bf16`.
 //!
 //! **Storage convention**: column-major end-to-end, matching the
 //! non-batched neighbor.

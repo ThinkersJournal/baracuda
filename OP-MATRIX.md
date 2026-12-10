@@ -9,7 +9,7 @@ against the code at `origin/main` on 2026-10-25 (ROADMAP SA-37): the
 pool, and strided siblings. On 2026-12-10 the dtype cells of the Indexing,
 Segment and Sort tables (rows `Gather` to `MaskedFill`, all segment rows,
 `Msort`, `Unique`, `UniqueConsecutive`), the Image table (at `f7fdc537`) and the `Pad`, `Sdpa` backward and CTC
-notes were re-read from the source at `a1d0a653` On 2026-12-10, at `26e19d03`, a script compared the Backend and BW cells of the op tables with what each plan source calls (four batched QR / ormqr Backend cells were wrong and are fixed), and the numeric shape limits were compared with the source constants for the sort, top-k, sparsemax, FlashAttention, N-D FFT, int4 / binary GEMM, RoPE, SVD, least-squares, batched QR and `Triu` rows (both batched QR rows lacked `m ≥ n`) (read, not run). The other cells have **not** been re-audited for
+notes were re-read from the source at `a1d0a653` (read, not run). On 2026-12-10, at `26e19d03`, a script compared the Backend and BW cells of the op tables with what each plan source calls (four batched QR / ormqr Backend cells were wrong and are fixed), and the numeric shape limits were compared with the source constants for the sort, top-k, sparsemax, FlashAttention, N-D FFT, int4 / binary GEMM, RoPE, SVD, least-squares, batched QR and `Triu` rows (both batched QR rows lacked `m ≥ n`). The remaining shape cells were then compared with each plan's validation code or shape-limit docs; the Cholesky, QR, ormqr, batch / group / instance norm, N-D FFT, `EmbeddingBag` and quantize rows were corrected (read, not run). Other cells (notes, and dtype cells not listed above) have **not** been re-audited for
 alpha.78 onward, except that the Plans with no row at all are listed
 in the last section (SA-37 coverage pass, alpha.65). `baracuda-kernelgen` has since left this repo (it lives in
 `unpopped` / `unpopped-vocab`), so read its "Kernelgen audit" notes below as
@@ -39,7 +39,9 @@ Dtype shorthand:
 - FP-family = `{f32, f16, bf16, f64}` (the four standard FP types this crate
   consumes)
 - `s8`/`u8`/`s4`/`u4`/`Bin` — `IntElement` family
-- `Complex32`/`Complex64` — interleaved-real-imag complex floats
+- `Complex32`/`Complex64` — interleaved-real-imag complex floats (`f32` / `f64`
+  parts). These are the `baracuda-types` names; the Plan element types from
+  `unpopped-vocab` call the same two `Complex64` / `Complex128`.
 
 ## Dispatch / vendor-exclusion
 
@@ -146,9 +148,9 @@ measurement; the on-device bench gate (v1) and the Fuel `dispatch_record` feed
 |----|---------|--------|-----------------|----|----|-------|
 | `RMSNormPlan<T, N>` | Bespoke | FP-family | rank ≤ 8 | ✓ | ✓ via `RMSNormBackwardPlan` | Optional per-feature `γ`. Deterministic affine BW via warp-shuffle (no atomicAdd). Welford for non-f32. **Kernelgen audit 2026-07-03 (f32 FW, last-axis contig, sm_89): generated rowreduce TIES the SMEM fast path at the DRAM ceiling (1.00–1.01×) and wins 3,828–4,339× on rows >47 KB (bespoke legacy fallback is O(k²) per cell), with ~20× tighter numerics there. Dispatch-table route for those cells: Generated.** |
 | `LayerNormPlan<T, N>` | Bespoke | FP-family | rank ≤ 8 | ✓ | ✓ via `LayerNormBackwardPlan` | Optional per-feature `γ`, `β`. Deterministic affine BW via warp-shuffle. **Kernelgen audit 2026-07-03 (f32 FW, last-axis contig, sm_89): generated TIES the SMEM path (1.00–1.02×), wins 8,492× on rows >47 KB. Dispatch-table route for those cells: Generated.** |
-| `BatchNormPlan<T, N>` | Bespoke | FP-family | rank ≤ 8 | ✓ | ✓ via `BatchNormBackwardPlan` | Train + eval mode; tracks running mean / var. |
-| `GroupNormPlan<T, N>` | Bespoke | FP-family | rank ≤ 8 | ✓ | ✓ via `GroupNormBackwardPlan` | Per-group statistics. |
-| `InstanceNormPlan<T, N>` | Bespoke | FP-family | rank ≤ 8 | ✓ | ✓ via `InstanceNormBackwardPlan` | Per-sample, per-channel statistics. |
+| `BatchNormPlan<T, N>` | Bespoke | FP-family | 2 ≤ rank ≤ 8 | ✓ | ✓ via `BatchNormBackwardPlan` | Train + eval mode; tracks running mean / var. |
+| `GroupNormPlan<T, N>` | Bespoke | FP-family | 2 ≤ rank ≤ 8 | ✓ | ✓ via `GroupNormBackwardPlan` | Per-group statistics. |
+| `InstanceNormPlan<T, N>` | Bespoke | FP-family | 2 ≤ rank ≤ 8 | ✓ | ✓ via `InstanceNormBackwardPlan` | Per-sample, per-channel statistics. |
 
 ---
 
@@ -212,13 +214,13 @@ cuSOLVER-backed; cuSOLVER's dense API does not expose f16/bf16 for these ops.
 
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
-| `CholeskyPlan<T>` | Cusolver | `{f32, f64}` | 2-D, SPD | ✓ | N/A | |
+| `CholeskyPlan<T>` | Cusolver | `{f32, f64}` | `[batch, N, N]`, SPD | ✓ | N/A | |
 | `LuPlan<T>` | Cusolver | `{f32, f64}` | 2-D | ✓ | N/A | Returns L, U, pivot. |
-| `QrPlan<T>` | Cusolver | `{f32, f64}` | 2-D | ✓ | N/A | Returns A (R packed in upper) + tau. |
+| `QrPlan<T>` | Cusolver | `{f32, f64}` | 2-D, `m ≥ n` | ✓ | N/A | Returns A (R packed in upper) + tau. |
 | `BatchedQrPlan<T>` | Cublas | `{f32, f64, Complex32, Complex64}` | uniform batch, `m ≥ n` | ✓ | N/A | All 4 fp dtypes (real + complex). |
 | `BatchedQrMaterializePlan<T>` | Bespoke | `{f32, f64}` | 2-D batched, `m ≥ n` | ✓ | N/A | Materializes explicit Q from packed tau output. |
-| `BatchedOrmqrPlan<T>` | Bespoke | `{f32, f64, Complex32, Complex64}` | reflector-by-reflector | ✓ | N/A | `Q^T · C` / `Q · C` family. Side ∈ `{Left, Right}`, Op ∈ `{NoTrans, Trans, ConjTrans}`. |
-| `BatchedOrmqrWyPlan<T>` | Bespoke + Cublas | `{f32, f64, Complex32, Complex64}` | WY-blocked, `WY_NB` = block size | ✓ | N/A | WY-blocked variant for cache locality. Phase 26 added Complex32/64 via bespoke WY-block kernels + cuBLAS C/Z gemmStridedBatched. |
+| `BatchedOrmqrPlan<T>` | Bespoke | `{f32, f64, Complex32, Complex64}` | reflector-by-reflector; Left: `K ≤ M`, Right: `K = N` | ✓ | N/A | `Q^T · C` / `Q · C` family. Side ∈ `{Left, Right}`, Op ∈ `{NoTrans, Trans, ConjTrans}`. |
+| `BatchedOrmqrWyPlan<T>` | Bespoke + Cublas | `{f32, f64, Complex32, Complex64}` | WY-blocked, `WY_NB` = block size; `K ≤ M` | ✓ | N/A | WY-blocked variant for cache locality. Phase 26 added Complex32/64 via bespoke WY-block kernels + cuBLAS C/Z gemmStridedBatched. |
 | `SvdPlan<T>` | Cusolver | `{f32, f64}` | 2-D, `m ≥ n` | ✓ | N/A | `cusolverDnSgesvd` / `Dgesvd`. |
 | `BatchedSvdPlan<T>` | Cusolver | `{f32, f64}` | square `[N, N]` per slot | ✓ | N/A | Batched-Jacobi-SVD; cuSOLVER requires square matrices. |
 | `BatchedSvdaPlan<T>` | Cusolver | `{f32, f64}` | strided batched | ✓ | N/A | `gesvdaStridedBatched`. Supports approximate / truncated SVD via `rank` cap. |
@@ -239,9 +241,9 @@ cuFFT-backed. f32 + f64 only (cuFFT's main API does not expose f16 / bf16).
 | `FftPlan<T>` | Cufft | `{Complex32, Complex64}` | 1-D | ✓ | N/A | C2C 1-D forward FFT. |
 | `RfftPlan<T>` | Cufft | `{f32, f64}` | 1-D | ✓ | N/A (paired with `IrfftPlan`) | R2C 1-D. |
 | `IrfftPlan<T>` | Cufft | `{f32, f64}` | 1-D | ✓ | N/A (paired with `RfftPlan`) | C2R 1-D. |
-| `FftNdPlan<T>` | Cufft | `{Complex32, Complex64}` | rank ≤ `MAX_RANK = 4` | ✓ | N/A | C2C N-D. |
-| `RfftNdPlan<T>` | Cufft | `{f32, f64}` | rank ≤ 4 | ✓ | N/A | R2C N-D. |
-| `IrfftNdPlan<T>` | Cufft | `{f32, f64}` | rank ≤ 4 | ✓ | N/A | C2R N-D. |
+| `FftNdPlan<T>` | Cufft | `{Complex32, Complex64}` | rank 1–3 | ✓ | N/A | C2C N-D. |
+| `RfftNdPlan<T>` | Cufft | `{f32, f64}` | rank 1–3 | ✓ | N/A | R2C N-D. |
+| `IrfftNdPlan<T>` | Cufft | `{f32, f64}` | rank 1–3 | ✓ | N/A | C2R N-D. |
 | `FftShiftPlan<T>` | Bespoke | `{f32, f64, Complex32, Complex64}` | 1-D | ✓ | N/A | Pure index permutation. |
 | `FftShiftNdPlan<T, N>` | Bespoke | `{f32, f64, Complex32, Complex64}` | rank ≤ `FFTSHIFT_ND_MAX_RANK = 8`, num_shift_axes ≤ `FFTSHIFT_ND_MAX_SHIFT_AXES = 4` | ✓ | N/A | |
 
@@ -323,7 +325,7 @@ As of Phase 11.3, all BW dtypes are wired (bf16 / f16 route through
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
 | `EmbeddingPlan<T, I>` | Bespoke | FW + BW: FP-family | `[N, embedding_dim]` weight; `I ∈ {i32, i64}` | ✓ | ✓ via `EmbeddingBackwardPlan` | Optional `padding_idx` skip. BW atomicAdd (non-deterministic). |
-| `EmbeddingBagPlan<T, I>` | Bespoke | FW + BW: FP-family | `[N, dim]` weight, `[bag_size]` offsets; `I ∈ {i32, i64}` | ✓ | ✓ via `EmbeddingBagBackwardPlan` | Modes: `{Sum, Mean, Max}`. Phase 25 added Max mode (FW dual-emits `out_index` for BW; tie-break = first-occurrence, divergence from PyTorch which chooses last). |
+| `EmbeddingBagPlan<T, I>` | Bespoke | FW + BW: FP-family | `[V, D]` weight, `[total_indices]` indices, `[num_bags]` offsets; `I ∈ {i32, i64}` | ✓ | ✓ via `EmbeddingBagBackwardPlan` | Modes: `{Sum, Mean, Max}`. Phase 25 added Max mode (FW dual-emits `out_index` for BW; tie-break = first-occurrence, divergence from PyTorch which chooses last). |
 
 ---
 
@@ -357,17 +359,17 @@ scaling for `dequantize_*`.
 
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
-| `QuantizePerTensorPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | rank ≤ 8 | ✓ | ✓ via `QuantizePerTensorBackwardPlan` | Single global scale + zero-point. |
-| `DequantizePerTensorPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | rank ≤ 8 | ✓ | ✓ via `DequantizePerTensorBackwardPlan` | |
-| `QuantizePerChannelPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | per-channel along one axis | ✓ | ✓ via `QuantizePerChannelBackwardPlan` | |
-| `DequantizePerChannelPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | per-channel | ✓ | ✓ via `DequantizePerChannelBackwardPlan` | |
-| `QuantizePerTokenPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | per-token rows | ✓ | ✓ via `QuantizePerTokenBackwardPlan` | LLM W8A8 activation quant. |
-| `DequantizePerTokenPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | per-token | ✓ | ✓ via `DequantizePerTokenBackwardPlan` | |
-| `QuantizePerGroupPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | per-group along axis | ✓ | ✓ via `QuantizePerGroupBackwardPlan` | INT4 GPTQ-style. |
-| `DequantizePerGroupPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | per-group | ✓ | ✓ via `DequantizePerGroupBackwardPlan` | |
-| `FakeQuantizePlan<TIn>` | Bespoke | FP-family | rank ≤ 8 | ✓ | ✓ via `FakeQuantizeBackwardPlan` | Quant-then-dequant in FP (no int storage). STE BW. |
-| `DynamicRangeQuantizePlan<TIn, TOut>` | Bespoke | `TIn ∈ {f32, f64}`, `TOut = S8` | rank ≤ 8 | ✓ | N/A | One-shot min/max-driven dynamic-range W8 quant. |
-| `QuantizedLinearPlan<TIn, TWQ>` | Bespoke | `TIn ∈ {f32, f64}`, `TWQ = S8` | matmul shape | ✓ | N/A | Composing quant op — fused dequant + matmul. |
+| `QuantizePerTensorPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | flat `[numel]` | ✓ | ✓ via `QuantizePerTensorBackwardPlan` | Single global scale + zero-point. |
+| `DequantizePerTensorPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | flat `[numel]` | ✓ | ✓ via `DequantizePerTensorBackwardPlan` | |
+| `QuantizePerChannelPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | rank 1–4 (padded to 4-D), per-channel along one axis | ✓ | ✓ via `QuantizePerChannelBackwardPlan` | |
+| `DequantizePerChannelPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | 4-D, per-channel along one axis | ✓ | ✓ via `DequantizePerChannelBackwardPlan` | |
+| `QuantizePerTokenPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | `[N, D]`, per-token rows | ✓ | ✓ via `QuantizePerTokenBackwardPlan` | LLM W8A8 activation quant. |
+| `DequantizePerTokenPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | `[N, D]`, per-token rows | ✓ | ✓ via `DequantizePerTokenBackwardPlan` | |
+| `QuantizePerGroupPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | `[outer, axis]`, `axis % group_size == 0` | ✓ | ✓ via `QuantizePerGroupBackwardPlan` | INT4 GPTQ-style. |
+| `DequantizePerGroupPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | `[outer, axis]`, `axis % group_size == 0` | ✓ | ✓ via `DequantizePerGroupBackwardPlan` | |
+| `FakeQuantizePlan<TIn>` | Bespoke | FP-family | flat `[numel]` | ✓ | ✓ via `FakeQuantizeBackwardPlan` | Quant-then-dequant in FP (no int storage). STE BW. |
+| `DynamicRangeQuantizePlan<TIn, TOut>` | Bespoke | `TIn ∈ {f32, f64}`, `TOut = S8` | `[N, D]`, `N ≤ 65535` | ✓ | N/A | One-shot min/max-driven dynamic-range W8 quant. |
+| `QuantizedLinearPlan<TIn, TWQ>` | Bespoke | `TIn ∈ {f32, f64}`, `TWQ = S8` | `[M, K]` × `[C_out, K]`, `M ≤ 65535` | ✓ | N/A | Composing quant op — fused dequant + matmul. |
 | `GgufDequantizePlan` | Bespoke (vendored llama.cpp) | block → `f32` (`f16` for Q8K) | per-block-format size | ✓ | N/A | Block formats: `{Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2K, Q3K, Q4K, Q5K, Q6K, Q8K}`. Q8K is dequant-only (no MMVQ). |
 | `GgufMmvqPlan` | Bespoke (Q8_K is bespoke baracuda; rest vendored llama.cpp) | activation: `{f32, f16, bf16}`; weights: GGUF block | matrix-vector | ✓ | N/A | Fused dequant + matrix-vector multiply. **All 11 block formats wired** as of Phase 11.4 (Q8_K added bespoke; no llama.cpp upstream). Phase 14.5 added activation-strided sibling FFI. Phase 18 added f16 / bf16 activations across all 11 block formats × contig + strided (44 new FFI symbols). |
 | `GgufMmvqBatchedPlan` | Bespoke (Phase 20) | activation: `{f32, f16, bf16}`; weights: GGUF block; top-k routing | MoE × N-experts | ✓ | N/A | Phase 20 — batched MMVQ × N-experts. 36 FFI symbols (11 block formats × 3 act dtypes + 3 pure-FP). Template-bool `if constexpr` for atomic-vs-store dispatch on top_k. Phase 22 added debug-build assertion `ncols ≥ 64`. |

@@ -18,10 +18,8 @@
 //! - `op ∈ {N, T, C}`. `T` is real-only (plain transpose); `C` is
 //!   the conjugate-transpose variant for complex dtypes. Complex +
 //!   `op = T` is rejected as mathematically unusual for Householder.
-//! - `dtype ∈ {f32, f64, Complex64, Complex128}`. The real dtypes match
-//!   [`super::qr_batched`] coverage; the complex dtypes accept inputs
-//!   produced by non-batched `cusolverDn{C,Z}geqrf` looped per slot
-//!   (Milestone 6.14's `BatchedQrPlan` does not yet ship complex).
+//! - `dtype ∈ {f32, f64, Complex64, Complex128}`, the same set as
+//!   [`super::qr_batched`].
 //!
 //! **Workspace**: zero — the per-reflector projection coefficient
 //! vector (length N for Side = Left, M for Side = Right) lives in
@@ -111,9 +109,8 @@ pub struct BatchedOrmqrDescriptor {
 /// Args bundle for a batched-`ormqr` / `unmqr` launch.
 ///
 /// `a_packed` and `tau` are the *unmodified* outputs of
-/// [`super::qr_batched::BatchedQrPlan::run`] (for real dtypes) or of
-/// per-slot `cusolverDn{C,Z}geqrf` (for complex dtypes); `c` is the
-/// right-hand side stack, **overwritten in place** with the result.
+/// [`super::qr_batched::BatchedQrPlan::run`]; `c` is the right-hand
+/// side stack, **overwritten in place** with the result.
 ///
 /// Shape semantics depend on Side:
 /// - Side = Left: `a_packed: [batch, M, K]`, `tau: [batch, K]`.
