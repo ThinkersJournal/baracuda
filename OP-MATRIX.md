@@ -3,10 +3,13 @@
 Baseline generated for **baracuda-kernels** on **RTX 4070 (sm_89)**; the body
 has since been re-annotated with the **baracuda-kernelgen op-matrix audit**
 (rounds through **2026-07-03**). The workspace was at **0.1.0-alpha.28**
-(2026-10-25; the workspace is now at 0.1.0-alpha.263). The body reflects the alpha.77 line, with these items re-checked
+(2026-10-25; the workspace is now at 0.1.0-alpha.264). The body reflects the alpha.77 line, with these items re-checked
 against the code at `origin/main` on 2026-10-25 (ROADMAP SA-37): the
 `RepeatPlan` / `InterpolatePlan` dtypes, the `ArgsortPlan` row length, adaptive
-pool, and strided siblings. The other rows have **not** been re-audited for
+pool, and strided siblings. On 2026-12-10 the dtype cells of the Indexing,
+Segment and Sort tables (rows `Gather` to `MaskedFill`, all segment rows,
+`Msort`, `Unique`, `UniqueConsecutive`), the Image table (at `f7fdc537`) and the `Pad`, `Sdpa` backward and CTC
+notes were re-read from the source at `a1d0a653` (read, not run). The other rows have **not** been re-audited for
 alpha.78 onward, except that the Plans with no row at all are listed
 in the last section (SA-37 coverage pass, alpha.65). `baracuda-kernelgen` has since left this repo (it lives in
 `unpopped` / `unpopped-vocab`), so read its "Kernelgen audit" notes below as
@@ -82,8 +85,7 @@ measurement; the on-device bench gate (v1) and the Fuel `dispatch_record` feed
 | `WherePlan<T, N>` | Bespoke | FP-family (cond: `Bool`) | broadcast-compatible | ✓ | ✓ via `WhereBackwardPlan` | `y = cond ? x : y_alt`. |
 | `CastPlan<TIn, TOut>` | Bespoke | full FP-family × `{i32, i64}` cross product | rank N | ✓ | N/A | 36-cell cross product; no Bool input/output. F32 accumulator for FP→FP. |
 | `CastSubBytePlan<TIn, TOut>` | Bespoke | sub-byte endpoints: `Bool`, `Fp8E4M3`, `Fp8E5M2`, `S4`, `U4` ↔ FP / int peers | rank N | ✓ | N/A | Phase 13.3 sibling to `CastPlan` (relaxed trait bound `T: DeviceRepr + Copy` since S4/U4/Fp8 don't impl `Element`). 34 FFI symbols. Uses `__nv_cvt_fp8_to_halfraw` / `__nv_cvt_float_to_fp8`. S4/U4 pack+unpack both directions. |
-| `AffinePlan<T, N>` | Bespoke | `{f32, f64, i32, i64, u8, f16, bf16}` | rank N | ✓ | N/A | `y = mul * x + add`. Phase 11.x core; Phase 14.1 added strided FFI sibling (canonical-contig fast-path → existing contig FFI; non-canonical → strided). |
-| `AffinePlan<T>` | Bespoke | `{f32, f64, f16, bf16, i32, i64}` | rank-1 contig | ✓ | N/A | Fused `y = a·x + b` with scalar `a, b`. Contig only. |
+| `AffinePlan<T>` | Bespoke | `{f32, f64, f16, bf16, i32, i64}` | rank-1, contiguous or strided | ✓ | N/A | `y = a·x + b` with scalar `a, b`. Contiguous views take the contig FFI; others take the strided one (Phase 14.1). |
 | `PReluPlan<T, N>` | Bespoke | FP-family | rank N, per-channel `α` | ✓ | ✓ via `PReluBackwardPlan` | Parametric ReLU with per-channel slope. |
 | `GatedActivationPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `GatedActivationBackwardPlan` | Kinds: `{SwiGlu, Glu, ReGlu, GeGlu}`. Input is `[..., 2D]` halved along last axis. |
 
@@ -96,7 +98,7 @@ measurement; the on-device bench gate (v1) and the Fuel `dispatch_record` feed
 | `FlipPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `FlipBackwardPlan` | BW is involution (reuses FW kernel with same flip axes). |
 | `RollPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `RollBackwardPlan` | BW reuses FW kernel with negated shifts. |
 | `PermutePlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `PermuteBackwardPlan` | BW reuses FW kernel with inverse permutation. |
-| `PadPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `PadBackwardPlan` (all four modes; Reflect needs pad <= extent - 1) | Modes: `{Constant, Reflect, Replicate, Circular}` (Reflect/Replicate/Circular = f16 ∪ f32 ∪ f64 only — bf16 deferred). BW only for Constant (slice operation). |
+| `PadPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `PadBackwardPlan` (all four modes; Reflect needs pad <= extent - 1) | Modes: `{Constant, Reflect, Replicate, Circular}` in all four FP-family dtypes. |
 | `RepeatPlan<T, N>` | Bespoke | `{f32, f64, f16, bf16}` | rank N | ✓ | ✓ via `RepeatBackwardPlan` | f16/f64 added in Phase 3.5 fanout; bf16 dispatches to `baracuda_kernels_repeat_bf16_run` (`repeat.rs:229`). |
 | `ConcatPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `ConcatBackwardPlan` | Multi-input concat along one axis. |
 | `FillPlan<T>` | Bespoke | `{f32, f64, f16, bf16, i32, i64}` | numel ≥ 0 | ✓ | N/A | Scalar fill. No Bool. |
@@ -177,7 +179,7 @@ support `{None, Mean, Sum}` reduction. CtcLossCudnnPlan is the exception
 | `MultilabelMarginLossPlan<T>` | Bespoke | FP-family | rank-2 | ✓ | ✓ | |
 | `MultilabelSoftMarginLossPlan<T>` | Bespoke | FP-family | rank-2 | ✓ | ✓ | |
 | `TripletMarginLossPlan<T>` | Bespoke | FP-family | rank-2 triplets | ✓ | ✓ | |
-| `CtcLossPlan<T>` | Bespoke | FP-family | variable-length DP | ✓ | ✓ | FW validated; BW γ-accumulation correctness bug FIXED 2026-05-16 (correct `1/P` factor = `+fw_loss` in `baracuda_ctc.cuh`; verified 2026-08-27 by reading the gradient math, not the fix comment). Guarded on-device by the `Σ_c grad = 0` invariant (`ctc_bw_*_pytorch_invariant`, `#[ignore]`/gpu-test). The stronger value-level finite-difference helper is retained but **dormant** (`_ctc_bw_*_finite_difference_helper`, not a `#[test]`) — a convention adjustment (`∂L/∂log_probs = −γ` vs the emitted `exp(log_probs)−γ`) is needed to promote it to a live guard. |
+| `CtcLossPlan<T>` | Bespoke | FP-family | variable-length DP | ✓ | ✓ | FW validated; BW γ-accumulation correctness bug FIXED 2026-05-16 (correct `1/P` factor = `+fw_loss` in `baracuda_ctc.cuh`; verified 2026-08-27 by reading the gradient math, not the fix comment). Guarded on-device by the `Σ_c grad = 0` invariant (`ctc_bw_*_pytorch_invariant`) and by value-level finite-difference checks (`ctc_bw_{f32,f64}_finite_difference`), both behind the `device-tests` feature. |
 | `CtcLossCudnnPlan<T>` | Cudnn | `{f32, f64}` | variable-length | ✓ | ✓ | Phase 7 sibling; Fuel's autotuner races against bespoke. Gated by `cudnn` feature. |
 
 ---
@@ -195,7 +197,7 @@ support `{None, Mean, Sum}` reduction. CtcLossCudnnPlan is the exception
 
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
-| `SdpaPlan<T>` | Bespoke | FP-family | `[B, H, S, D]` | ✓ | ✓ via `SdpaBackwardPlan` | Reference (non-flash) scaled-dot-product attention. **NaN rule (0.1.0-alpha.198): a NaN or +inf score makes its row NaN (was zeros); a fully masked row (all -inf) stays zeros with lse -inf; a NaN value at a zero weight (masked out) is unspecified (currently ignored by these tile kernels, not guaranteed). The sm89 flash kernels and flash_decoding follow in separate PRs.** Phase 14.4 added strided FFI sibling. **SDPA BW + GQA broadcast (`stride_k[head_axis] == 0`) is `Error::Unsupported`** — would need atomicAdd for dK/dV accumulation. SDPA FW accepts it normally. |
+| `SdpaPlan<T>` | Bespoke | FP-family | `[B, H, S, D]` | ✓ | ✓ via `SdpaBackwardPlan` | Reference (non-flash) scaled-dot-product attention. **NaN rule (0.1.0-alpha.198): a NaN or +inf score makes its row NaN (was zeros); a fully masked row (all -inf) stays zeros with lse -inf; a NaN value at a zero weight (masked out) is unspecified (currently ignored by these tile kernels, not guaranteed). The sm89 flash kernels and flash_decoding follow in separate PRs.** Phase 14.4 added strided FFI sibling. FW and BW accept GQA broadcast (zero head-axis stride on K or V); in BW `dK`/`dV` then accumulate with atomicAdd (non-deterministic order) and the caller must pre-zero them (Phase 17.2). |
 | `FlashSdpaPlan<T>` | Bespoke (sm_80) | FP-family | `head_dim ≤ FLASH_SDPA_MAX_D = 128` (Phase 60 expands to `{160, 224, 512}` via FA2 backend) | ✓ | ✓ via `FlashSdpaBackwardPlan` | Tile-streamed online softmax. Paged variant shipped in Phase 46/66 as `BatchPagedDecodePlan` / `BatchPagedPrefillPlan` (FlashInfer, `flashinfer` feature). **NaN rule (0.1.0-alpha.198): a NaN or +inf score makes its row NaN (was zeros); a fully masked row (all -inf) stays zeros with lse -inf; a NaN value at a zero weight (masked out) is unspecified (currently ignored by these tile kernels, not guaranteed). The sm89 flash kernels and flash_decoding follow in separate PRs.** |
 | `FlashSdpaSm89Plan<T>` | Bespoke (sm_89) | `{f16, bf16}` only | `head_dim ≤ 128` | ✓ | N/A | Phase 10.3 — Ada Lovelace variant with `cp.async` double-buffered K/V loads. Gated by `sm89` feature. Phase 17.1 added strided FW sibling. |
 | `RopePlan<T>` | Bespoke | FP-family | `head_dim` must be even | ✓ | ✓ via `RopeBackwardPlan` | Rotary positional encoding (Llama / Mistral / Gemma). Default base 10000.0. Phase 14.4 added strided FFI sibling — head_dim axis must remain stride=1 (RoPE rotates adjacent pairs); enforced at plan layer. |
@@ -295,17 +297,18 @@ below and the "shipped" reconciliation list further down.
 
 Index dtype: `i32` (default) and `i64` (Phase 11.5 — opt-in via the
 `IndexElement` sealed trait; default `I = i32` preserves source-compat).
-Out-of-bounds + negative indices are silently skipped (no PyTorch-style
-wrap-around). BWs use `atomicAdd`. As of Phase 11.3, bf16 / f16 indexing
+Out-of-bounds + negative indices are silently skipped by `run` (no PyTorch-style
+wrap-around); `run_checked` on the IndexSelect, Gather, Scatter, ScatterAdd,
+IndexAdd, IndexSelectBackward and GatherBackward plans reports them as an error. BWs use `atomicAdd`. As of Phase 11.3, bf16 / f16 indexing
 & segment BW route through `atomicAdd_via_cas` (deterministic, available
 on every supported arch); `{f32, f64}` continue to use native atomicAdd.
 
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
-| `GatherPlan<T, N>` | Bespoke | FW: `{f32, f64, i32}` | rank ≤ 8 | ✓ | ✓ via `GatherBackwardPlan` (`{f32, f64}` only) | BW non-deterministic (atomicAdd). |
-| `ScatterAddPlan<T, N>` | Bespoke | `{f32, f64}` | rank ≤ 8 | ✓ | N/A (this **is** the scatter BW for gather) | atomicAdd → non-deterministic. |
-| `IndexSelectPlan<T, N>` | Bespoke | FW: `{f32, f64, i32}` | rank ≤ 8 | ✓ | ✓ via `IndexSelectBackwardPlan` (`{f32, f64}` only) | BW uses atomicAdd. |
-| `MaskedFillPlan<T, N>` | Bespoke | `{f32, f64, i32, Bool}` | rank ≤ 8 | ✓ | ✓ via `MaskedFillBackwardPlan` (same dtypes) | |
+| `GatherPlan<T, N>` | Bespoke | FW: `{f32, f64, f16, bf16, i32}` | rank ≤ 8 | ✓ | ✓ via `GatherBackwardPlan` (`{f32, f64, f16, bf16}`) | BW non-deterministic (atomicAdd). |
+| `ScatterAddPlan<T, N>` | Bespoke | `{f32, f64, f16, bf16}` | rank ≤ 8 | ✓ | N/A (this **is** the scatter BW for gather) | atomicAdd → non-deterministic. |
+| `IndexSelectPlan<T, N>` | Bespoke | FW: `{f32, f64, f16, bf16, i32}` | rank ≤ 8 | ✓ | ✓ via `IndexSelectBackwardPlan` (`{f32, f64, f16, bf16}`) | BW uses atomicAdd. |
+| `MaskedFillPlan<T, N>` | Bespoke | `{f32, f64, f16, bf16, i32, Bool}` | rank ≤ 8 | ✓ | ✓ via `MaskedFillBackwardPlan` (same dtypes) | |
 | `OneHotPlan<T, N>` | Bespoke | output: `{f32, f64, i32, Bool}` | rank ≤ 8 | ✓ | N/A | |
 | `NonzeroPlan<T, N>` | Bespoke | input: `{f32, f64, i32, Bool}` | rank ≤ 8 | ✓ | N/A | Atomic-counter index emission; non-deterministic across launches. |
 
@@ -326,23 +329,23 @@ As of Phase 11.3, all BW dtypes are wired (bf16 / f16 route through
 
 ## OpCategory: Segment / Scatter-Reduce
 
-All segment plans share dtype scope `{f32, f64}` (atomicAdd /
-atomicMax-via-CAS / atomicMin-via-CAS restricted to native-FP-atomic types).
+All segment plans, forward and backward, take `{f32, f64, f16, bf16}` (halves
+accumulate in `f32` in the forward kernels); segment ids are `i32`.
 Sorted variants are deterministic (single thread per output cell, in-order
 sweep); unsorted variants are non-deterministic (atomic accumulation order).
 
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
-| `SegmentSumPlan<T>` | Bespoke | `{f32, f64}` | rank-2 `[N, D]` | ✓ | ✓ via `SegmentSumBackwardPlan` | Sorted. |
-| `SegmentMeanPlan<T>` | Bespoke | `{f32, f64}` | rank-2 | ✓ | ✓ via `SegmentMeanBackwardPlan` | Sorted. Workspace = `num_segments * sizeof(i32)` for counts. |
-| `SegmentMaxPlan<T>` | Bespoke | `{f32, f64}` | rank-2 | ✓ | ✓ via `SegmentMaxBackwardPlan` | Phase 25 — BW recomputes argmax to preserve FW source-compat. |
-| `SegmentMinPlan<T>` | Bespoke | `{f32, f64}` | rank-2 | ✓ | ✓ via `SegmentMinBackwardPlan` | Phase 25 — BW recomputes argmin. |
-| `SegmentProdPlan<T>` | Bespoke | `{f32, f64}` | rank-2 | ✓ | ✓ via `SegmentProdBackwardPlan` | Phase 25 — numerically stable `prod / x_n` BW. |
-| `UnsortedSegmentSumPlan<T>` | Bespoke | `{f32, f64}` | rank-2 | ✓ | ✓ via `UnsortedSegmentSumBackwardPlan` | atomicAdd. Non-deterministic FW; deterministic BW (pure gather). |
-| `UnsortedSegmentMeanPlan<T>` | Bespoke | `{f32, f64}` | rank-2 | ✓ | ✓ via `UnsortedSegmentMeanBackwardPlan` | atomicAdd. |
-| `UnsortedSegmentMaxPlan<T>` | Bespoke | `{f32, f64}` | rank-2 | ✓ | ✓ via `UnsortedSegmentMaxBackwardPlan` | Phase 25 — atomicMax-via-CAS FW; BW-recompute argmax. |
-| `UnsortedSegmentMinPlan<T>` | Bespoke | `{f32, f64}` | rank-2 | ✓ | ✓ via `UnsortedSegmentMinBackwardPlan` | Phase 25 — atomicMin-via-CAS FW; BW-recompute argmin. |
-| `UnsortedSegmentProdPlan<T>` | Bespoke | `{f32, f64}` | rank-2 | ✓ | ✓ via `UnsortedSegmentProdBackwardPlan` | Phase 25 — `atomicCAS`-retry mul (non-deterministic). |
+| `SegmentSumPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | rank-2 `[N, D]` | ✓ | ✓ via `SegmentSumBackwardPlan` | Sorted. |
+| `SegmentMeanPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | rank-2 | ✓ | ✓ via `SegmentMeanBackwardPlan` | Sorted. Workspace = `num_segments * sizeof(i32)` for counts. |
+| `SegmentMaxPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | rank-2 | ✓ | ✓ via `SegmentMaxBackwardPlan` | Phase 25 — BW recomputes argmax to preserve FW source-compat. |
+| `SegmentMinPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | rank-2 | ✓ | ✓ via `SegmentMinBackwardPlan` | Phase 25 — BW recomputes argmin. |
+| `SegmentProdPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | rank-2 | ✓ | ✓ via `SegmentProdBackwardPlan` | Phase 25 — numerically stable `prod / x_n` BW. |
+| `UnsortedSegmentSumPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | rank-2 | ✓ | ✓ via `UnsortedSegmentSumBackwardPlan` | atomicAdd. Non-deterministic FW; deterministic BW (pure gather). |
+| `UnsortedSegmentMeanPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | rank-2 | ✓ | ✓ via `UnsortedSegmentMeanBackwardPlan` | atomicAdd. |
+| `UnsortedSegmentMaxPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | rank-2 | ✓ | ✓ via `UnsortedSegmentMaxBackwardPlan` | Phase 25 — atomicMax-via-CAS FW; BW-recompute argmax. |
+| `UnsortedSegmentMinPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | rank-2 | ✓ | ✓ via `UnsortedSegmentMinBackwardPlan` | Phase 25 — atomicMin-via-CAS FW; BW-recompute argmin. |
+| `UnsortedSegmentProdPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | rank-2 | ✓ | ✓ via `UnsortedSegmentProdBackwardPlan` | Phase 25 — `atomicCAS`-retry mul (non-deterministic). |
 
 ---
 
@@ -387,11 +390,11 @@ Block-bitonic sort + topk: one block per row. `row_len ≤ SORT_MAX_ROW = 1024`,
 |----|---------|--------|-----------------|----|----|-------|
 | `SortPlan<T>` | Bespoke | FW: `{f32, f64, i32, i64}` | `row_len ≤ 1024` | ✓ | ✓ via `SortBackwardPlan` (`{f32, f64}` only) | Block-bitonic. |
 | `ArgsortPlan<T>` | Bespoke | FW: `{f32, f64, i32, i64}` | any `row_len`: `≤ 1024` block-bitonic (no workspace), `> 1024` multi-block CUB radix (needs a workspace) | ✓ | N/A | Returns sorted indices (`argsort.rs:9-15`). |
-| `MsortPlan<T>` | Bespoke | `{f32, f64}` | `row_len ≤ 1024` | ✓ | ✓ via `MsortBackwardPlan` | Multi-segment sort. |
+| `MsortPlan<T>` | Bespoke | FW: `{f32, f64, i32, i64}` | `row_len ≤ 1024` | ✓ | ✓ via `MsortBackwardPlan` (`{f32, f64}` only) | Multi-segment sort. |
 | `TopkPlan<T>` | Bespoke | `{f32, f64}` | `k ≤ 64`, `row_len ≤ 1024` | ✓ | ✓ via `TopkBackwardPlan` | Order contract: **NaN is the largest value**, ties break to the **lowest index** (torch.topk / Fuel CPU convention). Up to alpha.186 a NaN in a row could drop a larger finite value and ties were unordered (device test `tests/topk_nan_ties.rs`). Declines: `f16`/`bf16`, `k > 64`, `row_len > 1024`. |
 | `KthvaluePlan<T>` | Bespoke | `{f32, f64}` | `k+1 ≤ 64`, `row_len ≤ 1024` | ✓ | ✓ via `KthvalueBackwardPlan` | |
-| `UniquePlan<T>` | Bespoke | `{f32, f64, i32}` | per-row | ✓ | N/A | **`run` declines with `Error::Unsupported`** (0.1.0-alpha.190): up to alpha.189 it sorted and returned `Ok` without writing `values`/`counts`/`counter` (ROADMAP E0b). Compose `SortPlan` + `UniqueConsecutivePlan`. |
-| `UniqueConsecutivePlan<T>` | Bespoke | `{f32, f64, i32}` | per-row | ✓ | N/A | Run-length unique. |
+| `UniquePlan<T>` | Bespoke | `{f32, f64, i32}` | per-row, `row_len ≤ 1024` | ✓ | N/A | Sorts each row into a caller-supplied scratch buffer, then dedups it (`torch.unique(sorted=True, return_counts=True)`). Every NaN is its own value; `-0.0` and `+0.0` are one. Values past `max_unique` are dropped and `counter` reports the true count. |
+| `UniqueConsecutivePlan<T>` | Bespoke | `{f32, f64, i32, i64}` | per-row | ✓ | N/A | Run-length unique. |
 | `SearchsortedPlan<T>` | Bespoke | `{f32, f64, i32, i64}` | per-query binary search | ✓ | N/A NaN is the largest value (total order shared with sort/topk): a NaN query finds the first NaN (left) or `len` (right). One torch deviation: a NaN query against a NaN-containing sequence gives the first-NaN index for left, where torch gives `len`. The plan has no f16/bf16. |
 | `HistogramPlan<T>` | Bespoke | `{f32, f64}` | atomic-bin | ✓ | N/A | |
 | `HistogramddPlan<T>` | Bespoke | `{f32, f64}` | rank-2 + edges | ✓ | N/A | Multi-dim histogram. |
@@ -401,19 +404,21 @@ Block-bitonic sort + topk: one block per row. `row_len ≤ SORT_MAX_ROW = 1024`,
 
 ## OpCategory: Image / Spatial Transforms
 
-NCHW. f32 + f64 for math-bearing ops; `pixel_shuffle` / `pixel_unshuffle` add
-f16 + bf16 (memory-bound, no math).
+NCHW. Every plan here takes `{f32, f64, f16, bf16}`; half types compute or
+accumulate in `f32`. The four RoI plans refuse a half-precision batch above 256
+(`bf16`) or 2048 (`f16`), because `batch_idx` is stored in `rois` in the value
+dtype.
 
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
 | `InterpolatePlan<T>` | Bespoke | `{f32, f64, f16, bf16}` (halves accumulate in f32) | NCHW 4-D | ✓ | ✓ via `InterpolateBackwardPlan` | Modes: bilinear 2-D (`interpolate.rs:226`). |
-| `GridSamplePlan<T>` | Bespoke | `{f32, f64}` | NCHW 4-D + `[N, H_out, W_out, 2]` grid | ✓ | ✓ via `GridSampleBackwardPlan` | |
-| `AffineGridPlan<T>` | Bespoke | `{f32, f64}` | `[N, 2, 3]` theta → `[N, H, W, 2]` grid | ✓ | N/A | Pairs with `GridSample`. |
+| `GridSamplePlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | NCHW 4-D + `[N, H_out, W_out, 2]` grid | ✓ | ✓ via `GridSampleBackwardPlan` | |
+| `AffineGridPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | `[N, 2, 3]` theta → `[N, H, W, 2]` grid | ✓ | N/A | Pairs with `GridSample`. |
 | `PixelShufflePlan<T>` | Bespoke | FP-family | NCHW 4-D | ✓ | N/A (use `PixelUnshufflePlan`) | Memory-bound; FP-family supported. |
 | `PixelUnshufflePlan<T>` | Bespoke | FP-family | NCHW 4-D | ✓ | N/A (use `PixelShufflePlan`) | The two are exact inverses. |
-| `RoiAlignPlan<T>` | Bespoke | `{f32, f64}` | NCHW + `[N_rois, 5]` rois | ✓ | ✓ via `RoiAlignBackwardPlan` | |
-| `RoiPoolPlan<T>` | Bespoke | `{f32, f64}` | NCHW + `[N_rois, 5]` rois | ✓ | ✓ via `RoiPoolBackwardPlan` | |
-| `NmsPlan<T>` | Bespoke | `{f32, f64}` | `[N, 4]` boxes + `[N]` scores | ✓ | N/A | Non-max suppression. |
+| `RoiAlignPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | NCHW + `[N_rois, 5]` rois | ✓ | ✓ via `RoiAlignBackwardPlan` | |
+| `RoiPoolPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | NCHW + `[N_rois, 5]` rois | ✓ | ✓ via `RoiPoolBackwardPlan` | |
+| `NmsPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | `[N, 4]` boxes + `[N]` scores | ✓ | N/A | Non-max suppression. |
 
 ---
 
