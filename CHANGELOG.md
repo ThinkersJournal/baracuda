@@ -16,6 +16,16 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.265 - 2026-12-10
+
+ROADMAP E4c: `Error::IndexOutOfRange` can name the first out-of-range index position in row-major order, as
+KISS-OPS-6.11-0004 `reject` requires. New `IndexBoundsPlan::run_locating` (a two-word device buffer) and
+`IndexBoundsPlan::check_located` fill `first: Some(position)`; `check` and the `run_checked` counters report
+`first: None`. **Breaking:** a pattern that names every field of the variant must add `first` or `..`. New symbols
+`baracuda_kernels_index_bounds_first_{i32,i64}_run`; the existing ones are unchanged.
+
+Dependencies: `serde` is now required at 1.0.230 or later and `serde_json` at 1.0.157 or later.
+
 ## 0.1.0-alpha.264 - 2026-12-10
 
 The indexing, segment, image, msort and unique rows listed fewer dtypes than the plans accept (mostly missing `f16`/`bf16`), `UniquePlan` was still described as declining, and the pad, SDPA-backward and CTC notes described limits that no longer exist. Verified by reading the dtype checks in the source at `a1d0a653` (image rows at `f7fdc537`); nothing was built or run.
