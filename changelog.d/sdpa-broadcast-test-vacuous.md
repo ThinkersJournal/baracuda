@@ -13,6 +13,10 @@ sliding-window cases that checked only that the output was finite. The compared 
 error to be under half the reference's total magnitude; the finite-only cases require a non-zero output. Test-only.
 Verified on sm_89 (driver 621.47): the 15 files pass, and with the outputs zeroed only the input-rejection tests pass.
 
+Two more such tests in the `reduce_*` files are fixed: the bf16 population variance along axis 2 (every expected value
+was below the tolerance floor) and a product-gradient axis case whose expected gradient was all zeros. Test-only.
+Verified on sm_89 (driver 621.47): both files pass (28 of 28), and with the outputs zeroed only a refusal test passes.
+
 `baracuda-cuda-emit` now lowers `ScalarExpr::Qualified` (rounding mode, flush-to-zero, approximate) at f32 / f32s,
 and a rounding mode at f64, where it declined before (ROADMAP SA-46). A rounding mode is the intrinsic that carries it
 (`__fadd_rd`, `__dsqrt_ru`, ...); `ftz` flushes each operand and the result; `approx` is the PTX fast instruction for
