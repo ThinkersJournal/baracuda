@@ -18,8 +18,9 @@ was below the tolerance floor) and a product-gradient axis case whose expected g
 Verified on sm_89 (driver 621.47): both files pass (28 of 28), and with the outputs zeroed only a refusal test passes.
 
 All 8 ReGLU tests (forward and backward, 4 dtypes) fed an all-negative input, so every expected value was zero and the
-positive branch of the kernel was never exercised. The inputs now take both signs. Test-only. Verified on sm_89
-(driver 621.47): 8 of 8 pass, and with the outputs zeroed all 8 fail.
+positive branch of the kernel was never exercised. These inputs, and the same ones in the GLU, GeGLU and SwiGLU tests,
+now take both signs. Test-only. Verified on sm_89
+(driver 621.47): 8 of 8 ReGLU and 24 of 24 other gated tests pass; with the outputs zeroed all 8 ReGLU tests fail.
 
 `baracuda-cuda-emit` now lowers `ScalarExpr::Qualified` (rounding mode, flush-to-zero, approximate) at f32 / f32s,
 and a rounding mode at f64, where it declined before (ROADMAP SA-46). A rounding mode is the intrinsic that carries it
