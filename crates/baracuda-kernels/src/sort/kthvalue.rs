@@ -11,7 +11,7 @@
 //! result. The composition lives at the Rust plan layer — no separate
 //! kthvalue kernel is shipped.
 //!
-//! Trailblazer dtype coverage: `f32, f64`.
+//! Dtype coverage: `f32, f64, f16, bf16`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -66,7 +66,7 @@ pub struct KthvalueArgs<'a, T: Element> {
 /// in fixed K range). Pair with
 /// [`KthvalueBackwardPlan`](crate::KthvalueBackwardPlan).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f32, f64, f16, bf16}`.
 ///
 /// **Shape limits**: input `[batch, row_len]`; outputs `[batch]`;
 /// `row_len ≤ 1024`; `k < 64` (composes a bottom-(k+1) topk).
@@ -110,9 +110,12 @@ impl<T: Element> KthvaluePlan<T> {
                 "baracuda-kernels::KthvaluePlan: k+1 > 64 not supported (composes topk)",
             ));
         }
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::KthvaluePlan: today only f32 / f64 wired (TopkPlan limit)",
+                "baracuda-kernels::KthvaluePlan: dtype must be f32 / f64 / f16 / bf16 (TopkPlan limit)",
             ));
         }
         let sku = build_sku::<T>(SortKind::Kthvalue);

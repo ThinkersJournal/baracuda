@@ -4,7 +4,8 @@
 //! `sort(x, dim=last, descending)` returns sorted values AND sorted
 //! indices along the last dimension of `x`. PyTorch `torch.sort`.
 //!
-//! Trailblazer dtype coverage: `f32, f64, i32, i64`.
+//! Dtype coverage: `f32, f64, i32, i64, f16, bf16`. Half values order as
+//! their `f32` widening (NaN largest, `-0 == +0`, subnormals kept).
 //!
 //! **Saved-indices contract.** The FW emits both `values` AND
 //! `indices` (i32) in one launch. BW reads the saved indices to route
@@ -62,7 +63,7 @@ pub struct SortArgs<'a, T: Element> {
 /// [`SortBackwardPlan`](crate::SortBackwardPlan) for autograd; for
 /// indices-only output use [`ArgsortPlan`](crate::ArgsortPlan).
 ///
-/// **Dtypes**: `{f32, f64, i32, i64}`; indices always `i32`.
+/// **Dtypes**: `{f32, f64, i32, i64, f16, bf16}`; indices always `i32`.
 ///
 /// **Shape limits**: rank-2 `[batch, row_len]`; `row_len ≤ 1024`
 /// (one CUDA block per row, bitonic network in shared memory).
@@ -159,6 +160,32 @@ impl<T: Element> SortPlan<T> {
                     stream_ptr,
                 )
             },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_sort_f16_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    desc_flag,
+                    in_ptr,
+                    vals_ptr,
+                    idx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_sort_bf16_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    desc_flag,
+                    in_ptr,
+                    vals_ptr,
+                    idx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
             ElementKind::F64 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_sort_f64_run(
                     self.desc.batch,
@@ -237,10 +264,15 @@ pub(crate) fn validate_sort_desc(
     }
     if !matches!(
         descriptor_element,
-        ElementKind::F32 | ElementKind::F64 | ElementKind::I32 | ElementKind::I64
+        ElementKind::F32
+            | ElementKind::F64
+            | ElementKind::I32
+            | ElementKind::I64
+            | ElementKind::F16
+            | ElementKind::Bf16
     ) {
         return Err(Error::Unsupported(
-            "baracuda-kernels::sort: today only f32 / f64 / i32 / i64 wired",
+            "baracuda-kernels::sort: dtype must be f32 / f64 / i32 / i64 / f16 / bf16",
         ));
     }
     Ok(())

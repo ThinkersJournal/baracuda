@@ -4,7 +4,7 @@
 //! `topk(x, k, dim=last, largest)` returns the top-k values along the
 //! last dim and their indices. PyTorch `torch.topk`.
 //!
-//! Trailblazer dtype coverage: `f32, f64`.
+//! Dtype coverage: `f32, f64, f16, bf16`.
 //! Trailblazer caps:
 //!   * `row_len ≤ 1024` (one block per row, bitonic).
 //!   * `k ≤ 64` (LLM-inference range — common top-k for
@@ -61,7 +61,7 @@ pub struct TopkArgs<'a, T: Element> {
 /// MoE expert dispatch. Pair with
 /// [`TopkBackwardPlan`](crate::TopkBackwardPlan).
 ///
-/// **Dtypes**: `{f32, f64}`; indices always `i32`.
+/// **Dtypes**: `{f32, f64, f16, bf16}`; indices always `i32`.
 ///
 /// **Shape limits**: rank-2 input `[batch, row_len]`; outputs
 /// `[batch, k]`. `row_len ≤ 1024`; `k ≤ 64` (LLM-inference range).
@@ -116,9 +116,12 @@ impl<T: Element> TopkPlan<T> {
                 "baracuda-kernels::TopkPlan: k must be <= row_len",
             ));
         }
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::TopkPlan: today only f32 / f64 wired",
+                "baracuda-kernels::TopkPlan: dtype must be f32 / f64 / f16 / bf16",
             ));
         }
         let sku = build_sku::<T>(SortKind::Topk);
@@ -192,6 +195,34 @@ impl<T: Element> TopkPlan<T> {
         let status = match T::KIND {
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_topk_f32_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    self.desc.k,
+                    largest_flag,
+                    in_ptr,
+                    vals_ptr,
+                    idx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_topk_f16_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    self.desc.k,
+                    largest_flag,
+                    in_ptr,
+                    vals_ptr,
+                    idx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_topk_bf16_run(
                     self.desc.batch,
                     self.desc.row_len,
                     self.desc.k,

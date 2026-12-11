@@ -11,7 +11,7 @@
 //
 // One thread per query value. Result is i32.
 //
-// Trailblazer dtype coverage: f32, f64, i32, i64.
+// Dtype coverage: f32, f64, i32, i64, f16, bf16.
 //
 // Trailblazer scope: 1-D `sorted_seq` shared across ALL query rows. The
 // batched-per-row version (PyTorch's batched-searchsorted) is a
@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cuda_runtime.h>
+#include "baracuda_sort.cuh"
 
 namespace baracuda { namespace searchsorted {
 
@@ -31,7 +32,9 @@ namespace baracuda { namespace searchsorted {
 // `a < b`, or when `b` is NaN and `a` is not. Plain `<` / `<=` made a NaN query compare false against every element and return 0.
 template <typename T>
 __device__ inline bool nan_largest_less(T a, T b) {
-    return (a < b) || (b != b && a == a);
+    const auto ka = baracuda::sort::order_key(a);
+    const auto kb = baracuda::sort::order_key(b);
+    return (ka < kb) || (kb != kb && ka == ka);
 }
 
 template <typename T>

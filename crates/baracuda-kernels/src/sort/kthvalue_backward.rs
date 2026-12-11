@@ -5,7 +5,7 @@
 //! Reuses the topk-backward kernel (`k = 1` view): we present
 //! `dy[batch]` as `[batch, 1]` and `indices[batch]` as `[batch, 1]`,
 //! and run `topk_backward` with `k = 1`. Trailblazer dtype coverage:
-//! `f32, f64`.
+//! `f32, f64, f16, bf16`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -51,7 +51,7 @@ pub struct KthvalueBackwardArgs<'a, T: Element> {
 ///
 /// **When to use**: BW for [`KthvaluePlan`](crate::KthvaluePlan).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f32, f64, f16, bf16}`.
 ///
 /// **Shape limits**: `dy`, `indices` `[batch]`; `dx`
 /// `[batch, row_len]`.
@@ -88,9 +88,12 @@ impl<T: Element> KthvalueBackwardPlan<T> {
                 "baracuda-kernels::KthvalueBackwardPlan: row_len > 1024 not supported",
             ));
         }
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::KthvalueBackwardPlan: today only f32 / f64 grads supported",
+                "baracuda-kernels::KthvalueBackwardPlan: grads must be f32 / f64 / f16 / bf16",
             ));
         }
         let sku = build_sku::<T>(SortKind::KthvalueBackward);
@@ -162,6 +165,32 @@ impl<T: Element> KthvalueBackwardPlan<T> {
         let status = match T::KIND {
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_topk_backward_f32_run(
+                    self.desc.batch,
+                    k,
+                    self.desc.row_len,
+                    dy_ptr,
+                    idx_ptr,
+                    dx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_topk_backward_f16_run(
+                    self.desc.batch,
+                    k,
+                    self.desc.row_len,
+                    dy_ptr,
+                    idx_ptr,
+                    dx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_topk_backward_bf16_run(
                     self.desc.batch,
                     k,
                     self.desc.row_len,
