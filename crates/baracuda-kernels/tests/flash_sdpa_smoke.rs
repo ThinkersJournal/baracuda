@@ -513,8 +513,10 @@ fn run_broadcast_route_case(b: i32, h: i32, q: i32, k: i32, d: i32, tol_mul: f32
     let k_one_head_f64 = (0..(b * k * d) as usize)
         .map(|i| ((i as f64) * 0.0011 + 0.2).cos() * 0.5)
         .collect::<Vec<_>>();
+    // Offset by 0.5 so the attention average over many keys stays well away
+    // from zero (without it every output of the large case was below 0.022).
     let v_one_head_f64 = (0..(b * k * d) as usize)
-        .map(|i| ((i as f64) * 0.0009 - 0.1).sin() * 0.7)
+        .map(|i| 0.5 + ((i as f64) * 0.0009 - 0.1).sin() * 0.3)
         .collect::<Vec<_>>();
 
     let q_h: Vec<f16> = q_f64.iter().map(|&x| f16::from_f32(x as f32)).collect();
@@ -626,6 +628,12 @@ fn run_broadcast_route_case(b: i32, h: i32, q: i32, k: i32, d: i32, tol_mul: f32
         let r = rep[i].to_f32();
         let diff = (g - r).abs();
         let t = (r.abs() * tol).max(tol);
+        // `tol` is also the absolute floor: a reference this far above it
+        // cannot be matched by an output that was never written.
+        assert!(
+            r.abs() > 2.0 * tol,
+            "{label}: replicated reference too small to compare @ {i}: {r}"
+        );
         assert!(
             diff <= t,
             "{label}: broadcast vs replicated f16 @ {i}: diff={diff} broadcast={g} replicated={r}"
