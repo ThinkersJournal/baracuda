@@ -378,6 +378,10 @@ fn flash_sdpa_f16_basic() {
             "f16 flash-sdpa y @ {i}: diff={diff} flash={g} ref={r}"
         );
     }
+    assert_tracks(
+        got.iter().map(|v| v.to_f32()),
+        refv.iter().map(|v| v.to_f32()),
+    );
 }
 
 // ----------------------------------------------------------------------------
@@ -481,6 +485,10 @@ fn flash_sdpa_bf16_basic() {
             "bf16 flash-sdpa y @ {i}: diff={diff} flash={g} ref={r}"
         );
     }
+    assert_tracks(
+        got.iter().map(|v| v.to_f32()),
+        refv.iter().map(|v| v.to_f32()),
+    );
 }
 
 // =============================================================================
@@ -669,4 +677,19 @@ fn flash_sdpa_f16_full_mqa_broadcast_route_large_fa2() {
     // accumulation differs in float-order from the naive replicated
     // reference more than the bespoke-vs-bespoke comparison does.
     run_broadcast_route_case(1, 32, 2048, 2048, 128, 96.0, "broadcast/large-fa2 D128");
+}
+
+/// Total error must be under half the reference's total magnitude, so an
+/// all-zero output cannot pass. The per-element bound alone is wider than
+/// many of the values compared here.
+fn assert_tracks(got: impl Iterator<Item = f32>, want: impl Iterator<Item = f32>) {
+    let (mut err, mut mag) = (0.0f32, 0.0f32);
+    for (g, w) in got.zip(want) {
+        err += (g - w).abs();
+        mag += w.abs();
+    }
+    assert!(
+        err < 0.5 * mag,
+        "total error {err} is not under half the reference magnitude {mag}"
+    );
 }

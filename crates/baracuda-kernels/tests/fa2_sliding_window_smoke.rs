@@ -110,6 +110,10 @@ fn fa2_sliding_window_left_runs() {
         let f = v.to_f32();
         assert!(f.is_finite(), "sliding-window non-finite @ {i}: {f}");
     }
+    assert!(
+        got.iter().any(|v| v.to_f32().abs() > 1e-5),
+        "all output cells are near zero"
+    );
 }
 
 #[test]
@@ -173,6 +177,10 @@ fn fa2_sliding_window_causal_compose() {
         let f = v.to_f32();
         assert!(f.is_finite(), "sliding+causal non-finite @ {i}: {f}");
     }
+    assert!(
+        got.iter().any(|v| v.to_f32().abs() > 1e-5),
+        "all output cells are near zero"
+    );
 }
 
 #[test]

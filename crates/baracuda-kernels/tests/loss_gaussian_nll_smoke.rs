@@ -231,4 +231,20 @@ fn loss_gaussian_nll_bf16_mean() {
         got_f32,
         expected
     );
+    assert_tracks([got_f32].into_iter(), [expected].into_iter());
+}
+
+/// Total error must be under half the reference's total magnitude, so an
+/// all-zero output cannot pass. The per-element bound alone is wider than
+/// many of the values compared here.
+fn assert_tracks(got: impl Iterator<Item = f32>, want: impl Iterator<Item = f32>) {
+    let (mut err, mut mag) = (0.0f32, 0.0f32);
+    for (g, w) in got.zip(want) {
+        err += (g - w).abs();
+        mag += w.abs();
+    }
+    assert!(
+        err < 0.5 * mag,
+        "total error {err} is not under half the reference magnitude {mag}"
+    );
 }

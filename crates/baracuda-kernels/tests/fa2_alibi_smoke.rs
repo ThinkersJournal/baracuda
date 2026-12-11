@@ -197,6 +197,10 @@ fn fa2_alibi_per_batch_per_head() {
         let f = v.to_f32();
         assert!(f.is_finite(), "alibi per-batch non-finite @ {i}: {f}");
     }
+    assert!(
+        got.iter().any(|v| v.to_f32().abs() > 1e-5),
+        "all output cells are near zero"
+    );
 }
 
 #[test]

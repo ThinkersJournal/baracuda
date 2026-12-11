@@ -6,6 +6,13 @@ are now offset by 0.5, and the shared case asserts the reference is more than tw
 sm_89 (RTX 4070 Laptop, driver 621.47): `flash_sdpa_smoke` 7 of 7 pass; with the broadcast output zeroed, both
 broadcast cases fail and the other 5 pass.
 
+Further tests in 15 `baracuda-kernels` files passed on an all-zero output and no longer do (ROADMAP SA-17): bf16
+loss tests (and one f16 MSE case) whose absolute bound was wider than the values; the f16 / bf16 flash SDPA forward
+and backward cases and some FA2 f16 head-dim cases, for the same reason; and FA2 head-dim, softcap, ALiBi and
+sliding-window cases that checked only that the output was finite. The compared cases now also require the total
+error to be under half the reference's total magnitude; the finite-only cases require a non-zero output. Test-only.
+Verified on sm_89 (driver 621.47): the 15 files pass, and with the outputs zeroed only the input-rejection tests pass.
+
 `baracuda-cuda-emit` now lowers `ScalarExpr::Qualified` (rounding mode, flush-to-zero, approximate) at f32 / f32s,
 and a rounding mode at f64, where it declined before (ROADMAP SA-46). A rounding mode is the intrinsic that carries it
 (`__fadd_rd`, `__dsqrt_ru`, ...); `ftz` flushes each operand and the result; `approx` is the PTX fast instruction for
