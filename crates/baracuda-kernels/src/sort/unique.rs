@@ -4,7 +4,7 @@
 //! any output; alpha.191 made it decline; ROADMAP E0b wires it. The second stage is the ordered
 //! [`crate::sort::UniqueConsecutivePlan`] kernel (run order, run-length counts), called directly on the sorted scratch.
 //!
-//! Trailblazer dtype coverage: `f32, f64, i32`. Set-valued — no BW.
+//! Dtype coverage: `f32, f64, i32, f16, bf16`. Set-valued — no BW.
 //!
 //! Args carry a `sorted` scratch buffer the caller allocates (same
 //! shape as `input`) to receive the sort output; the dedup then
@@ -66,7 +66,7 @@ pub struct UniqueArgs<'a, T: Element> {
 /// **When to use**: per-row distinct-value extraction. Set-valued —
 /// no BW (output dimensionality is data-dependent).
 ///
-/// **Dtypes**: `{f32, f64, i32}`.
+/// **Dtypes**: `{f32, f64, i32, f16, bf16}`.
 ///
 /// **Shape limits**: input `[batch, row_len]`; `row_len ≤ 1024` (sort
 /// cap). Outputs `[batch, max_unique]`; the caller's `max_unique`
@@ -99,10 +99,14 @@ impl<T: Element> UniquePlan<T> {
         }
         if !matches!(
             T::KIND,
-            ElementKind::F32 | ElementKind::F64 | ElementKind::I32
+            ElementKind::F32
+                | ElementKind::F64
+                | ElementKind::I32
+                | ElementKind::F16
+                | ElementKind::Bf16
         ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::UniquePlan: today only f32 / f64 / i32 wired",
+                "baracuda-kernels::UniquePlan: dtype must be f32 / f64 / i32 / f16 / bf16",
             ));
         }
         let sku = build_unique_sku::<T>(SortKind::Unique);
@@ -217,6 +221,34 @@ impl<T: Element> UniquePlan<T> {
         let status = match T::KIND {
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_unique_consecutive_f32_run(
+                    b,
+                    n,
+                    m,
+                    sorted,
+                    vals,
+                    counts,
+                    counter,
+                    core::ptr::null_mut(),
+                    0,
+                    sp,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_unique_consecutive_f16_run(
+                    b,
+                    n,
+                    m,
+                    sorted,
+                    vals,
+                    counts,
+                    counter,
+                    core::ptr::null_mut(),
+                    0,
+                    sp,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_unique_consecutive_bf16_run(
                     b,
                     n,
                     m,

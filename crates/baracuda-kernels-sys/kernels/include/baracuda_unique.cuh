@@ -16,7 +16,7 @@
 //
 // Status codes mirror baracuda_sort.cuh.
 //
-// Trailblazer dtype coverage: f32, f64, i32.
+// Dtype coverage: f32, f64, i32, i64, f16, bf16.
 
 #ifndef BARACUDA_UNIQUE_CUH
 #define BARACUDA_UNIQUE_CUH
@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cuda_runtime.h>
+#include "baracuda_sort.cuh"
 
 namespace baracuda { namespace unique_ns {
 
@@ -57,7 +58,7 @@ __global__ void unique_consecutive_kernel(
     for (int32_t base = 0; base < row_len; base += 1024) {
         const int32_t idx = base + t;
         int32_t flag = 0;
-        if (idx < row_len) flag = (idx == 0 || !(xr[idx] == xr[idx - 1])) ? 1 : 0;
+        if (idx < row_len) flag = (idx == 0 || !(baracuda::sort::order_key(xr[idx]) == baracuda::sort::order_key(xr[idx - 1]))) ? 1 : 0;
         scan[t] = flag;
         __syncthreads();
         for (int off = 1; off < 1024; off <<= 1) {

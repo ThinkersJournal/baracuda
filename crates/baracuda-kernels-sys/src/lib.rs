@@ -75618,13 +75618,13 @@ unsafe extern "C" {
 //    ws, ws_bytes, stream)
 //
 // Dtype coverage:
-//   sort / argsort / msort FW: f32, f64, i32, i64.
-//   sort / msort BW:           f32, f64 (FP grads only).
-//   topk FW + BW:              f32, f64.
-//   unique (consecutive):      f32, f64, i32.
+//   sort / argsort / msort FW: f32, f64, i32, i64, f16, bf16.
+//   sort / msort BW:           f32, f64, f16, bf16 (FP grads only).
+//   topk FW + BW:              f32, f64, f16, bf16.
+//   unique (consecutive):      f32, f64, i32, i64, f16, bf16.
 //   histogram:                 f32, f64.
 //   bincount:                  i32, i64 input → i32 counts.
-//   searchsorted:              f32, f64, i32, i64.
+//   searchsorted:              f32, f64, i32, i64, f16, bf16.
 
 #[cfg(any(feature = "sm80", feature = "sm89", feature = "sm90a"))]
 unsafe extern "C" {
@@ -75646,6 +75646,34 @@ unsafe extern "C" {
 
     /// `baracuda_kernels_sort_f32_can_implement` (baracuda kernels sort f32 can implement).
     pub fn baracuda_kernels_sort_f32_can_implement(batch: i32, row_len: i32) -> i32;
+    /// `sort` run, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_sort_f16_run(
+        batch: i32,
+        row_len: i32,
+        descending: i32,
+        x: *const c_void,
+        y_vals: *mut c_void,
+        y_idx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `sort` run, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_sort_bf16_run(
+        batch: i32,
+        row_len: i32,
+        descending: i32,
+        x: *const c_void,
+        y_vals: *mut c_void,
+        y_idx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `sort` can_implement, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_sort_f16_can_implement(batch: i32, row_len: i32) -> i32;
+    /// `sort` can_implement, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_sort_bf16_can_implement(batch: i32, row_len: i32) -> i32;
 
     /// Block-bitonic sort, f64.
     pub fn baracuda_kernels_sort_f64_run(
@@ -75984,6 +76012,34 @@ unsafe extern "C" {
 
     /// `baracuda_kernels_msort_f32_can_implement` (baracuda kernels msort f32 can implement).
     pub fn baracuda_kernels_msort_f32_can_implement(batch: i32, row_len: i32) -> i32;
+    /// `msort` run, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_msort_f16_run(
+        batch: i32,
+        row_len: i32,
+        descending: i32,
+        x: *const c_void,
+        y_vals: *mut c_void,
+        y_idx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `msort` run, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_msort_bf16_run(
+        batch: i32,
+        row_len: i32,
+        descending: i32,
+        x: *const c_void,
+        y_vals: *mut c_void,
+        y_idx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `msort` can_implement, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_msort_f16_can_implement(batch: i32, row_len: i32) -> i32;
+    /// `msort` can_implement, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_msort_bf16_can_implement(batch: i32, row_len: i32) -> i32;
 
     /// Stable block-bitonic sort, f64.
     pub fn baracuda_kernels_msort_f64_run(
@@ -76049,6 +76105,32 @@ unsafe extern "C" {
 
     /// `baracuda_kernels_sort_backward_f32_can_implement` (baracuda kernels sort backward f32 can implement).
     pub fn baracuda_kernels_sort_backward_f32_can_implement(batch: i32, row_len: i32) -> i32;
+    /// `sort_backward` run, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_sort_backward_f16_run(
+        batch: i32,
+        row_len: i32,
+        dy: *const c_void,
+        indices: *const c_void,
+        dx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `sort_backward` run, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_sort_backward_bf16_run(
+        batch: i32,
+        row_len: i32,
+        dy: *const c_void,
+        indices: *const c_void,
+        dx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `sort_backward` can_implement, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_sort_backward_f16_can_implement(batch: i32, row_len: i32) -> i32;
+    /// `sort_backward` can_implement, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_sort_backward_bf16_can_implement(batch: i32, row_len: i32) -> i32;
 
     /// Sort BW, f64.
     pub fn baracuda_kernels_sort_backward_f64_run(
@@ -76080,6 +76162,32 @@ unsafe extern "C" {
 
     /// `baracuda_kernels_msort_backward_f32_can_implement` (baracuda kernels msort backward f32 can implement).
     pub fn baracuda_kernels_msort_backward_f32_can_implement(batch: i32, row_len: i32) -> i32;
+    /// `msort_backward` run, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_msort_backward_f16_run(
+        batch: i32,
+        row_len: i32,
+        dy: *const c_void,
+        indices: *const c_void,
+        dx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `msort_backward` run, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_msort_backward_bf16_run(
+        batch: i32,
+        row_len: i32,
+        dy: *const c_void,
+        indices: *const c_void,
+        dx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `msort_backward` can_implement, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_msort_backward_f16_can_implement(batch: i32, row_len: i32) -> i32;
+    /// `msort_backward` can_implement, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_msort_backward_bf16_can_implement(batch: i32, row_len: i32) -> i32;
 
     /// Msort BW, f64.
     pub fn baracuda_kernels_msort_backward_f64_run(
@@ -76115,6 +76223,46 @@ unsafe extern "C" {
 
     /// `baracuda_kernels_topk_f32_can_implement` (baracuda kernels topk f32 can implement).
     pub fn baracuda_kernels_topk_f32_can_implement(
+        batch: i32,
+        row_len: i32,
+        k: i32,
+        largest: i32,
+    ) -> i32;
+    /// `topk` run, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_topk_f16_run(
+        batch: i32,
+        row_len: i32,
+        k: i32,
+        largest: i32,
+        x: *const c_void,
+        y_vals: *mut c_void,
+        y_idx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `topk` run, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_topk_bf16_run(
+        batch: i32,
+        row_len: i32,
+        k: i32,
+        largest: i32,
+        x: *const c_void,
+        y_vals: *mut c_void,
+        y_idx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `topk` can_implement, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_topk_f16_can_implement(
+        batch: i32,
+        row_len: i32,
+        k: i32,
+        largest: i32,
+    ) -> i32;
+    /// `topk` can_implement, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_topk_bf16_can_implement(
         batch: i32,
         row_len: i32,
         k: i32,
@@ -76159,6 +76307,42 @@ unsafe extern "C" {
 
     /// `baracuda_kernels_topk_backward_f32_can_implement` (baracuda kernels topk backward f32 can implement).
     pub fn baracuda_kernels_topk_backward_f32_can_implement(
+        batch: i32,
+        k: i32,
+        row_len: i32,
+    ) -> i32;
+    /// `topk_backward` run, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_topk_backward_f16_run(
+        batch: i32,
+        k: i32,
+        row_len: i32,
+        dy: *const c_void,
+        indices: *const c_void,
+        dx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `topk_backward` run, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_topk_backward_bf16_run(
+        batch: i32,
+        k: i32,
+        row_len: i32,
+        dy: *const c_void,
+        indices: *const c_void,
+        dx: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `topk_backward` can_implement, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_topk_backward_f16_can_implement(
+        batch: i32,
+        k: i32,
+        row_len: i32,
+    ) -> i32;
+    /// `topk_backward` can_implement, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_topk_backward_bf16_can_implement(
         batch: i32,
         k: i32,
         row_len: i32,
@@ -76216,6 +76400,52 @@ unsafe extern "C" {
 
     /// `baracuda_kernels_unique_consecutive_f32_can_implement` (baracuda kernels unique consecutive f32 can implement).
     pub fn baracuda_kernels_unique_consecutive_f32_can_implement(
+        batch: i32,
+        row_len: i32,
+        max_unique: i32,
+        x: *const c_void,
+        y_vals: *const c_void,
+        y_counts: *const c_void,
+        counter: *const c_void,
+    ) -> i32;
+    /// `unique_consecutive` run, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_unique_consecutive_f16_run(
+        batch: i32,
+        row_len: i32,
+        max_unique: i32,
+        x: *const c_void,
+        y_vals: *mut c_void,
+        y_counts: *mut c_void,
+        counter: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unique_consecutive` run, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_unique_consecutive_bf16_run(
+        batch: i32,
+        row_len: i32,
+        max_unique: i32,
+        x: *const c_void,
+        y_vals: *mut c_void,
+        y_counts: *mut c_void,
+        counter: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `unique_consecutive` can_implement, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_unique_consecutive_f16_can_implement(
+        batch: i32,
+        row_len: i32,
+        max_unique: i32,
+        x: *const c_void,
+        y_vals: *const c_void,
+        y_counts: *const c_void,
+        counter: *const c_void,
+    ) -> i32;
+    /// `unique_consecutive` can_implement, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_unique_consecutive_bf16_can_implement(
         batch: i32,
         row_len: i32,
         max_unique: i32,
@@ -76383,6 +76613,48 @@ unsafe extern "C" {
 
     /// `baracuda_kernels_searchsorted_f32_can_implement` (baracuda kernels searchsorted f32 can implement).
     pub fn baracuda_kernels_searchsorted_f32_can_implement(
+        num_queries: i64,
+        len_sorted: i32,
+        right: i32,
+        sorted_seq: *const c_void,
+        values: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `searchsorted` run, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_searchsorted_f16_run(
+        num_queries: i64,
+        len_sorted: i32,
+        right: i32,
+        sorted_seq: *const c_void,
+        values: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `searchsorted` run, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_searchsorted_bf16_run(
+        num_queries: i64,
+        len_sorted: i32,
+        right: i32,
+        sorted_seq: *const c_void,
+        values: *const c_void,
+        output: *mut c_void,
+        workspace: *mut c_void,
+        workspace_bytes: usize,
+        stream: *mut c_void,
+    ) -> i32;
+    /// `searchsorted` can_implement, f16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_searchsorted_f16_can_implement(
+        num_queries: i64,
+        len_sorted: i32,
+        right: i32,
+        sorted_seq: *const c_void,
+        values: *const c_void,
+        output: *const c_void,
+    ) -> i32;
+    /// `searchsorted` can_implement, bf16: same contract as the f32 symbol.
+    pub fn baracuda_kernels_searchsorted_bf16_can_implement(
         num_queries: i64,
         len_sorted: i32,
         right: i32,

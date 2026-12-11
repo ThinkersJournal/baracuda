@@ -4,7 +4,8 @@
 //! `argsort(x, dim=last, descending)` returns just the i32 permutation
 //! that would sort `x` along the last dim. PyTorch `torch.argsort`.
 //!
-//! Trailblazer dtype coverage: `f32, f64, i32, i64`.
+//! Dtype coverage: `f32, f64, i32, i64, f16, bf16` (half: `row_len <= 1024`
+//! only, there is no half radix kernel).
 //! Non-differentiable (set-valued indices) — no BW.
 //!
 //! # Multi-block radix (Phase 40 — Fuel ask Gap 6b)
@@ -65,7 +66,7 @@ pub struct ArgsortArgs<'a, T: Element> {
 /// these indices). For sorted values + indices use
 /// [`SortPlan`](crate::SortPlan).
 ///
-/// **Dtypes**: input `{f32, f64, i32, i64}`; output always `i32`.
+/// **Dtypes**: input `{f32, f64, i32, i64, f16, bf16}` (half: `row_len ≤ 1024`); output always `i32`.
 ///
 /// **Shape limits**: rank-2 `[batch, row_len]`; `row_len ≤ 1024`.
 ///
@@ -100,10 +101,20 @@ impl<T: Element> ArgsortPlan<T> {
         }
         if !matches!(
             desc.element,
-            ElementKind::F32 | ElementKind::F64 | ElementKind::I32 | ElementKind::I64
+            ElementKind::F32
+                | ElementKind::F64
+                | ElementKind::I32
+                | ElementKind::I64
+                | ElementKind::F16
+                | ElementKind::Bf16
         ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::ArgsortPlan: today only f32 / f64 / i32 / i64 wired",
+                "baracuda-kernels::ArgsortPlan: dtype must be f32 / f64 / i32 / i64 / f16 / bf16",
+            ));
+        }
+        if matches!(desc.element, ElementKind::F16 | ElementKind::Bf16) && desc.row_len > 1024 {
+            return Err(Error::Unsupported(
+                "baracuda-kernels::ArgsortPlan: f16 / bf16 take row_len <= 1024 (no half radix kernel)",
             ));
         }
         let sku = build_sku::<T>(SortKind::Argsort);
@@ -232,6 +243,30 @@ impl<T: Element> ArgsortPlan<T> {
         let status = match (T::KIND, use_big) {
             (ElementKind::F32, false) => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_argsort_f32_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    desc_flag,
+                    in_ptr,
+                    idx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            (ElementKind::F16, false) => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_argsort_f16_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    desc_flag,
+                    in_ptr,
+                    idx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            (ElementKind::Bf16, false) => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_argsort_bf16_run(
                     self.desc.batch,
                     self.desc.row_len,
                     desc_flag,

@@ -3,7 +3,7 @@
 Baseline generated for **baracuda-kernels** on **RTX 4070 (sm_89)**; the body
 has since been re-annotated with the **baracuda-kernelgen op-matrix audit**
 (rounds through **2026-07-03**). The workspace was at **0.1.0-alpha.28**
-(2026-10-25; the workspace is now at 0.1.0-alpha.266). The body reflects the alpha.77 line, with these items re-checked
+(2026-10-25; the workspace is now at 0.1.0-alpha.267). The body reflects the alpha.77 line, with these items re-checked
 against the code at `origin/main` on 2026-10-25 (ROADMAP SA-37): the
 `RepeatPlan` / `InterpolatePlan` dtypes, the `ArgsortPlan` row length, adaptive
 pool, and strided siblings. On 2026-12-10 the dtype cells of the Indexing,
@@ -390,14 +390,14 @@ Block-bitonic sort + topk: one block per row. `row_len ≤ SORT_MAX_ROW = 1024`,
 
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
-| `SortPlan<T>` | Bespoke | FW: `{f32, f64, i32, i64}` | `row_len ≤ 1024` | ✓ | ✓ via `SortBackwardPlan` (`{f32, f64}` only) | Block-bitonic. |
-| `ArgsortPlan<T>` | Bespoke | FW: `{f32, f64, i32, i64}` | any `row_len`: `≤ 1024` block-bitonic (no workspace), `> 1024` multi-block CUB radix (needs a workspace) | ✓ | N/A | Returns sorted indices (`argsort.rs:9-15`). |
-| `MsortPlan<T>` | Bespoke | FW: `{f32, f64, i32, i64}` | `row_len ≤ 1024` | ✓ | ✓ via `MsortBackwardPlan` (`{f32, f64}` only) | Multi-segment sort. |
-| `TopkPlan<T>` | Bespoke | `{f32, f64}` | `k ≤ 64`, `row_len ≤ 1024` | ✓ | ✓ via `TopkBackwardPlan` | Order contract: **NaN is the largest value**, ties break to the **lowest index** (torch.topk / Fuel CPU convention). Up to alpha.186 a NaN in a row could drop a larger finite value and ties were unordered (device test `tests/topk_nan_ties.rs`). Declines: `f16`/`bf16`, `k > 64`, `row_len > 1024`. |
-| `KthvaluePlan<T>` | Bespoke | `{f32, f64}` | `k+1 ≤ 64`, `row_len ≤ 1024` | ✓ | ✓ via `KthvalueBackwardPlan` | |
-| `UniquePlan<T>` | Bespoke | `{f32, f64, i32}` | per-row, `row_len ≤ 1024` | ✓ | N/A | Sorts each row into a caller-supplied scratch buffer, then dedups it (`torch.unique(sorted=True, return_counts=True)`). Every NaN is its own value; `-0.0` and `+0.0` are one. Values past `max_unique` are dropped and `counter` reports the true count. |
-| `UniqueConsecutivePlan<T>` | Bespoke | `{f32, f64, i32, i64}` | per-row | ✓ | N/A | Run-length unique. |
-| `SearchsortedPlan<T>` | Bespoke | `{f32, f64, i32, i64}` | per-query binary search | ✓ | N/A NaN is the largest value (total order shared with sort/topk): a NaN query finds the first NaN (left) or `len` (right). One torch deviation: a NaN query against a NaN-containing sequence gives the first-NaN index for left, where torch gives `len`. The plan has no f16/bf16. |
+| `SortPlan<T>` | Bespoke | FW: `{f32, f64, i32, i64, f16, bf16}` | `row_len ≤ 1024` | ✓ | ✓ via `SortBackwardPlan` (`{f32, f64, f16, bf16}`) | Block-bitonic. |
+| `ArgsortPlan<T>` | Bespoke | FW: `{f32, f64, i32, i64, f16, bf16}` | any `row_len`: `≤ 1024` block-bitonic (no workspace), `> 1024` multi-block CUB radix (needs a workspace) | ✓ | N/A | `f16`/`bf16` take `row_len ≤ 1024` only (no half radix kernel). Returns sorted indices (`argsort.rs:9-15`). |
+| `MsortPlan<T>` | Bespoke | FW: `{f32, f64, i32, i64, f16, bf16}` | `row_len ≤ 1024` | ✓ | ✓ via `MsortBackwardPlan` (`{f32, f64, f16, bf16}`) | Multi-segment sort. |
+| `TopkPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | `k ≤ 64`, `row_len ≤ 1024` | ✓ | ✓ via `TopkBackwardPlan` | Order contract: **NaN is the largest value**, ties break to the **lowest index** (torch.topk / Fuel CPU convention). Up to alpha.186 a NaN in a row could drop a larger finite value and ties were unordered (device test `tests/topk_nan_ties.rs`). Declines: `k > 64`, `row_len > 1024`. |
+| `KthvaluePlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | `k+1 ≤ 64`, `row_len ≤ 1024` | ✓ | ✓ via `KthvalueBackwardPlan` | |
+| `UniquePlan<T>` | Bespoke | `{f32, f64, i32, f16, bf16}` | per-row, `row_len ≤ 1024` | ✓ | N/A | Sorts each row into a caller-supplied scratch buffer, then dedups it (`torch.unique(sorted=True, return_counts=True)`). Every NaN is its own value; `-0.0` and `+0.0` are one. Values past `max_unique` are dropped and `counter` reports the true count. |
+| `UniqueConsecutivePlan<T>` | Bespoke | `{f32, f64, i32, i64, f16, bf16}` | per-row | ✓ | N/A | Run-length unique. |
+| `SearchsortedPlan<T>` | Bespoke | `{f32, f64, i32, i64, f16, bf16}` | per-query binary search | ✓ | N/A NaN is the largest value (total order shared with sort/topk): a NaN query finds the first NaN (left) or `len` (right). One torch deviation: a NaN query against a NaN-containing sequence gives the first-NaN index for left, where torch gives `len`. |
 | `HistogramPlan<T>` | Bespoke | `{f32, f64}` | atomic-bin | ✓ | N/A | |
 | `HistogramddPlan<T>` | Bespoke | `{f32, f64}` | rank-2 + edges | ✓ | N/A | Multi-dim histogram. |
 | `BincountPlan<T>` | Bespoke | `{i32, i64}` | dense int counts | ✓ | N/A | |

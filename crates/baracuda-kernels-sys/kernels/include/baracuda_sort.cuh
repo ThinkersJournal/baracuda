@@ -44,8 +44,8 @@
 //   5 internal kernel error (launch failure)
 //
 // Trailblazer dtype coverage:
-//   * sort / argsort / msort: f32, f64, i32, i64.
-//   * sort BW / msort BW: f32, f64 (gradients are FP-only).
+//   * sort / argsort / msort: f32, f64, i32, i64, f16, bf16.
+//   * sort BW / msort BW: f32, f64, f16, bf16 (gradients are FP-only).
 //
 // Trailblazer limits:
 //   * `row_len <= 1024` per block — bitonic stages fit in `shared mem`
@@ -150,6 +150,13 @@ __host__ __device__ inline int32_t next_pow2_i32(int32_t v) {
     return p;
 }
 
+// The value a comparison looks at. Half types compare as their exact `float` widening, so NaN (every payload and sign) is unordered,
+// `-0 == +0` and subnormals keep their value; the OUTPUT still copies the original bits. Every other type compares as itself.
+template <typename T>
+__device__ inline T order_key(T v) { return v; }
+__device__ inline float order_key(__half v) { return __half2float(v); }
+__device__ inline float order_key(__nv_bfloat16 v) { return __bfloat162float(v); }
+
 // THE shared order for every bitonic selection/sort in this library (sort, argsort, msort, topk): one definition, included by
 // `baracuda_topk.cuh`, so the two can never disagree again.
 //
@@ -162,11 +169,13 @@ __host__ __device__ inline int32_t next_pow2_i32(int32_t v) {
 template <typename T, int ORDER>
 __device__ inline bool total_order_precedes(T a, T b, int32_t a_idx, int32_t b_idx)
 {
-    const bool a_nan = (a != a);
-    const bool b_nan = (b != b);
+    const auto ka = order_key(a);
+    const auto kb = order_key(b);
+    const bool a_nan = (ka != ka);
+    const bool b_nan = (kb != kb);
     // "a is strictly smaller than b", NaN largest.
-    const bool a_lt_b = (!a_nan && b_nan) || (a < b);
-    const bool b_lt_a = (a_nan && !b_nan) || (b < a);
+    const bool a_lt_b = (!a_nan && b_nan) || (ka < kb);
+    const bool b_lt_a = (a_nan && !b_nan) || (kb < ka);
     if (ORDER == 1) {          // ascending: smaller first
         if (a_lt_b) return true;
         if (b_lt_a) return false;

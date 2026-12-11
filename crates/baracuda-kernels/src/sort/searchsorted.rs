@@ -5,7 +5,7 @@
 //! `right == false` (default) returns `lower_bound`; `right == true`
 //! returns `upper_bound`. PyTorch `torch.searchsorted`.
 //!
-//! Trailblazer dtype coverage: `f32, f64, i32, i64`. No BW
+//! Dtype coverage: `f32, f64, i32, i64, f16, bf16`. No BW
 //! (set-valued / non-differentiable).
 
 use core::ffi::c_void;
@@ -53,7 +53,7 @@ pub struct SearchsortedArgs<'a, T: Element> {
 /// **When to use**: per-query binary search into a sorted 1-D array.
 /// Useful for histogram-binning / quantile-bucketing. No BW.
 ///
-/// **Dtypes**: `{f32, f64, i32, i64}` for both sorted_seq and
+/// **Dtypes**: `{f32, f64, i32, i64, f16, bf16}` for both sorted_seq and
 /// values; output always `i32`.
 ///
 /// **Shape limits**: sorted_seq `[len_sorted]`; values, output
@@ -90,10 +90,15 @@ impl<T: Element> SearchsortedPlan<T> {
         }
         if !matches!(
             T::KIND,
-            ElementKind::F32 | ElementKind::F64 | ElementKind::I32 | ElementKind::I64
+            ElementKind::F32
+                | ElementKind::F64
+                | ElementKind::I32
+                | ElementKind::I64
+                | ElementKind::F16
+                | ElementKind::Bf16
         ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::SearchsortedPlan: today only f32 / f64 / i32 / i64 wired",
+                "baracuda-kernels::SearchsortedPlan: dtype must be f32 / f64 / i32 / i64 / f16 / bf16",
             ));
         }
         let precision_guarantee = PrecisionGuarantee {
@@ -185,6 +190,32 @@ impl<T: Element> SearchsortedPlan<T> {
         let status = match T::KIND {
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_searchsorted_f32_run(
+                    self.desc.num_queries,
+                    self.desc.len_sorted,
+                    right_flag,
+                    seq_ptr,
+                    val_ptr,
+                    out_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_searchsorted_f16_run(
+                    self.desc.num_queries,
+                    self.desc.len_sorted,
+                    right_flag,
+                    seq_ptr,
+                    val_ptr,
+                    out_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_searchsorted_bf16_run(
                     self.desc.num_queries,
                     self.desc.len_sorted,
                     right_flag,

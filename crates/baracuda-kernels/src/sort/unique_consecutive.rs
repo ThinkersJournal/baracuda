@@ -9,7 +9,7 @@
 //! - Up to 0.1.0-alpha.210 the output slots were numbered by an atomic counter (block-race order, NOT row order) and `counts` was always 1;
 //!   both are fixed (ordered scan-based compaction, no atomics for slot numbering).
 //!
-//! Dtype coverage: `f32, f64, i32, i64`. Set-valued — no BW.
+//! Dtype coverage: `f32, f64, i32, i64, f16, bf16`. Set-valued — no BW.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -65,7 +65,7 @@ pub struct UniqueConsecutiveArgs<'a, T: Element> {
 /// [`UniquePlan`](crate::UniquePlan), which composes sort + this.
 /// Set-valued — no BW.
 ///
-/// **Dtypes**: `{f32, f64, i32}`.
+/// **Dtypes**: `{f32, f64, i32, i64, f16, bf16}`.
 ///
 /// **Shape limits**: `[batch, row_len]` input; `[batch, max_unique]`
 /// outputs; `[batch]` counter. `max_unique == row_len` is the
@@ -105,10 +105,15 @@ impl<T: Element> UniqueConsecutivePlan<T> {
         }
         if !matches!(
             T::KIND,
-            ElementKind::F32 | ElementKind::F64 | ElementKind::I32 | ElementKind::I64
+            ElementKind::F32
+                | ElementKind::F64
+                | ElementKind::I32
+                | ElementKind::I64
+                | ElementKind::F16
+                | ElementKind::Bf16
         ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::UniqueConsecutivePlan: today only f32 / f64 / i32 / i64 wired",
+                "baracuda-kernels::UniqueConsecutivePlan: dtype must be f32 / f64 / i32 / i64 / f16 / bf16",
             ));
         }
         let sku = build_unique_sku::<T>(SortKind::UniqueConsecutive);
@@ -186,6 +191,34 @@ impl<T: Element> UniqueConsecutivePlan<T> {
         let status = match T::KIND {
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_unique_consecutive_f32_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    self.desc.max_unique,
+                    in_ptr,
+                    vals_ptr,
+                    counts_ptr,
+                    counter_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_unique_consecutive_f16_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    self.desc.max_unique,
+                    in_ptr,
+                    vals_ptr,
+                    counts_ptr,
+                    counter_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_unique_consecutive_bf16_run(
                     self.desc.batch,
                     self.desc.row_len,
                     self.desc.max_unique,

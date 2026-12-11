@@ -2,7 +2,7 @@
 //! `sort_backward` plan — scatter `dy` via the saved indices.
 //!
 //! `dx[batch, indices[batch, i]] = dy[batch, i]`. Launcher zeros `dx`
-//! before the scatter. Trailblazer dtype coverage: `f32, f64`.
+//! before the scatter. Dtype coverage: `f32, f64, f16, bf16`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -49,7 +49,7 @@ pub struct SortBackwardArgs<'a, T: Element> {
 /// **When to use**: BW for [`SortPlan`](crate::SortPlan). Consumes
 /// the FW's saved `indices` verbatim.
 ///
-/// **Dtypes**: `{f32, f64, i32, i64}` (matches FW).
+/// **Dtypes**: `{f32, f64, f16, bf16}` (gradients are FP-only).
 ///
 /// **Shape limits**: rank-2 `[batch, row_len]`; `row_len ≤ 1024`.
 ///
@@ -77,9 +77,12 @@ impl<T: Element> SortBackwardPlan<T> {
             T::KIND,
             "SortBackwardPlan",
         )?;
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::SortBackwardPlan: today only f32 / f64 grads supported",
+                "baracuda-kernels::SortBackwardPlan: grads must be f32 / f64 / f16 / bf16",
             ));
         }
         let sku = build_sku::<T>(SortKind::SortBackward);
@@ -144,6 +147,30 @@ impl<T: Element> SortBackwardPlan<T> {
         let status = match T::KIND {
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_sort_backward_f32_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    dy_ptr,
+                    idx_ptr,
+                    dx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_sort_backward_f16_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    dy_ptr,
+                    idx_ptr,
+                    dx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_sort_backward_bf16_run(
                     self.desc.batch,
                     self.desc.row_len,
                     dy_ptr,

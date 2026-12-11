@@ -5,7 +5,7 @@
 //! equal keys preserve input order via tie-break on original index.
 //! PyTorch `torch.msort`.
 //!
-//! Trailblazer dtype coverage: FW `f32, f64, i32, i64`; BW `f32, f64`.
+//! Trailblazer dtype coverage: FW `f32, f64, i32, i64, f16, bf16`; BW `f32, f64, f16, bf16`.
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -55,7 +55,7 @@ pub struct MsortArgs<'a, T: Element> {
 /// pipelines). Pair with
 /// [`MsortBackwardPlan`](crate::MsortBackwardPlan).
 ///
-/// **Dtypes**: FW `{f32, f64, i32, i64}`.
+/// **Dtypes**: FW `{f32, f64, i32, i64, f16, bf16}`.
 ///
 /// **Shape limits**: rank-2 `[batch, row_len]`; `row_len ≤ 1024`.
 ///
@@ -134,6 +134,32 @@ impl<T: Element> MsortPlan<T> {
         let status = match T::KIND {
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_msort_f32_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    desc_flag,
+                    in_ptr,
+                    vals_ptr,
+                    idx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_msort_f16_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    desc_flag,
+                    in_ptr,
+                    vals_ptr,
+                    idx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_msort_bf16_run(
                     self.desc.batch,
                     self.desc.row_len,
                     desc_flag,
@@ -226,7 +252,7 @@ pub struct MsortBackwardArgs<'a, T: Element> {
 ///
 /// **When to use**: BW for [`MsortPlan`](crate::MsortPlan).
 ///
-/// **Dtypes**: `{f32, f64}`.
+/// **Dtypes**: `{f32, f64, f16, bf16}`.
 ///
 /// **Shape limits**: rank-2 `[batch, row_len]`; `row_len ≤ 1024`.
 ///
@@ -254,9 +280,12 @@ impl<T: Element> MsortBackwardPlan<T> {
             T::KIND,
             "MsortBackwardPlan",
         )?;
-        if !matches!(T::KIND, ElementKind::F32 | ElementKind::F64) {
+        if !matches!(
+            T::KIND,
+            ElementKind::F32 | ElementKind::F64 | ElementKind::F16 | ElementKind::Bf16
+        ) {
             return Err(Error::Unsupported(
-                "baracuda-kernels::MsortBackwardPlan: today only f32 / f64 grads supported",
+                "baracuda-kernels::MsortBackwardPlan: grads must be f32 / f64 / f16 / bf16",
             ));
         }
         let sku = build_sku::<T>(SortKind::MsortBackward);
@@ -321,6 +350,30 @@ impl<T: Element> MsortBackwardPlan<T> {
         let status = match T::KIND {
             ElementKind::F32 => unsafe {
                 baracuda_kernels_sys::baracuda_kernels_msort_backward_f32_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    dy_ptr,
+                    idx_ptr,
+                    dx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::F16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_msort_backward_f16_run(
+                    self.desc.batch,
+                    self.desc.row_len,
+                    dy_ptr,
+                    idx_ptr,
+                    dx_ptr,
+                    core::ptr::null_mut(),
+                    0,
+                    stream_ptr,
+                )
+            },
+            ElementKind::Bf16 => unsafe {
+                baracuda_kernels_sys::baracuda_kernels_msort_backward_bf16_run(
                     self.desc.batch,
                     self.desc.row_len,
                     dy_ptr,
