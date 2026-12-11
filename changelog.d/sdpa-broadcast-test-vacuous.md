@@ -24,6 +24,13 @@ now take both signs. Test-only. Verified on sm_89
 
 The `powi` backward and GELU-erf comparison tests now also fail if the kernel writes nothing (13 of 13 pass on sm_89).
 
+More `baracuda-kernels` tests that could not fail are fixed, test-only: the direct-FFI GEMV and dense GEMM tests used
+an all-zero `A` (the fill pattern is constant at modulus 7), which also left the initial `D` of the `beta` cases all
+zero; the large-row and extra-dtype argsort tests accepted indices that are all 0 and now require a permutation;
+instance-norm backward checked only finiteness; a bf16 Gumbel-softmax backward and a truncated batched SVD case
+accepted zeros; and two cases whose expected result is 0 now start from a non-zero buffer. Verified on sm_89
+(driver 621.47): the 9 files pass.
+
 `baracuda-cuda-emit` now lowers `ScalarExpr::Qualified` (rounding mode, flush-to-zero, approximate) at f32 / f32s,
 and a rounding mode at f64, where it declined before (ROADMAP SA-46). A rounding mode is the intrinsic that carries it
 (`__fadd_rd`, `__dsqrt_ru`, ...); `ftz` flushes each operand and the result; `approx` is the PTX fast instruction for

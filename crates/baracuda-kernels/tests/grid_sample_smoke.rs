@@ -107,7 +107,8 @@ fn grid_sample_zero_pad_oob_f32() {
     let host_grid: Vec<f32> = vec![-2.0, -2.0];
     let dev_in = DeviceBuffer::from_slice(&ctx, &host_in).expect("up in");
     let dev_grid = DeviceBuffer::from_slice(&ctx, &host_grid).expect("up grid");
-    let mut dev_out: DeviceBuffer<f32> = DeviceBuffer::zeros(&ctx, 1).expect("alloc");
+    // Not 0: the expected sample is 0, so the kernel must be seen to write it.
+    let mut dev_out = DeviceBuffer::from_slice(&ctx, &[7.0f32]).expect("alloc");
     let desc = GridSampleDescriptor {
         n,
         c,

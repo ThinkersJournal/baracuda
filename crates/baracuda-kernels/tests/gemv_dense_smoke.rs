@@ -74,7 +74,7 @@ fn cpu_gemv(
     out
 }
 
-/// Deterministic, sign-spanning fill pattern.
+/// Deterministic, sign-spanning fill pattern. `modulus` must not be 7: `(i * 7 + 3) % 7` is the same for every `i`.
 fn pattern(i: usize, scale: f64, modulus: i32, offset: f64) -> f64 {
     (((i as i32 * 7 + 3) % modulus) as f64 + offset) * scale
 }
@@ -114,7 +114,7 @@ fn run_gemv_f32(
 
     let host_a: Vec<f64> = (0..a_len).map(|i| pattern(i, 0.25, 13, -6.0)).collect();
     let host_b: Vec<f64> = (0..b_len).map(|i| pattern(i, 0.125, 11, -5.0)).collect();
-    let host_d: Vec<f64> = (0..d_len).map(|i| pattern(i, 0.5, 7, -3.0)).collect();
+    let host_d: Vec<f64> = (0..d_len).map(|i| pattern(i, 0.5, 11, -5.0)).collect();
 
     let expected = cpu_gemv(
         nu,
@@ -305,7 +305,7 @@ fn gemv_f32_direct_ffi() {
     let (ctx, stream) = gpu_context();
     let (n, k) = (6usize, 8usize);
 
-    let host_a: Vec<f32> = (0..k).map(|i| pattern(i, 0.5, 7, -3.0) as f32).collect();
+    let host_a: Vec<f32> = (0..k).map(|i| pattern(i, 0.5, 11, -5.0) as f32).collect();
     let host_b: Vec<f32> = (0..k * n)
         .map(|i| pattern(i, 0.25, 5, -2.0) as f32)
         .collect();

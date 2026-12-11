@@ -22,9 +22,21 @@ fn setup() -> (Context, Stream) {
     (ctx, stream)
 }
 
+/// Every index exactly once. Order alone does not show it: all-zero indices read as sorted.
+#[cfg(feature = "device-tests")]
+fn check_permutation(indices: &[i32]) {
+    let mut seen = indices.to_vec();
+    seen.sort_unstable();
+    assert!(
+        seen.iter().enumerate().all(|(i, &v)| v as usize == i),
+        "argsort indices are not a permutation"
+    );
+}
+
 #[cfg(feature = "device-tests")]
 fn check_ascending<T: PartialOrd + Copy + core::fmt::Debug>(input: &[T], indices: &[i32]) {
     assert_eq!(input.len(), indices.len());
+    check_permutation(indices);
     for i in 1..indices.len() {
         let a = input[indices[i - 1] as usize];
         let b = input[indices[i] as usize];
@@ -142,6 +154,7 @@ fn argsort_i16_descending() {
     stream.synchronize().expect("sync");
     let mut got = vec![0i32; input.len()];
     dev_idx.copy_to_host(&mut got).expect("dl");
+    check_permutation(&got);
     // Descending check.
     for i in 1..got.len() {
         let a = input[got[i - 1] as usize];
@@ -176,6 +189,7 @@ fn argsort_f16_basic() {
     stream.synchronize().expect("sync");
     let mut got = vec![0i32; input.len()];
     dev_idx.copy_to_host(&mut got).expect("dl");
+    check_permutation(&got);
     for i in 1..got.len() {
         let a = input[got[i - 1] as usize].to_f32();
         let b = input[got[i] as usize].to_f32();
@@ -209,6 +223,7 @@ fn argsort_bf16_basic() {
     stream.synchronize().expect("sync");
     let mut got = vec![0i32; input.len()];
     dev_idx.copy_to_host(&mut got).expect("dl");
+    check_permutation(&got);
     for i in 1..got.len() {
         let a = input[got[i - 1] as usize].to_f32();
         let b = input[got[i] as usize].to_f32();
@@ -253,6 +268,7 @@ fn argsort_fp8e4m3_basic() {
     stream.synchronize().expect("sync");
     let mut got = vec![0i32; input.len()];
     dev_idx.copy_to_host(&mut got).expect("dl");
+    check_permutation(&got);
     // Check ordering using float-equivalent values.
     for i in 1..got.len() {
         let a = float_eq[got[i - 1] as usize];

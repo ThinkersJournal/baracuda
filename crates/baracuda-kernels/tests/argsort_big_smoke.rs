@@ -21,9 +21,21 @@ fn setup() -> (Context, Stream) {
     (ctx, stream)
 }
 
+/// Every index exactly once. Order alone does not show it: all-zero indices read as sorted.
+#[cfg(feature = "device-tests")]
+fn check_permutation(indices: &[i32]) {
+    let mut seen = indices.to_vec();
+    seen.sort_unstable();
+    assert!(
+        seen.iter().enumerate().all(|(i, &v)| v as usize == i),
+        "argsort indices are not a permutation"
+    );
+}
+
 #[cfg(feature = "device-tests")]
 fn check_sorted_ascending<T: PartialOrd + Copy + core::fmt::Debug>(input: &[T], indices: &[i32]) {
     assert_eq!(input.len(), indices.len());
+    check_permutation(indices);
     for i in 1..indices.len() {
         let a = input[indices[i - 1] as usize];
         let b = input[indices[i] as usize];
@@ -39,6 +51,7 @@ fn check_sorted_ascending<T: PartialOrd + Copy + core::fmt::Debug>(input: &[T], 
 #[cfg(feature = "device-tests")]
 fn check_sorted_descending<T: PartialOrd + Copy + core::fmt::Debug>(input: &[T], indices: &[i32]) {
     assert_eq!(input.len(), indices.len());
+    check_permutation(indices);
     for i in 1..indices.len() {
         let a = input[indices[i - 1] as usize];
         let b = input[indices[i] as usize];
