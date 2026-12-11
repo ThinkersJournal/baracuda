@@ -16,6 +16,7 @@ use half::{bf16, f16};
 const F16_EPS: f32 = 9.77e-4;
 const BF16_EPS: f32 = 7.81e-3;
 
+// Inputs start at -1.5 so the gate half takes both signs. With an all-negative gate every ReGLU output is zero.
 fn setup() -> (Context, Stream) {
     init().expect("driver init");
     let device = Device::get(0).expect("device 0");
@@ -102,7 +103,7 @@ fn reglu_fw_f32() {
     let split_dim: u8 = 1;
     let in_numel: usize = input_shape.iter().map(|&d| d as usize).product();
     let host_x: Vec<f32> = (0..in_numel)
-        .map(|i| ((i % 200) as f32) * 0.05 - 5.0)
+        .map(|i| ((i % 200) as f32) * 0.05 - 1.5)
         .collect();
     let expected = cpu_ref_f32(&host_x, &input_shape, split_dim as usize);
     let desc = GatedActivationDescriptor {
@@ -148,7 +149,7 @@ fn reglu_fw_f64() {
     let split_dim: u8 = 1;
     let in_numel: usize = input_shape.iter().map(|&d| d as usize).product();
     let host_x: Vec<f64> = (0..in_numel)
-        .map(|i| ((i % 200) as f64) * 0.05 - 5.0)
+        .map(|i| ((i % 200) as f64) * 0.05 - 1.5)
         .collect();
     let expected = cpu_ref_f64(&host_x, &input_shape, split_dim as usize);
     let desc = GatedActivationDescriptor {
@@ -193,7 +194,7 @@ fn reglu_fw_f16() {
     let split_dim: u8 = 1;
     let in_numel: usize = input_shape.iter().map(|&d| d as usize).product();
     let host_x: Vec<f16> = (0..in_numel)
-        .map(|i| f16::from_f32(((i % 200) as f32) * 0.05 - 5.0))
+        .map(|i| f16::from_f32(((i % 200) as f32) * 0.05 - 1.5))
         .collect();
     let x_f32: Vec<f32> = host_x.iter().map(|v| v.to_f32()).collect();
     let expected = cpu_ref_f32(&x_f32, &input_shape, split_dim as usize);
@@ -245,7 +246,7 @@ fn reglu_fw_bf16() {
     let split_dim: u8 = 1;
     let in_numel: usize = input_shape.iter().map(|&d| d as usize).product();
     let host_x: Vec<bf16> = (0..in_numel)
-        .map(|i| bf16::from_f32(((i % 200) as f32) * 0.05 - 5.0))
+        .map(|i| bf16::from_f32(((i % 200) as f32) * 0.05 - 1.5))
         .collect();
     let x_f32: Vec<f32> = host_x.iter().map(|v| v.to_f32()).collect();
     let expected = cpu_ref_f32(&x_f32, &input_shape, split_dim as usize);

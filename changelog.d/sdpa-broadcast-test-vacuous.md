@@ -17,6 +17,10 @@ Two more such tests in the `reduce_*` files are fixed: the bf16 population varia
 was below the tolerance floor) and a product-gradient axis case whose expected gradient was all zeros. Test-only.
 Verified on sm_89 (driver 621.47): both files pass (28 of 28), and with the outputs zeroed only a refusal test passes.
 
+All 8 ReGLU tests (forward and backward, 4 dtypes) fed an all-negative input, so every expected value was zero and the
+positive branch of the kernel was never exercised. The inputs now take both signs. Test-only. Verified on sm_89
+(driver 621.47): 8 of 8 pass, and with the outputs zeroed all 8 fail.
+
 `baracuda-cuda-emit` now lowers `ScalarExpr::Qualified` (rounding mode, flush-to-zero, approximate) at f32 / f32s,
 and a rounding mode at f64, where it declined before (ROADMAP SA-46). A rounding mode is the intrinsic that carries it
 (`__fadd_rd`, `__dsqrt_ru`, ...); `ftz` flushes each operand and the result; `approx` is the PTX fast instruction for
