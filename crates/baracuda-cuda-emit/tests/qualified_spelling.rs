@@ -24,11 +24,12 @@ fn source(body: Expr, n_in: u8, dt: ElementKind) -> Result<String, String> {
 }
 
 fn q(round: RoundMode, ftz: bool, approx: bool) -> Numerics {
-    let mut n = Numerics::default();
-    n.round = round;
-    n.ftz = ftz;
-    n.approx = approx;
-    n
+    Numerics {
+        round,
+        ftz,
+        approx,
+        ..Numerics::default()
+    }
 }
 
 #[test]

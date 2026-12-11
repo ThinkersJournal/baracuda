@@ -539,11 +539,12 @@ fn fma_has_one_rounding_in_f32_and_f64() {
 }
 
 fn numerics(round: RoundMode, ftz: bool, approx: bool) -> Numerics {
-    let mut n = Numerics::default();
-    n.round = round;
-    n.ftz = ftz;
-    n.approx = approx;
-    n
+    Numerics {
+        round,
+        ftz,
+        approx,
+        ..Numerics::default()
+    }
 }
 
 /// Operands that separate the rounding modes and both flush steps, as values of `dt`.
