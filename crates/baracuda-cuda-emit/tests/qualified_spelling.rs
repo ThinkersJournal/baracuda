@@ -72,12 +72,34 @@ fn flush_to_zero_and_approx_reach_the_source() {
 }
 
 #[test]
-fn half_compute_declines_a_qualifier_by_name() {
-    let e = source(
-        (input(0) + input(1)).qualified(q(RoundMode::TowardZero, false, false)),
-        2,
-        ElementKind::F16,
-    )
-    .expect_err("f16 has no spelling");
-    assert!(e.contains("SA-46"), "{e}");
+fn half_compute_rounds_in_the_operation_and_in_the_conversion() {
+    for (dt, narrow) in [
+        (ElementKind::F16, "__float2half"),
+        (ElementKind::Bf16, "__float2bfloat16"),
+    ] {
+        for (mode, suffix) in [
+            (RoundMode::NearestEven, "rn"),
+            (RoundMode::TowardZero, "rz"),
+            (RoundMode::TowardNegInf, "rd"),
+            (RoundMode::TowardPosInf, "ru"),
+        ] {
+            let body = (input(0) + input(1)).qualified(q(mode, false, false));
+            let s = source(body, 2, dt).expect("half");
+            assert!(
+                s.contains(&format!("{narrow}_{suffix}(__fadd_{suffix}(")),
+                "{s}"
+            );
+        }
+    }
+}
+
+#[test]
+fn half_compute_never_drops_flush_to_zero_or_approx() {
+    for n in [
+        q(RoundMode::NearestEven, true, false),
+        q(RoundMode::NearestEven, false, true),
+    ] {
+        let body = input(0).sqrt().qualified(n);
+        source(body, 1, ElementKind::F16).expect_err("rounding mode only at f16");
+    }
 }

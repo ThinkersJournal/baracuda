@@ -35,6 +35,7 @@ fn bytes_of(dt: ElementKind) -> usize {
         I16 | U16 => 2,
         F32 | F32Strict | I32 | U32 => 4,
         F64 | I64 => 8,
+        F16 | Bf16 => 2,
         other => panic!("typed test: unsupported {other:?}"),
     }
 }
@@ -44,6 +45,10 @@ fn encode(v: f64, dt: ElementKind) -> Vec<u8> {
     match dt {
         F32 | F32Strict => (v as f32).to_le_bytes().to_vec(),
         F64 => v.to_le_bytes().to_vec(),
+        F16 | Bf16 => {
+            let bits = TypedBuffer::from_f64_as(dt, &[1], &[v]).bits_at(0) as u16;
+            bits.to_le_bytes().to_vec()
+        }
         other => panic!("typed test input must be a float, got {other:?}"),
     }
 }
@@ -60,6 +65,10 @@ fn value(bits: u128, t: ElementKind) -> Result<i128, f64> {
         U32 => Ok(i128::from(bits as u32)),
         F32 | F32Strict => Err(f64::from(f32::from_bits(bits as u32))),
         F64 => Err(f64::from_bits(bits as u64)),
+        // Half results compare by bit pattern; any NaN equals any NaN.
+        F16 if bits & 0x7fff > 0x7c00 => Err(f64::NAN),
+        Bf16 if bits & 0x7fff > 0x7f80 => Err(f64::NAN),
+        F16 | Bf16 => Ok(bits as i128),
         other => panic!("typed test: unsupported {other:?}"),
     }
 }
@@ -202,8 +211,10 @@ fn oracle_output(c: &Case, p: &Prepared) -> TypedBuffer {
         if c.dt == F32 || c.dt == F32Strict {
             let col32: Vec<f32> = col.iter().map(|v| *v as f32).collect();
             TypedBuffer::from_f32(&[n], &col32)
-        } else {
+        } else if c.dt == F64 {
             TypedBuffer::from_f64(&[n], col)
+        } else {
+            TypedBuffer::from_f64_as(c.dt, &[n], col)
         }
     };
     let bufs: Vec<TypedBuffer> = p.xs.iter().map(to_buf).collect();
@@ -646,6 +657,55 @@ fn directed_cases(dt: ElementKind, ftz: bool) -> Vec<Case> {
 fn qualified_rounding_modes_match_the_oracle_in_f32_and_f64() {
     let mut cases = directed_cases(F32, false);
     cases.extend(directed_cases(F64, false));
+    run_cases(cases);
+}
+
+/// f16 and bf16 operands, including each format's extremes and subnormals.
+fn half_operands(dt: ElementKind) -> Vec<f64> {
+    let mut v = vec![
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        3.0,
+        -3.0,
+        0.1,
+        -0.1,
+        255.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ];
+    if dt == F16 {
+        // Largest finite, smallest normal, smallest subnormal, and one step above 1.
+        v.extend([65504.0, -65504.0, 2.0f64.powi(-14), 2.0f64.powi(-24)]);
+        v.extend([-(2.0f64.powi(-24)), 1.0 + 2.0f64.powi(-10)]);
+    } else {
+        let max = f64::from(f32::from_bits(0x7f7f_0000));
+        v.extend([max, -max, 2.0f64.powi(-126), 2.0f64.powi(-133)]);
+        v.extend([-(2.0f64.powi(-133)), 1.0 + 2.0f64.powi(-7)]);
+    }
+    v
+}
+
+#[test]
+fn qualified_rounding_modes_match_the_oracle_in_f16_and_bf16() {
+    let mut cases = Vec::new();
+    for dt in [F16, Bf16] {
+        let values = half_operands(dt);
+        // A plan has no half `Fma`.
+        for op in DIRECTED.into_iter().filter(|op| *op != QualOp::Fma) {
+            for (tag, mode) in MODES {
+                cases.push(Case {
+                    tag: format!("q_{op:?}_{tag}_{dt:?}"),
+                    body: directed_op(op).qualified(numerics(mode, false, false)),
+                    dt,
+                    out: dt,
+                    xs: cross(&values, op.arity()),
+                });
+            }
+        }
+    }
     run_cases(cases);
 }
 

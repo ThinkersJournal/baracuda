@@ -13,7 +13,7 @@
 //!   32-bit result, and integer `Clamp` goes through an explicit `min`/`max`.
 //! - **Bitcast**: the `__*_as_*` reinterpret intrinsics (no pointer cast, no aliasing).
 //! - **Qualified** (ROADMAP SA-46): rounding mode, flush-to-zero and approximate forms, see
-//!   `qualified_f32` / `qualified_f64`.
+//!   `qualified_f32` / `qualified_f64` / `qualified_f16`.
 //!
 //! The semantics being matched are `unpopped::cast_ref`'s; the end-to-end check is the
 //! device test `tests/typed_exprs.rs`, which compares against that oracle.
@@ -271,6 +271,66 @@ pub(crate) fn qualified_f64(
     Ok(Spelling::Spelled(call))
 }
 
+/// [`ScalarExpr::Qualified`] on native `__half` operands: a rounding mode only.
+///
+/// [`ScalarExpr::Qualified`]: unpopped::ir::ScalarExpr::Qualified
+pub(crate) fn qualified_f16(
+    op: QualOp,
+    args: Vec<String>,
+    n: Numerics,
+) -> Result<Spelling, LowerError> {
+    qualified_half(op, args, n, "__half2float", "__float2half")
+}
+
+/// [`qualified_f16`] for `__nv_bfloat16` operands.
+pub(crate) fn qualified_bf16(
+    op: QualOp,
+    args: Vec<String>,
+    n: Numerics,
+) -> Result<Spelling, LowerError> {
+    qualified_half(op, args, n, "__bfloat162float", "__float2bfloat16")
+}
+
+/// The operation in `f32` under the rounding mode, then converted under the same mode. For a
+/// directed mode the two roundings equal one, because every half value is an `f32` value; for
+/// nearest-even `f32` is wide enough that the second rounding changes nothing for these five
+/// operations. `Fma` has no such guarantee and is declined.
+fn qualified_half(
+    op: QualOp,
+    args: Vec<String>,
+    n: Numerics,
+    widen: &str,
+    narrow: &str,
+) -> Result<Spelling, LowerError> {
+    let Some(r) = rsuf(n.round) else {
+        return qualified_decline(format!(
+            "cuda backend: {op:?} has no intrinsic for RoundMode::{:?}",
+            n.round
+        ));
+    };
+    if n.ftz || n.approx || args.len() != op.arity() {
+        return qualified_decline(format!(
+            "cuda backend: at half compute a qualifier is a rounding mode only \
+             ({op:?}, ftz {}, approx {})",
+            n.ftz, n.approx
+        ));
+    }
+    let a: Vec<String> = args.iter().map(|x| format!("{widen}({x})")).collect();
+    let call = match op {
+        QualOp::Add => format!("__fadd_{r}({}, {})", a[0], a[1]),
+        QualOp::Sub => format!("__fsub_{r}({}, {})", a[0], a[1]),
+        QualOp::Mul => format!("__fmul_{r}({}, {})", a[0], a[1]),
+        QualOp::Div => format!("__fdiv_{r}({}, {})", a[0], a[1]),
+        QualOp::Sqrt => format!("__fsqrt_{r}({})", a[0]),
+        QualOp::Fma | QualOp::Rsqrt | QualOp::Recip | QualOp::Exp2 | QualOp::Log2 | QualOp::Cos => {
+            return qualified_decline(format!(
+                "cuda backend: {op:?} takes no rounding mode at half compute"
+            ));
+        }
+    };
+    Ok(Spelling::Spelled(format!("{narrow}_{r}({call})")))
+}
+
 /// Every other compute dtype declines a qualifier; it is never dropped.
 pub(crate) fn qualified_other(
     op: QualOp,
@@ -278,8 +338,8 @@ pub(crate) fn qualified_other(
     n: Numerics,
 ) -> Result<Spelling, LowerError> {
     qualified_decline(format!(
-        "cuda backend: Qualified {op:?} ({:?}, ftz {}, approx {}) is spelled only at f32 / f32s \
-         and f64; half compute has no spelling here yet (ROADMAP SA-46)",
+        "cuda backend: Qualified {op:?} ({:?}, ftz {}, approx {}) is spelled at f32 / f32s, f64 \
+         and native f16 / bf16 only (ROADMAP SA-46)",
         n.round, n.ftz, n.approx
     ))
 }

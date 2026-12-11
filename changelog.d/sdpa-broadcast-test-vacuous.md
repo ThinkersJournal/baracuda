@@ -10,6 +10,8 @@ broadcast cases fail and the other 5 pass.
 and a rounding mode at f64, where it declined before (ROADMAP SA-46). A rounding mode is the intrinsic that carries it
 (`__fadd_rd`, `__dsqrt_ru`, ...); `ftz` flushes each operand and the result; `approx` is the PTX fast instruction for
 `Sqrt`, `Rsqrt`, `Recip`, `Exp2` and `Log2` and `__cosf` for `Cos`, while `Div` stays exact because `div.approx.f32` is
-documented only for divisors up to 2^126. f16 / bf16 still decline by name. Verified on sm_89 (RTX 4070 Laptop, driver
-621.47): `typed_exprs` 9 of 9, directed rounding and flush-to-zero bit for bit against the Unpopped oracle, the
+documented only for divisors up to 2^126. f16 / bf16 elementwise bodies take a rounding mode on `Add`, `Sub`, `Mul`,
+`Div` and `Sqrt` (the `f32` intrinsic, then the conversion under the same mode); `ftz`, `approx` and `Fma` there
+decline by name. Verified on sm_89 (RTX 4070 Laptop, driver
+621.47): `typed_exprs` 10 of 10, directed rounding and flush-to-zero bit for bit against the Unpopped oracle, the
 approximate forms inside `unpopped::numerics::approx_within`.

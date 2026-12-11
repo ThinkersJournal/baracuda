@@ -694,6 +694,9 @@ fn cuda_lowering_with<'a>(
         match dtype {
             ElementKind::F32 | ElementKind::F32Strict => &typed::qualified_f32,
             ElementKind::F64 => &typed::qualified_f64,
+            // Half operands are `__half` / `__nv_bfloat16` values only in the native bodies.
+            ElementKind::F16 if native_half => &typed::qualified_f16,
+            ElementKind::Bf16 if native_half => &typed::qualified_bf16,
             _ => &typed::qualified_other,
         };
     let constant: &'a dyn Fn(f64) -> Result<Spelling, LowerError> = match dtype {
