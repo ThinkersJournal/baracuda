@@ -1,6 +1,6 @@
 [package]
 name = "baracuda-cupti"
-version = "0.1.0-alpha.265"
+version = "0.1.0-alpha.266"
 description = "Safe Rust wrappers for CUPTI. Scaffolding at v0.1."
 edition.workspace = true
 license.workspace = true

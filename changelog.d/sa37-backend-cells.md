@@ -1,3 +1,0 @@
-kind: docs: OP-MATRIX Backend and shape cells corrected (SA-37)
----
-`OP-MATRIX.md` listed `BatchedQrPlan`, `BatchedQrMaterializePlan`, `BatchedOrmqrPlan` and `BatchedOrmqrWyPlan` as cuSOLVER. By their sources they are cuBLAS, bespoke, bespoke, and bespoke plus cuBLAS. Checked by reading the code at `26e19d03`; nothing was run on a device. The two batched QR rows now also state the `m ≥ n` requirement. Shape cells were corrected for the Cholesky, QR, ormqr, batch / group / instance norm, N-D FFT (the plans accept rank 1-3, not up to 4), `EmbeddingBag` and quantize rows (several said rank ≤ 8 where the plan takes a flat or 2-D tensor). The module docs of `linalg/qr_batched.rs` and `linalg/ormqr_batched.rs` no longer say batched QR is real-only.

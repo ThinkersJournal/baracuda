@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.266 - 2026-12-10
+
+`OP-MATRIX.md` listed `BatchedQrPlan`, `BatchedQrMaterializePlan`, `BatchedOrmqrPlan` and `BatchedOrmqrWyPlan` as cuSOLVER. By their sources they are cuBLAS, bespoke, bespoke, and bespoke plus cuBLAS. Checked by reading the code at `26e19d03`; nothing was run on a device. The two batched QR rows now also state the `m ≥ n` requirement. Shape cells were corrected for the Cholesky, QR, ormqr, batch / group / instance norm, N-D FFT (the plans accept rank 1-3, not up to 4), `EmbeddingBag` and quantize rows (several said rank ≤ 8 where the plan takes a flat or 2-D tensor). The module docs of `linalg/qr_batched.rs` and `linalg/ormqr_batched.rs` no longer say batched QR is real-only.
+
 ## 0.1.0-alpha.265 - 2026-12-10
 
 ROADMAP E4c: `Error::IndexOutOfRange` can name the first out-of-range index position in row-major order, as
