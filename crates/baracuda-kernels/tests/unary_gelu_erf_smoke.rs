@@ -100,6 +100,8 @@ fn ffi_unary_gelu_erf_matches_unary_gelu_bit_identical() {
     dev_y_erf.copy_to_host(&mut y_erf).expect("dl y_erf");
     dev_y_gelu.copy_to_host(&mut y_gelu).expect("dl y_gelu");
 
+    // Two buffers nothing wrote to would also compare equal.
+    assert!(y_erf.iter().any(|v| *v != 0.0), "gelu_erf wrote nothing");
     for (i, (a, b)) in y_erf.iter().zip(y_gelu.iter()).enumerate() {
         assert_eq!(
             a.to_bits(),

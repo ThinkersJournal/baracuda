@@ -22,6 +22,8 @@ positive branch of the kernel was never exercised. These inputs, and the same on
 now take both signs. Test-only. Verified on sm_89
 (driver 621.47): 8 of 8 ReGLU and 24 of 24 other gated tests pass; with the outputs zeroed all 8 ReGLU tests fail.
 
+The `powi` backward and GELU-erf comparison tests now also fail if the kernel writes nothing (13 of 13 pass on sm_89).
+
 `baracuda-cuda-emit` now lowers `ScalarExpr::Qualified` (rounding mode, flush-to-zero, approximate) at f32 / f32s,
 and a rounding mode at f64, where it declined before (ROADMAP SA-46). A rounding mode is the intrinsic that carries it
 (`__fadd_rd`, `__dsqrt_ru`, ...); `ftz` flushes each operand and the result; `approx` is the PTX fast instruction for

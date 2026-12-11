@@ -272,7 +272,8 @@ fn run_powi_bw_f32(n: i32, expect: impl Fn(f32, f32) -> f32) {
     let host_dy: Vec<f32> = (0..numel).map(|i| (i as f32) * 0.05 - 1.5).collect();
     let dev_x = DeviceBuffer::from_slice(&ctx, &host_x).expect("upload x");
     let dev_dy = DeviceBuffer::from_slice(&ctx, &host_dy).expect("upload dy");
-    let mut dev_dx: DeviceBuffer<f32> = DeviceBuffer::zeros(&ctx, numel).expect("alloc dx");
+    // Not zeros: at n = 0 the expected gradient is zero, so the kernel must be seen to overwrite this.
+    let mut dev_dx = DeviceBuffer::from_slice(&ctx, &vec![7.0f32; numel]).expect("alloc dx");
     let stride = contiguous_stride(shape);
     let desc = UnaryParamBackwardDescriptor {
         kind: UnaryKind::PowI,
