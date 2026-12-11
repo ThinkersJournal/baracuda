@@ -282,4 +282,13 @@ fn softmax_bw_bf16_2d() {
         let diff = (got[i].to_f32() - expected_f32[i]).abs();
         assert!(diff <= tol, "bf16 softmax BW @ {i}: diff={diff}");
     }
+    // The per-element floor is wider than the values, so also bound the total error by the reference's size.
+    let err: f32 = (0..numel)
+        .map(|i| (got[i].to_f32() - expected_f32[i]).abs())
+        .sum();
+    let mag: f32 = expected_f32.iter().map(|v| v.abs()).sum();
+    assert!(
+        err < 0.5 * mag,
+        "bf16 softmax BW: total error {err}, reference {mag}"
+    );
 }

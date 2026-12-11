@@ -31,6 +31,10 @@ instance-norm backward checked only finiteness; a bf16 Gumbel-softmax backward a
 accepted zeros; and two cases whose expected result is 0 now start from a non-zero buffer. Verified on sm_89
 (driver 621.47): the 9 files pass.
 
+Three more, test-only: the Q4_0 MMVQ offset-plus-stride case had an expected value of exactly 0 (its activation ramp is
+orthogonal to the weights), a bf16 softmax backward case had values under the tolerance floor, and the Bernoulli
+`p = 0` case started from a zeroed output. Verified on sm_89 (driver 621.47): the 3 files pass (18 of 18).
+
 `baracuda-cuda-emit` now lowers `ScalarExpr::Qualified` (rounding mode, flush-to-zero, approximate) at f32 / f32s,
 and a rounding mode at f64, where it declined before (ROADMAP SA-46). A rounding mode is the intrinsic that carries it
 (`__fadd_rd`, `__dsqrt_ru`, ...); `ftz` flushes each operand and the result; `approx` is the PTX fast instruction for

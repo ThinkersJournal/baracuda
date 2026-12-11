@@ -89,7 +89,8 @@ fn bernoulli_p_zero() {
     let shape = [N as i32];
     let stride = contiguous_stride(shape);
 
-    let mut dev_y: DeviceBuffer<Bool> = DeviceBuffer::zeros(&ctx, N).expect("alloc y");
+    // Not zeros: the expected output is all 0, so the kernel must be seen to write it.
+    let mut dev_y = DeviceBuffer::from_slice(&ctx, &vec![Bool(1); N]).expect("alloc y");
     let mut dev_ws: DeviceBuffer<u8> = DeviceBuffer::zeros(&ctx, N * 4).expect("alloc workspace");
 
     let desc = RandomDescriptor {
