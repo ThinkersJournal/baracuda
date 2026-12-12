@@ -2162,6 +2162,19 @@ PM task 2026-10-24 (CireSnave's idea): diff every spec / design / plan / README 
 - **SA-34 nvImageCodec encoder and batch / GPU-resident batch decode** (JPEG2000 / WebP / BMP / DICOM specifics). open. `crates/baracuda-nvimagecodec/README.md:23`.
 - **SA-35 Rename `Error::CutlassInternal` to `KernelInternal` and move `Error` into `baracuda-kernels-types` before 1.0.** done. `ARCHITECTURE.md:401`; `CutlassInternal` appears in 110 files, `KernelInternal` in none (checked). **Done in alpha.72** (PM ruled option B: one breaking PR; `baracuda_cutlass::Error` stays as a re-export). Marked Breaking, no second-number bump while the line is alpha.
 
+### NVIDIA emitter proof owed (from Unpopped's union measurement, 2026-12-12)
+
+Unpopped counts these 39 survey rows Done (the IR expresses them and the checker accepts them) although its reference interpreter does not run all of each one. By CireSnave's decision of 2026-12-12, proof on real NVIDIA hardware is owed by the NVIDIA emitter and tracked here. Recording only: it is not ranked, and a row listed here is not shown to behave correctly on hardware. Row numbers are those of Unpopped's per-survey evidence files.
+
+- **SA-52 Hardware proof owed.** open.
+  - CUDA: 13 persistent kernels, stream-K, work stealing; 20 syncwarp with a member mask; 38 2:4 structured sparse mma; 46 bulk and tensor copies, prefetch, reduce-copy; 48 tensor maps, device-side replace; 70 atomic load/store with orders and scopes; 90 special registers; 91 nanosleep, clock.
+  - CuTe: 21 cache/evict hints, memory ordering on load/store; 28 thread/block/cluster/warp identity, smid; 49 CTA barrier, named barriers, masked warp sync; 51 cluster arrive/wait/relaxed, ids, DSMEM; 52 mbarrier operations incl. peer arrive; 57 cluster launch control, persistent and stream-K schedulers.
+  - CUTLASS: 9 stream-K; 49 tensor-map im2col descriptors; 50 conv stream-K / split-K; 57 cluster launch control try_cancel; 59 two-SM UMMA; 62 tensor-map load/store, box, swizzle; 64 tensor-map reduce-add store, L2 prefetch; 88 pipelines (tensor-map async, mbarrier, producer/consumer).
+  - Mojo: 2 lane, warp, SM ids; 5 cluster launch control, persistent kernels, PDL; 14 syncwarp(mask); 24 cluster reduce/gather, cluster shared memory, cluster sync; 30 two-CTA MMA with multicast; 35 tensor-map tile types, swizzle, pipeline state.
+  - Slang: 11 coherent / volatile qualifiers; 22 clustered and multi-prefix wave ops; 29 `Atomic<T>` with memory orders; 56 shader clock.
+  - ThunderKittens: 9 global layout with tensor-map bundle; 25 out-of-bounds zero fill on tensor-map loads.
+  - Triton: 9 cache modifier, eviction policy, volatile; 11 tensor descriptors load/store; 29 atomic load, store, poll; 30 descriptor reducing store; 51 persistent kernels, stream-K, CLC.
+
 ### Parser/emitter ownership (CireSnave ruling 2026-10-24)
 
 CireSnave, verbatim (relayed by the PM): "Our Baracuda project was already handed the job of maintaining the parser and emitter for CUDA. I'm thinking it would make sense for Baracuda to also maintain the CUTLASS parser and emitter since Baracuda already has CUTLASS code as part of their project." Baracuda owns the CUDA **and** CUTLASS parser + emitter for Unpopped. Unpopped is surveying and designing its IR first (full union); the module interface comes from its design doc.
