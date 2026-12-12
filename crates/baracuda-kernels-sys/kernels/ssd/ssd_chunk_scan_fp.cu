@@ -52,30 +52,14 @@
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 #include <cuda_bf16.h>
+#include "../include/baracuda_dtype_promote.cuh"
 
 namespace baracuda { namespace ssd {
 
 // ---- dtype helpers ----
 
-template <typename T>
-__device__ __forceinline__ float load_as_f32(T x) { return (float)x; }
-template <>
-__device__ __forceinline__ float load_as_f32<__half>(__half x) { return __half2float(x); }
-template <>
-__device__ __forceinline__ float load_as_f32<__nv_bfloat16>(__nv_bfloat16 x) {
-    return __bfloat162float(x);
-}
-
-template <typename T>
-__device__ __forceinline__ T store_from_f32(float v) { return (T)v; }
-template <>
-__device__ __forceinline__ __half store_from_f32<__half>(float v) {
-    return __float2half(v);
-}
-template <>
-__device__ __forceinline__ __nv_bfloat16 store_from_f32<__nv_bfloat16>(float v) {
-    return __float2bfloat16(v);
-}
+using ::baracuda::load_as_f32;
+using ::baracuda::store_from_f32;
 
 // =========================================================================
 // FW kernel — naive per-(b, h) sequential recurrence
