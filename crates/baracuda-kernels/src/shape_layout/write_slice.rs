@@ -495,6 +495,7 @@ fn dispatch_kind(k: ElementKind) -> Option<(i32, bool)> {
         ElementKind::Fp8E4M3FNUZ => (1, false),
         ElementKind::Fp8E5M2 => (1, false),
         ElementKind::Fp8E5M2FNUZ => (1, false),
+        ElementKind::Fp8E4M3B15 => (1, false),
         ElementKind::F8E8M0 => (1, false),
         ElementKind::F8E6M2 => (1, false),
         ElementKind::F16 => (2, false),

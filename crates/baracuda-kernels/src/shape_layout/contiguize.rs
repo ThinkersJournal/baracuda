@@ -397,6 +397,7 @@ fn type_size_matches_kind<T>(kind: ElementKind) -> bool {
         | ElementKind::Fp8E4M3FNUZ
         | ElementKind::Fp8E5M2
         | ElementKind::Fp8E5M2FNUZ
+        | ElementKind::Fp8E4M3B15
         | ElementKind::F8E8M0
         | ElementKind::F8E6M2
         | ElementKind::I4
