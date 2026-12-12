@@ -24,7 +24,7 @@ const ALLOC: &str = "has no CUDA spelling";
 /// A kernel local of an element type the emitter does not compute in (`Bool` since the fixtures of unpopped 0.112); refused before any statement.
 const LOCAL: &str = "is not lowered (no CUDA spelling";
 
-/// Variants the CUDA backend refuses today (every statement added by unpopped 0.112 is refused by name; none lowers), with where it stops them (fixtures-list order). Since ROADMAP S12a: `Collective`,
+/// Variants the CUDA backend refuses today (every statement added by unpopped 0.112 and 0.116 is refused by name; none lowers), with where it stops them (fixtures-list order). Since ROADMAP S12a: `Collective`,
 /// `MbarInit`, `MbarArrive`, `MbarWait`, `Tcgen05Commit`, `Tcgen05Alloc`, `Tcgen05Dealloc`, `Tcgen05RelinquishPermit` and `Tcgen05Ld`
 /// LOWER (a subgroup launch of 32 lanes, a `Private` array and a `U64` barrier are spelled now), `MbarCompleteTx` and `CopyBulk` are refused at
 /// their own statement arm, and the warpgroup / matrix statements stop at an element type with no CUDA spelling (the fixtures' half tiles).
@@ -32,6 +32,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("LetGroup", STATEMENT),
     ("AssignGroup", STATEMENT),
     ("StoreAggregate", STATEMENT),
+    ("LoadGroup", STATEMENT),
     ("MarkedLoad", STATEMENT),
     ("MarkedStore", STATEMENT),
     ("AtomicLoad", STATEMENT),
@@ -65,6 +66,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("TileLoad", ALLOC),
     ("TileMma", ALLOC),
     ("TileFill", ALLOC),
+    ("TileConvert", ALLOC),
     ("TileStore", ALLOC),
     ("BindlessLoad", STATEMENT),
     ("BindlessStore", STATEMENT),

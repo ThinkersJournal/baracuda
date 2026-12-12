@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuda-emit"
-version = "0.112.0"
+version = "0.116.0"
 dependencies = [
  "baracuda-cuda-parse",
  "baracuda-driver",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuda-parse"
-version = "0.112.0"
+version = "0.116.0"
 dependencies = [
  "fishstringer-slang-parse",
  "tree-sitter",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuda-seam"
-version = "0.112.0"
+version = "0.116.0"
 dependencies = [
  "baracuda-cuda-emit",
  "fireline-grammar",
@@ -1141,21 +1141,21 @@ checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
 name = "fireline-announce"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a607ffdfd0379a89927762a788a6a31049390053866130f05cdbd735d72f46cd"
+checksum = "a97047e6e65040779e9ac6f053192ef53e8e9a528d898c675bb927b97933f00b"
 
 [[package]]
 name = "fireline-grammar"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "feb2f535c3b77c6dca35638502a8d7a4fadd47d22d6803710e497655f8530826"
+checksum = "9f64614da0c6af637b50a4774e4fb023c5cde240452820c6c8b49bde6fc3d274"
 
 [[package]]
 name = "fireline-synth"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "476909882cc4cbd6123de1e3f9e71b4e0d96f8095828858c3ca1336eda42ddc6"
+checksum = "1b19d2d26ab4f1aa14c511ed71aa072b6218192faa802e711553c3b5ce9090e8"
 dependencies = [
  "fireline-grammar",
  "unpopped-vocab",
@@ -1163,9 +1163,9 @@ dependencies = [
 
 [[package]]
 name = "fishstringer-slang-emit"
-version = "0.26.0"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da2081fba37633e08fb61a34f54460f972162e66752f01e0474520fac88b8dfe"
+checksum = "a7956d0d80308d2bb303fc0b67c23dbb0558bab50cb23ba76b3a4106c50dbc0e"
 dependencies = [
  "kiss-vulkan-vocab",
  "unpopped",
@@ -1174,9 +1174,9 @@ dependencies = [
 
 [[package]]
 name = "fishstringer-slang-parse"
-version = "0.26.0"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "efd826be15c337c31f981e2d979fbd2764eb485ba0175ef061e2668639da4ecd"
+checksum = "604d5e97b69a5264bc798cc4fc5fac5fe44e4e666b58ce0a1b0f0c2947d39eed"
 dependencies = [
  "tree-sitter",
  "tree-sitter-slang",
@@ -1643,9 +1643,9 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "unpopped"
-version = "0.112.1"
+version = "0.116.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a38f17389b4707891e5a8063f71807b47cd5c1e396b8b4a1b398996ab8f981d5"
+checksum = "854740c04a5a330ee30506563230d65ff1dd40a4391bd2dd125ded4702cac48a"
 dependencies = [
  "libm",
  "serde",
@@ -1655,9 +1655,9 @@ dependencies = [
 
 [[package]]
 name = "unpopped-convert"
-version = "0.112.1"
+version = "0.116.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91c4bd4df4419752655e7e0081f84d673637c93d30e50568e83524ba1a995d66"
+checksum = "f812e046f9418d2ee5e2cfc6e23f39f21ca3dc1a69ce7af897aa3d1e40408ea3"
 dependencies = [
  "tree-sitter",
  "unpopped",
@@ -1666,9 +1666,9 @@ dependencies = [
 
 [[package]]
 name = "unpopped-cpu-c"
-version = "0.112.1"
+version = "0.116.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02ba5feb22a928c9994515d8f75e503da110ae5b6d033dd168dc817b4032d9e6"
+checksum = "807564cfa505c76e070921ce002cdccd3c155ee6e862b18cfccb9451c3d909e0"
 dependencies = [
  "unpopped",
  "unpopped-vocab",
@@ -1676,9 +1676,9 @@ dependencies = [
 
 [[package]]
 name = "unpopped-vocab"
-version = "0.112.1"
+version = "0.116.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a29d4d20d465717ecd1b37f567d0d7f4877a73e8948768c9ed7cec88d9f3857"
+checksum = "deed38d179206e8dea628d6cf23abcd5c3347069361c914fef7a5fac4d9fbe39"
 dependencies = [
  "float8",
  "half",

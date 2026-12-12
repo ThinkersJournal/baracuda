@@ -7,8 +7,9 @@
 //!
 //! # The sparse atoms (`m16n8k16`, `F16` or `Bf16`)
 //!
-//! They are the dense `m16n8k16` constructor with [`MmaAtom::with_sparse_24`] applied with these layouts (PTX ISA 9.5
-//! section 9.7.16.6.2.1, Figures 121 and 122), with `tig = lane % 4` and `gid = lane / 4`:
+//! They are [`MmaAtom::nvidia_m16n8k16_sparse_f16_f32`] and [`MmaAtom::nvidia_m16n8k16_sparse_bf16_f32`] (names
+//! `nvidia.mma.sp.m16n8k16.*`), whose layouts are (PTX ISA 9.5 section 9.7.16.6.2.1, Figures 121 and 122), with
+//! `tig = lane % 4` and `gid = lane / 4`:
 //!
 //! - compressed `A`: value `v` of a lane is row `gid + 8 * (v / 2)`, kept value `v % 2` of `k` group `tig` (compressed
 //!   column `2 * tig + v % 2`), the flat modes `(4, 32) (8, 1) (2, 16) (2, 8)`;
@@ -18,9 +19,8 @@
 //! Each value's low four bits become one field of the 32-bit metadata operand, which the lanes with `tig = 0`
 //! supply. As in PTX, the result is undefined unless the two positions of a field are increasing.
 
-use unpopped::mma::MmaAtom;
+use unpopped::mma::{MmaAtom, MmaAtomError};
 use unpopped_vocab::ElementKind;
-use unpopped_vocab::layout_algebra::Layout;
 
 /// How an operand element reaches its `.b32` register.
 #[derive(Clone, Copy)]
@@ -31,33 +31,20 @@ enum Input {
     Tf32,
 }
 
-fn flat(modes: &[(i64, i64)]) -> Option<Layout> {
-    let leaves: Result<Vec<Layout>, _> = modes.iter().map(|&(s, d)| Layout::leaf(s, d)).collect();
-    Layout::from_modes(&leaves.ok()?).ok()
-}
-
-/// The sparse atom over the dense `m16n8k16` atom `base` (see the module docs).
-fn sparse_m16n8k16(base: MmaAtom, meta: ElementKind) -> Option<MmaAtom> {
-    let a = flat(&[(4, 32), (8, 1), (2, 16), (2, 8)])?;
-    let m = flat(&[(4, 0), (8, 1), (4, 16), (2, 8)])?;
-    base.with_sparse_24(&a, (meta, &m)).ok()
-}
-
-/// Whether `atom` is the sparse atom over `base` with either metadata type.
-fn is_sparse_of(atom: &MmaAtom, base: fn() -> MmaAtom) -> bool {
-    atom.is_sparse()
-        && [ElementKind::U32, ElementKind::I32]
-            .into_iter()
-            .any(|meta| sparse_m16n8k16(base(), meta).as_ref() == Some(atom))
+/// Whether `atom` is what `ctor` builds with either metadata type.
+fn is_either_meta(atom: &MmaAtom, ctor: fn(ElementKind) -> Result<MmaAtom, MmaAtomError>) -> bool {
+    [ElementKind::U32, ElementKind::I32]
+        .into_iter()
+        .any(|meta| ctor(meta).is_ok_and(|a| a == *atom))
 }
 
 /// The PTX shape and input type of an atom this module lowers.
 fn form(atom: &MmaAtom) -> Option<(&'static str, Input)> {
     let is = |other: MmaAtom| *atom == other;
-    if is_sparse_of(atom, MmaAtom::nvidia_m16n8k16_f16_f32) {
+    if is_either_meta(atom, MmaAtom::nvidia_m16n8k16_sparse_f16_f32) {
         return Some(("m16n8k16", Input::F16));
     }
-    if is_sparse_of(atom, MmaAtom::nvidia_m16n8k16_bf16_f32) {
+    if is_either_meta(atom, MmaAtom::nvidia_m16n8k16_sparse_bf16_f32) {
         return Some(("m16n8k16", Input::Bf16));
     }
     Some(if is(MmaAtom::nvidia_m16n8k16_f16_f32()) {
