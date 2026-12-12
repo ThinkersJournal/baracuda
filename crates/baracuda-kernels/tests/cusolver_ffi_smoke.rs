@@ -3,12 +3,9 @@
 //!
 //! Each plan family gets at least one FFI symbol smoke test that
 //! verifies the symbol is callable, runs successfully on a valid
-//! input, and reports `info == 0` (or the analogous success flag).
-//! We don't cross-check against the Rust plan-layer output for every
-//! symbol — the FFI wrapper is a near-1:1 forwarder of the same
-//! cuSOLVER entry points the Rust plan calls, so a status-code +
-//! info check is sufficient to catch real wiring bugs (wrong dtype
-//! cast, swapped arg order, missing workspace query, etc.).
+//! input, reports `info == 0`, and returns a result that satisfies the
+//! operation's defining identity (`A = U S V^T`, `A x = b`, ...), so a
+//! wrong dtype, swapped argument or unwritten output fails.
 //!
 //! Coverage matches the deliverables of Phase 22:
 //! - Cholesky (f32 + c-free)
@@ -118,6 +115,63 @@ fn tall_matrix_f32(m: usize, n: usize, seed: u32) -> Vec<f32> {
     a
 }
 
+/// Downloads a device buffer of `len` elements.
+fn host(buf: &DeviceBuffer<f32>, len: usize) -> Vec<f32> {
+    let mut v = vec![0f32; len];
+    buf.copy_to_host(&mut v).expect("download");
+    v
+}
+
+/// Column-major product of an `m x k` and a `k x n` matrix.
+fn matmul(a: &[f32], b: &[f32], m: usize, k: usize, n: usize) -> Vec<f32> {
+    let mut c = vec![0f32; m * n];
+    for j in 0..n {
+        for i in 0..m {
+            c[j * m + i] = (0..k).map(|l| a[l * m + i] * b[j * k + l]).sum();
+        }
+    }
+    c
+}
+
+/// Transpose of a column-major `m x n` matrix.
+fn transpose(a: &[f32], m: usize, n: usize) -> Vec<f32> {
+    (0..m * n).map(|x| a[(x % n) * m + x / n]).collect()
+}
+
+fn identity(n: usize) -> Vec<f32> {
+    (0..n * n)
+        .map(|x| if x % (n + 1) == 0 { 1.0 } else { 0.0 })
+        .collect()
+}
+
+/// The upper triangle (the `R` of a factorization) of a column-major `m x n` matrix, as `k x n`.
+fn upper(a: &[f32], m: usize, k: usize, n: usize) -> Vec<f32> {
+    (0..k * n)
+        .map(|x| {
+            let (i, j) = (x % k, x / k);
+            if i <= j { a[j * m + i] } else { 0.0 }
+        })
+        .collect()
+}
+
+/// `u[:, ..k] * diag(s) * v^T`, with `u` `m x k`, `vt` `k x n`.
+fn usvt(u: &[f32], s: &[f32], vt: &[f32], m: usize, k: usize, n: usize) -> Vec<f32> {
+    let us: Vec<f32> = (0..m * k).map(|x| u[x] * s[x / m]).collect();
+    matmul(&us, vt, m, k, n)
+}
+
+/// Every element within `1e-4` of the expected one, relative to the largest expected magnitude (at least 1).
+fn assert_close(what: &str, got: &[f32], want: &[f32]) {
+    assert_eq!(got.len(), want.len(), "{what}: length");
+    let tol = 1e-4 * want.iter().fold(1f32, |m, v| m.max(v.abs()));
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        assert!(
+            (g - w).abs() <= tol,
+            "{what}: element {i}: got {g}, want {w}"
+        );
+    }
+}
+
 #[test]
 fn cholesky_f32_ffi() {
     let (ctx, stream) = setup();
@@ -151,6 +205,11 @@ fn cholesky_f32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "cholesky info != 0 (SPD failure)");
+
+    let nu = n as usize;
+    let u = upper(&host(&dev_a, nu * nu), nu, nu, nu);
+    let utu = matmul(&transpose(&u, nu, nu), &u, nu, nu, nu);
+    assert_close("cholesky U^T U = A", &utu, &a_host);
 }
 
 #[test]
@@ -188,6 +247,26 @@ fn lu_f32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "lu info != 0");
+
+    let nu = n as usize;
+    let lu = host(&dev_a, nu * nu);
+    let mut pivot = vec![0i32; nu];
+    dev_pivot.copy_to_host(&mut pivot).expect("dl pivot");
+    let mut pa = a_host.clone();
+    for (i, &p) in pivot.iter().enumerate() {
+        for j in 0..nu {
+            pa.swap(j * nu + i, j * nu + (p as usize - 1));
+        }
+    }
+    let l: Vec<f32> = (0..nu * nu)
+        .map(|x| match (x % nu).cmp(&(x / nu)) {
+            core::cmp::Ordering::Greater => lu[x],
+            core::cmp::Ordering::Equal => 1.0,
+            core::cmp::Ordering::Less => 0.0,
+        })
+        .collect();
+    let product = matmul(&l, &upper(&lu, nu, nu, nu), nu, nu, nu);
+    assert_close("lu L U = P A", &product, &pa);
 }
 
 #[test]
@@ -224,6 +303,12 @@ fn qr_f32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "qr info != 0");
+
+    let (mu, nu) = (m as usize, n as usize);
+    let r = upper(&host(&dev_a, mu * nu), mu, nu, nu);
+    let rtr = matmul(&transpose(&r, nu, nu), &r, nu, nu, nu);
+    let ata = matmul(&transpose(&a_host, mu, nu), &a_host, nu, mu, nu);
+    assert_close("qr R^T R = A^T A", &rtr, &ata);
 }
 
 #[test]
@@ -297,6 +382,12 @@ fn ormqr_f32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "ormqr info != 0");
+
+    let q = host(&dev_q, mu * mu);
+    let qtq = matmul(&transpose(&q, mu, mu), &q, mu, mu, mu);
+    assert_close("ormqr Q^T Q = I", &qtq, &identity(mu));
+    let r = upper(&host(&dev_a, mu * mu), mu, mu, mu);
+    assert_close("ormqr Q R = A", &matmul(&q, &r, mu, mu, mu), &a_host);
 }
 
 #[test]
@@ -341,6 +432,22 @@ fn svd_f32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "svd info != 0");
+
+    let (mu, nu, ku) = (m as usize, n as usize, k as usize);
+    let s = host(&dev_s, ku);
+    assert!(
+        s.windows(2).all(|w| w[0] >= w[1]) && s[ku - 1] > 0.0,
+        "{s:?}"
+    );
+    let product = usvt(
+        &host(&dev_u, mu * mu),
+        &s,
+        &host(&dev_vt, nu * nu),
+        mu,
+        ku,
+        nu,
+    );
+    assert_close("svd U S V^T = A", &product, &a_host);
 }
 
 #[test]
@@ -399,6 +506,16 @@ fn svd_batched_f32_ffi() {
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     for (i, &v) in info_host.iter().enumerate() {
         assert_eq!(v, 0, "svd-batched slot {} info != 0", i);
+    }
+
+    let s = host(&dev_s, bu * nu);
+    let u = host(&dev_u, bu * nu * nu);
+    let v = host(&dev_v, bu * nu * nu);
+    for slot in 0..bu {
+        let at = slot * nu * nu..(slot + 1) * nu * nu;
+        let vt = transpose(&v[at.clone()], nu, nu);
+        let product = usvt(&u[at.clone()], &s[slot * nu..], &vt, nu, nu, nu);
+        assert_close("svd-batched U S V^T = A", &product, &a_host[at]);
     }
 }
 
@@ -476,6 +593,18 @@ fn svda_batched_f32_ffi() {
     for (i, &v) in info_host.iter().enumerate() {
         assert_eq!(v, 0, "svda-batched slot {} info != 0", i);
     }
+
+    let (mu, nu, ku) = (m as usize, n as usize, rank as usize);
+    let s = host(&dev_s, bu * ku);
+    let u = host(&dev_u, bu * mu * ku);
+    let v = host(&dev_v, bu * nu * ku);
+    for slot in 0..bu {
+        let vt = transpose(&v[slot * nu * ku..(slot + 1) * nu * ku], nu, ku);
+        let us = &u[slot * mu * ku..(slot + 1) * mu * ku];
+        let product = usvt(us, &s[slot * ku..], &vt, mu, ku, nu);
+        let want = &a_host[slot * mu * nu..(slot + 1) * mu * nu];
+        assert_close("svda-batched U S V^T = A", &product, want);
+    }
 }
 
 #[test]
@@ -513,6 +642,15 @@ fn eigh_f32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "eigh info != 0");
+
+    let nu = n as usize;
+    let w = host(&dev_w, nu);
+    assert!(w.windows(2).all(|p| p[0] <= p[1]), "{w:?}");
+    let v = host(&dev_a, nu * nu);
+    let vtv = matmul(&transpose(&v, nu, nu), &v, nu, nu, nu);
+    assert_close("eigh V^T V = I", &vtv, &identity(nu));
+    let vw: Vec<f32> = (0..nu * nu).map(|x| v[x] * w[x / nu]).collect();
+    assert_close("eigh A V = V w", &matmul(&a_host, &v, nu, nu, nu), &vw);
 }
 
 #[test]
@@ -560,6 +698,22 @@ fn eigh_c32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "eigh-c32 info != 0");
+
+    let w = host(&dev_w, nu);
+    assert!(w.windows(2).all(|p| p[0] <= p[1]), "{w:?}");
+    let z = host(&dev_a, nu * nu * 2);
+    let re: Vec<f32> = z.iter().step_by(2).copied().collect();
+    let im: Vec<f32> = z.iter().skip(1).step_by(2).copied().collect();
+    for (part, v) in [("re", &re), ("im", &im)] {
+        let vw: Vec<f32> = (0..nu * nu).map(|x| v[x] * w[x / nu]).collect();
+        assert_close(part, &matmul(&real, v, nu, nu, nu), &vw);
+    }
+    for j in 0..nu {
+        let norm: f32 = (j * nu..(j + 1) * nu)
+            .map(|x| re[x] * re[x] + im[x] * im[x])
+            .sum();
+        assert_close("eigh-c32 unit eigenvector", &[norm], &[1.0]);
+    }
 }
 
 #[test]
@@ -617,6 +771,35 @@ fn eig_f32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "eig info != 0");
+
+    // `w` holds the `n` real parts, then the `n` imaginary parts. A complex pair's vectors are
+    // columns `j` and `j + 1` of `vr`: `x = vr_j + i vr_{j+1}`.
+    let w = host(&dev_w, 2 * nu);
+    let (wr, wi) = w.split_at(nu);
+    let vr = host(&dev_vr, nu * nu);
+    let av = matmul(&a_host, &vr, nu, nu, nu);
+    let mut want = vec![0f32; nu * nu];
+    let mut j = 0;
+    while j < nu {
+        let col = j * nu..(j + 1) * nu;
+        assert!(
+            vr[col.clone()].iter().any(|v| v.abs() > 0.1),
+            "zero eigenvector {j}"
+        );
+        if wi[j] == 0.0 {
+            for x in col {
+                want[x] = wr[j] * vr[x];
+            }
+            j += 1;
+        } else {
+            for x in col {
+                want[x] = wr[j] * vr[x] - wi[j] * vr[x + nu];
+                want[x + nu] = wi[j] * vr[x] + wr[j] * vr[x + nu];
+            }
+            j += 2;
+        }
+    }
+    assert_close("eig A v = lambda v", &av, &want);
 }
 
 #[test]
@@ -666,6 +849,17 @@ fn lstsq_f32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "lstsq info != 0");
+
+    // The least-squares solution leaves a residual orthogonal to the columns of `A`.
+    let (mu, nu, ru) = (m as usize, n as usize, nrhs as usize);
+    let ax = matmul(&a_host, &host(&dev_x, nu * ru), mu, nu, ru);
+    let at = transpose(&a_host, mu, nu);
+    let atax = matmul(&at, &ax, nu, mu, ru);
+    assert_close(
+        "lstsq A^T A x = A^T b",
+        &atax,
+        &matmul(&at, &b_host, nu, mu, ru),
+    );
 }
 
 #[test]
@@ -708,6 +902,10 @@ fn solve_f32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "solve info != 0");
+
+    let (nu, ru) = (n as usize, nrhs as usize);
+    let x = host(&dev_b, nu * ru);
+    assert_close("solve A x = b", &matmul(&a_host, &x, nu, nu, ru), &b_host);
 }
 
 #[test]
@@ -752,4 +950,11 @@ fn inverse_f32_ffi() {
     let mut info_host = vec![0i32; 1];
     dev_info.copy_to_host(&mut info_host).expect("dl info");
     assert_eq!(info_host[0], 0, "inverse info != 0");
+
+    let inv = host(&dev_inv, nu * nu);
+    assert_close(
+        "inverse A A^-1 = I",
+        &matmul(&a_host, &inv, nu, nu, nu),
+        &identity(nu),
+    );
 }
