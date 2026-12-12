@@ -58,8 +58,8 @@
 //! long-context f16/bf16 attention. Phase 59a lifted the original
 //! Tier-1 head_dim=128 / no-GQA / no-extras restrictions:
 //!
-//! - **head_dim** ∈ {32, 64, 96, 128, 192, 256} (FA2 v2.8.3 ships
-//!   exactly these; 160/224/512 are NOT upstream-supported).
+//! - **head_dim** ∈ {32, 64, 96, 128, 160, 192, 224, 256, 512}
+//!   (`FA2_SUPPORTED_HEAD_DIMS`; Phase 60 added 160 / 224 / 512).
 //! - **GQA** supported when `num_heads % num_heads_k == 0` (FA2's
 //!   `h_h_k_ratio` broadcasts K/V heads in-kernel).
 //! - **ALiBi**, **sliding window**, **softcap** all plumbed through
@@ -108,9 +108,8 @@ impl BackendChoice {
     }
 }
 
-/// Upstream FA2 v2.8.3 supports exactly these forward head_dims.
-/// Used by both the heuristic and the eligibility check. 160, 224,
-/// and 512 are NOT supported — no upstream sources to vendor.
+/// Forward head_dims the FA2 path supports.
+/// Used by both the heuristic and the eligibility check.
 #[cfg(feature = "fa2")]
 const FA2_SUPPORTED_HEAD_DIMS: &[i32] = &[32, 64, 96, 128, 160, 192, 224, 256, 512];
 
@@ -174,8 +173,7 @@ fn is_full_mqa_broadcast<T: Element>(t: &TensorRef<'_, T, 4>, num_heads: i32) ->
 ///
 /// Phase 59a rules (expanded from Phase 42's Tier-1 gates):
 ///
-/// - **head_dim not in FA2 set → false.** FA2 v2.8.3 supports
-///   {32, 64, 96, 128, 192, 256}; head_dims 160/224/512 stay on bespoke.
+/// - **head_dim not in [`FA2_SUPPORTED_HEAD_DIMS`] → false.**
 /// - **dtype not in {f16, bf16} → false.** FA2 has no f32/f64 SKU.
 /// - **GQA divisibility broken → false.** FA2 requires
 ///   `num_heads % num_heads_k == 0`.
