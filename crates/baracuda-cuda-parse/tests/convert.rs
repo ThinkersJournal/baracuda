@@ -202,14 +202,11 @@ fn cuda_lifts_max_via_fmaxf() {
     let lifted = lift_reduction(&CUDA, src, "mx", F32).unwrap();
     assert_eq!(lifted.op.body, ScalarExpr::Input(0));
     assert_eq!(reduce_op(&lifted), Some(ReduceOp::Max));
-    // unpopped-convert lifts an ascending loop only from 0: it does not read the seed, so
-    // the `acc = in0[0]; i = 1` spelling is declined rather than lifted.
+    // The `acc = in0[0]; i = 1` spelling lifts to the same reduction (Unpopped#722).
     let seeded = "__global__ void mx(const float* in0, float* out, long long n){ float acc = in0[0]; for (long long i=1;i<n;i++) acc = fmaxf(acc, in0[i]); out[0] = acc; }";
-    let declined = lift_reduction(&CUDA, seeded, "mx", F32);
-    assert!(
-        format!("{declined:?}").contains("over consecutive elements from one end"),
-        "{declined:?}"
-    );
+    let lifted = lift_reduction(&CUDA, seeded, "mx", F32).unwrap();
+    assert_eq!(lifted.op.body, ScalarExpr::Input(0));
+    assert_eq!(reduce_op(&lifted), Some(ReduceOp::Max));
 }
 
 #[test]

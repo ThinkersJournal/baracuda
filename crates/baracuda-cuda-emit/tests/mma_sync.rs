@@ -18,10 +18,7 @@ fn flat(modes: &[(i64, i64)]) -> Layout {
     Layout::from_modes(&leaves).expect("a layout")
 }
 
-/// The layout of the metadata operand the emitter accepts.
-const META: [(i64, i64); 4] = [(4, 0), (8, 1), (4, 16), (2, 8)];
-
-/// `base` made 2:4 sparse with the `A` layout the emitter accepts and the metadata layout `meta`.
+/// `base` made 2:4 sparse with the PTX `A` layout and the metadata layout `meta`.
 fn sparse(base: MmaAtom, dtype: ElementKind, meta: &[(i64, i64)]) -> MmaAtom {
     let a = flat(&[(4, 32), (8, 1), (2, 16), (2, 8)]);
     base.with_sparse_24(&a, (dtype, &flat(meta)))
@@ -164,12 +161,14 @@ fn a_sixteen_bit_pair_is_packed_low_element_first() {
 
 #[test]
 fn a_sparse_atom_lowers_to_mma_sp_with_one_metadata_field_per_value() {
-    for (base, kind) in [
-        (MmaAtom::nvidia_m16n8k16_f16_f32(), "f16"),
-        (MmaAtom::nvidia_m16n8k16_bf16_f32(), "bf16"),
-    ] {
+    type Ctor = fn(ElementKind) -> Result<MmaAtom, unpopped::mma::MmaAtomError>;
+    let atoms: [(Ctor, &str); 2] = [
+        (MmaAtom::nvidia_m16n8k16_sparse_f16_f32, "f16"),
+        (MmaAtom::nvidia_m16n8k16_sparse_bf16_f32, "bf16"),
+    ];
+    for (ctor, kind) in atoms {
         for meta in [ElementKind::U32, ElementKind::I32] {
-            let k = kernel(sparse(base.clone(), meta, &META));
+            let k = kernel(ctor(meta).expect("an integer metadata type"));
             check_kernel(&k).expect("the fixture is well-formed");
             let g = Cuda.lower_kernel(&k).expect("a sparse atom lowers");
             let want = format!(
@@ -417,12 +416,12 @@ mod device {
         const PAIRS: [(u32, u32); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
         let gpu = gpu();
         let mut checked = 0usize;
-        for base in [
-            MmaAtom::nvidia_m16n8k16_f16_f32(),
-            MmaAtom::nvidia_m16n8k16_bf16_f32(),
+        for ctor in [
+            MmaAtom::nvidia_m16n8k16_sparse_f16_f32,
+            MmaAtom::nvidia_m16n8k16_sparse_bf16_f32,
         ] {
-            let (t, _, _) = base.dtypes();
-            let atom = sparse(base, ElementKind::U32, &META);
+            let atom = ctor(ElementKind::U32).expect("an integer metadata type");
+            let (t, _, _) = atom.dtypes();
             let mut dense = [0f32; 16 * 16];
             let mut comp = [0f32; 16 * 8];
             let mut positions = [0u32; 16 * 4];
