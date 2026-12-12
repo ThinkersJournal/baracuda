@@ -7,6 +7,7 @@
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use baracuda_driver::require_optional;
 use baracuda_runtime::memcpy2d::{self, PitchedBuffer};
 use baracuda_runtime::mempool::{self, MemoryPool};
 use baracuda_runtime::query::{self, MemoryType};
@@ -133,22 +134,20 @@ fn stream_write_value_32() {
 
     let buf: DeviceBuffer<u32> = DeviceBuffer::zeros(1).unwrap();
     // SAFETY: buf is a live 4-byte device allocation.
-    let result = unsafe { stream.write_value_32(buf.as_raw(), 0xCAFE_BABE, 0) };
-    match result {
-        Ok(()) => {
-            stream.synchronize().unwrap();
-            let mut back = [0u32; 1];
-            buf.copy_to_host(&mut back).unwrap();
-            assert_eq!(back[0], 0xCAFE_BABE);
-        }
-        Err(e) => {
-            // `cudaStreamWriteValue32` lives in the driver DLL on some
-            // CUDA builds and isn't re-exported from libcudart — that's
-            // a known gap. Users on those builds can call the
-            // Driver-API wrapper instead (`baracuda_driver::Stream::write_value_32`).
-            eprintln!("cudaStreamWriteValue32 not resolvable in runtime DLL: {e:?}");
-        }
-    }
+    // A missing export is a declared skip; any other error is a failure.
+    let op = match unsafe { stream.write_value_32(buf.as_raw(), 0xCAFE_BABE, 0) } {
+        Ok(()) => Some(()),
+        Err(baracuda_runtime::Error::Loader(_)) => None,
+        Err(e) => panic!("write_value_32: {e:?}"),
+    };
+    require_optional!(
+        op,
+        "cudaStreamWriteValue32 export (not resolvable in some runtime DLLs)"
+    );
+    stream.synchronize().unwrap();
+    let mut back = [0u32; 1];
+    buf.copy_to_host(&mut back).unwrap();
+    assert_eq!(back[0], 0xCAFE_BABE);
 }
 
 #[test]

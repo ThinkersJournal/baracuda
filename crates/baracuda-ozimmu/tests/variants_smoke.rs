@@ -114,6 +114,8 @@ fn variants_agree_on_well_conditioned_input() {
     let base = run_variant_dgemm(&h, &stream, &ctx, m, OzakiVariant::Base);
     let base_norm: f64 = base.iter().map(|v| v * v).sum::<f64>().sqrt();
 
+    assert!(base_norm > 0.0, "Base output is all zero");
+
     for variant in [OzakiVariant::EF, OzakiVariant::RN, OzakiVariant::H] {
         let got = run_variant_dgemm(&h, &stream, &ctx, m, variant);
         // Global magnitude relative error — absorbs single-cell
@@ -124,7 +126,7 @@ fn variants_agree_on_well_conditioned_input() {
             .map(|(b, g)| (b - g) * (b - g))
             .sum::<f64>()
             .sqrt();
-        let rel = diff_norm / base_norm.max(1e-300);
+        let rel = diff_norm / base_norm;
         assert!(
             rel < 1e-6,
             "variant {:?} disagreed with Base by relative {} \

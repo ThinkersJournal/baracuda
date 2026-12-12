@@ -147,8 +147,8 @@ fn e4m3_saturates_on_overflow() {
             v,
         );
         assert!(
-            v.abs() <= 448.0 + 1e-3,
-            "E4M3 saturating cast did not clamp: got {} (expected <= 448.0)",
+            (v - 448.0).abs() <= 1e-3,
+            "E4M3 saturating cast did not clamp: got {} (expected 448.0)",
             v,
         );
     }
