@@ -54,6 +54,14 @@
 //! `tcgen05.commit.cta_group::1.mbarrier::arrive::one`; `Tcgen05Mma` lowers to `tcgen05.mma.cta_group::1.kind::f16` for K-major unswizzled `Canonical` operands of `F16`/`Bf16`, an `F32` accumulator and `m = 128` (S12a-5; the rest is refused by name), and the forms ROADMAP S12 holds (a commit multicast with a `ctaMask`, an `mbarrier` arrive with a count or a
 //! mask, an `expect_tx` multicast) are not built.
 //!
+//! # `Mma`
+//!
+//! A dense `mma.sync.aligned` atom with an `F32` accumulator lowers: `m16n8k16` and `m16n8k8` with `F16` or `Bf16`
+//! inputs, `m16n8k8` and `m16n8k4` with tf32 inputs, each as its shipped [`unpopped::mma::MmaAtom`] constructor builds
+//! it. The 2:4 sparse `m16n8k16` atoms (`F16`, `Bf16`) lower to `mma.sp::ordered_metadata`, with the layouts stated
+//! in `mma_sync`; that needs a toolchain with PTX ISA 8.5. The fragments are `Private` arrays (a 16-bit float one may
+//! be declared and accessed), and the source needs sm_80 or newer. Every other atom is declined by name.
+//!
 //! # Stage 3: the four statements ruled by board 434 C (NVIDIA only)
 //!
 //! `CopyAsync`, `AsyncCommit` and `AsyncWait` lower to `cp.async.ca.shared.global`, `cp.async.commit_group` and
@@ -356,6 +364,8 @@ struct Cx<'a> {
     tcgen05_used: bool,
     /// The kernel uses an `mbarrier` statement (needs sm_80 or newer; ROADMAP S12a-2).
     mbar_used: bool,
+    /// The kernel uses an `mma.sync` statement (needs sm_80 or newer).
+    mma_used: bool,
     /// The kernel lowers a statement under a patent risk note (board 434 C).
     flagged: bool,
     /// The kernels a `LaunchGrid` may start: empty outside [`lower_launch_module`].
@@ -1325,6 +1335,32 @@ impl Cx<'_> {
                     *b_ty, *negate_a, *negate_b,
                 )?;
             }
+            // `D = A.B + C` over `Private` fragments, one warp: the atoms of `mma_sync`.
+            Stmt::Mma {
+                atom,
+                a,
+                b,
+                c,
+                d,
+                extra,
+            } => {
+                let body = crate::mma_sync::lines(atom, [*a, *b, *c, *d], extra)
+                    .ok_or_else(|| {
+                        refuse(format!(
+                            "kernel `{}`: statement `Mma` with atom `{}` is not lowered by the CUDA backend yet",
+                            self.k.name,
+                            atom.name()
+                        ))
+                    })?;
+                self.mma_used = true;
+                self.line("{");
+                self.depth += 1;
+                for l in body {
+                    self.line(&l);
+                }
+                self.depth -= 1;
+                self.line("}");
+            }
             other => {
                 return Err(refuse(format!(
                     "kernel `{}`: statement `{}` is not lowered by the CUDA backend yet",
@@ -1947,7 +1983,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
             }
             // A `Private` allocation is a per-thread register array (`pv<i>`), declared at the top of the kernel (ROADMAP S12a-4).
             (MemorySpace::Private, Extent::Static(_)) => {
-                if alloc_ctype(a.elem).is_none() {
+                if alloc_ctype(a.elem).is_none() && half_ctype(a.elem).is_none() {
                     return Err(refuse(format!(
                         "kernel `{}`: allocation `{}` of element type {:?} has no CUDA spelling",
                         k.name, a.name, a.elem
@@ -2026,6 +2062,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         async_used: false,
         tcgen05_used: false,
         mbar_used: false,
+        mma_used: false,
         flagged: false,
         children,
         launch_used: false,
@@ -2041,7 +2078,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
                 // The tensor-memory address `tcgen05.alloc` writes (one word per block); an ordinary access to it is refused.
                 cx.line(&format!("__shared__ unsigned int tm{i};"));
             } else if matches!(a.space, MemorySpace::Private) {
-                let t = alloc_ctype(a.elem).unwrap_or_default();
+                let t = alloc_ctype(a.elem)
+                    .or_else(|| half_ctype(a.elem).map(str::to_string))
+                    .unwrap_or_default();
                 cx.line(&format!("{t} pv{i}[{n}];"));
             } else if is_half_tile(a.elem) && alloc_ctype(a.elem).is_none() {
                 // ROADMAP S12a-5: a 16-bit float tile is raw bits (`unsigned short`), 128-byte aligned so a matrix descriptor (which drops the
@@ -2081,6 +2120,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     if cx.mbar_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mbarrier needs sm_80 or newer\"\n#endif\n");
     }
+    if cx.mma_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mma.sync needs sm_80 or newer\"\n#endif\n");
+    }
     if cx.flagged {
         notes.push_str("// Lowers an asynchronous-copy or collective statement under a patent risk note (board 434 C, docs/PATENT-SWEEP.md hits 22 and 23). Not a clearance.\n");
     }
@@ -2115,6 +2157,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.mbar_used {
         iface = iface.with_requires("mbarrier (sm_80 or newer)");
+    }
+    if cx.mma_used {
+        iface = iface.with_requires("mma.sync (sm_80 or newer)");
     }
     if cx.launch_used {
         iface = iface.with_requires(
