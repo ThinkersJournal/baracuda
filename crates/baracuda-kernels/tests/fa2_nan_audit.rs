@@ -140,6 +140,10 @@ macro_rules! suite {
             fn zero(y: &[f32], c: &Cfg, h: usize, r: usize) -> bool {
                 row(y, c, h, r).iter().all(|v| *v == 0.0)
             }
+            /// Finite, and not the all-zero row an unwritten output has.
+            fn live(y: &[f32], c: &Cfg, h: usize, r: usize) -> bool {
+                fin(y, c, h, r) && !zero(y, c, h, r)
+            }
             fn all_rows(c: &Cfg) -> Vec<(usize, usize)> {
                 (0..c.h)
                     .flat_map(|h| (0..c.q).map(move |r| (h, r)))
@@ -242,7 +246,7 @@ macro_rules! suite {
                 let masked: Vec<_> = (0..64).map(|r| (0, r)).collect();
                 let vis: Vec<_> = (64..128).map(|r| (0, r)).collect();
                 assert!(ok(&c, &masked, &y, zero), "causal masked: {}", bad(&c, &masked, &y, zero));
-                assert!(ok(&c, &vis, &y, fin), "causal visible: {}", bad(&c, &vis, &y, fin));
+                assert!(ok(&c, &vis, &y, live), "causal visible: {}", bad(&c, &vis, &y, live));
             }
 
             // ---- GQA --------------------------------------------------------------------------------------------------------------
@@ -295,7 +299,7 @@ macro_rules! suite {
                 let masked: Vec<_> = (0..120).map(|r| (0, r)).collect();
                 let vis: Vec<_> = (120..192).map(|r| (0, r)).collect();
                 assert!(ok(&c, &masked, &y, zero), "window masked: {}", bad(&c, &masked, &y, zero));
-                assert!(ok(&c, &vis, &y, fin), "window visible: {}", bad(&c, &vis, &y, fin));
+                assert!(ok(&c, &vis, &y, live), "window visible: {}", bad(&c, &vis, &y, live));
             }
 
             // ---- softcap ---------------------------------------------------------------------------------------------------------

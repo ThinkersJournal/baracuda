@@ -551,6 +551,11 @@ fn check_pytorch_invariant<T: Copy + 'static>(
     elem: ElementKind,
     tol: f64,
 ) {
+    // An all-zero gradient also sums to zero.
+    assert!(
+        got.iter().any(|&g| _to_f64_via_bytes(g, elem).abs() > 1e-3),
+        "ctc bw {elem:?}: the gradient is all zero"
+    );
     for t in 0..t_max as usize {
         for sample in 0..n as usize {
             let mut sum = 0f64;
