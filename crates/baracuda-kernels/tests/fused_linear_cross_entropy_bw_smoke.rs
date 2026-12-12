@@ -405,6 +405,10 @@ fn flce_bw_f32_dy_scalar_2_doubles_gradients() {
     dev_grad_input_2.copy_to_host(&mut grad_input_2).unwrap();
     dev_grad_weight_2.copy_to_host(&mut grad_weight_2).unwrap();
 
+    // Zero gradients would satisfy the 2x relation.
+    assert!(grad_input_1.iter().any(|&g| g.abs() > 1e-3));
+    assert!(grad_weight_1.iter().any(|&g| g.abs() > 1e-3));
+
     // Verify grad_input_2 ≈ 2 · grad_input_1 within tight FP tol.
     for i in 0..grad_input_1.len() {
         let want = grad_input_1[i] * 2.0;

@@ -16,6 +16,19 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.271 - 2026-12-12
+
+Test-only (SA-17). In `baracuda-kernels`, the CTC backward invariant tests, the fully-masked-row audit and two fused
+linear cross-entropy tests now require a non-zero result: each passed on an all-zero output. Verified on sm_89
+(driver 621.47): the four files pass as written and fail with their downloads zeroed (one host-only test excepted).
+- `cusolver_ffi_smoke`: the 13 tests checked only status and `info`. Each now also checks the defining identity of its result (`A = U S V^T`, `A x = b`, and so on). Verified on sm_89, driver 621.47: 13 pass, and all 13 fail when the downloaded results are scaled by 1.001.
+
+- `unpopped`, `unpopped-vocab`, `unpopped-convert`, `unpopped-cpu-c` `~0.112` to `~0.116.8`; `fishstringer-slang-*` `~0.26` to `~0.28`. `fireline-*` `~0.21` to `~0.22`.
+- `mma.sp` atoms are now the ones `MmaAtom::nvidia_m16n8k16_sparse_{f16,bf16}_f32` build. A sparse atom built by hand over the dense `mma.sync` name is declined.
+- `extern_asm_cuda` declines a declaration with memory operands (`ExternDecl::mem`), by name.
+- A reduction seeded from element 0 with the loop from 1 now lifts (unpopped-convert); it was declined.
+- `baracuda-cuda-emit`, `baracuda-cuda-parse` and `baracuda-cuda-seam` are 0.116.0, following the unpopped line they work with.
+
 ## 0.1.0-alpha.270 - 2026-12-12
 
 In the CUDA emitter: `Stmt::Mma` lowers for the dense `mma.sync.aligned` atoms with an `f32` accumulator

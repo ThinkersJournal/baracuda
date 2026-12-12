@@ -164,12 +164,12 @@ fn flce_real_gpu_memory_under_bound() {
         savings_ratio
     );
 
-    // Sanity: out shouldn't be NaN.
+    // Sanity: the loss is a written, finite cross-entropy.
     let mut got = [0f32; 1];
     dev_out.copy_to_host(&mut got).unwrap();
     assert!(
-        got[0].is_finite(),
-        "FLCE loss should be finite, got {}",
+        got[0].is_finite() && got[0] > 0.0,
+        "FLCE loss should be finite and positive, got {}",
         got[0]
     );
 }
