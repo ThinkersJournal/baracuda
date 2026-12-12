@@ -112,8 +112,7 @@ the file-top docstring. Pairs with the host-side `baracuda-nvshmem` crate.
 
 ### Pre-existing kernel-author helpers (in scope to lift if duplicated elsewhere)
 
-- `load_as_acc<T>` / `store_from_acc<T>` in [`baracuda_norm.cuh`](../../crates/baracuda-kernels-sys/kernels/include/baracuda_norm.cuh) — dtype promotion to f32 for compute. The shared successor (`load_as_f32`/`store_from_f32` in `baracuda_dtype_promote.cuh`, Phase 67a) now exists; norm.cuh's local copy stays until that kernel is the retrofit target. Same for the local `load_as_f32`/`store_from_f32` copies in `baracuda_attention.cuh` / `baracuda_sdpa.cuh` / others — retrofit one kernel at a time.
-- `warp_reduce_sum` / `warp_reduce_max` in [`baracuda_moe.cuh`](../../crates/baracuda-kernels-sys/kernels/include/baracuda_moe.cuh) — already lifted into `baracuda_smem_reduce.cuh` as of Phase 65a. The moe.cuh copy can stay until moe.cuh is the next retrofit target.
+- `load_as_acc` / `store_from_acc` (norm, softmax, loss) and `load_as_f32` / `store_from_f32` (attention, sdpa, flash_sdpa, gemm_sparse24, causal_conv1d, selective_scan, ssd_chunk_scan) now come from [`baracuda_dtype_promote.cuh`](../../crates/baracuda-kernels-sys/kernels/include/baracuda_dtype_promote.cuh). Still local: the `__host__ __device__` variants in the quantize headers, the accumulator-typed one in `baracuda_lp_pool.cuh` and the renamed ones in `baracuda_elementwise.cuh`.
 
 Headers above that no kernel includes are compiled only by `python tools/check-helper-instantiation.py`
 (sources in `crates/baracuda-kernels-sys/tests/helper_instantiation/`; needs nvcc, no GPU). Add a helper's

@@ -55,6 +55,7 @@
 #include <cuda_bf16.h>
 
 #include "baracuda_elementwise.cuh" // for MAX_RANK
+#include "baracuda_dtype_promote.cuh"
 
 namespace baracuda { namespace loss {
 
@@ -63,28 +64,10 @@ namespace baracuda { namespace loss {
 // =============================================================================
 
 template <typename T>
-__device__ __forceinline__ float load_as_acc(T x) { return (float)x; }
-
-template <>
-__device__ __forceinline__ float load_as_acc<__half>(__half x) { return __half2float(x); }
-
-template <>
-__device__ __forceinline__ float load_as_acc<__nv_bfloat16>(__nv_bfloat16 x) {
-    return __bfloat162float(x);
-}
+__device__ __forceinline__ float load_as_acc(T x) { return ::baracuda::load_as_f32<T>(x); }
 
 template <typename T>
-__device__ __forceinline__ T store_from_acc(float v) { return (T)v; }
-
-template <>
-__device__ __forceinline__ __half store_from_acc<__half>(float v) {
-    return __float2half(v);
-}
-
-template <>
-__device__ __forceinline__ __nv_bfloat16 store_from_acc<__nv_bfloat16>(float v) {
-    return __float2bfloat16(v);
-}
+__device__ __forceinline__ T store_from_acc(float v) { return ::baracuda::store_from_f32<T>(v); }
 
 template <typename T>
 __device__ __forceinline__ double load_as_acc_d(T x) { return (double)x; }

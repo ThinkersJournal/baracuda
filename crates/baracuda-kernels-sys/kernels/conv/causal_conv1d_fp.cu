@@ -30,6 +30,7 @@
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 #include <cuda_bf16.h>
+#include "../include/baracuda_dtype_promote.cuh"
 
 namespace baracuda { namespace causal_conv1d {
 
@@ -37,43 +38,10 @@ namespace baracuda { namespace causal_conv1d {
 // dtype helpers — match the convention used in baracuda_attention.cuh.
 // =========================================================================
 
-template <typename T>
-__device__ __forceinline__ float load_as_f32(T x) { return (float)x; }
-
-template <>
-__device__ __forceinline__ float load_as_f32<__half>(__half x) {
-    return __half2float(x);
-}
-
-template <>
-__device__ __forceinline__ float load_as_f32<__nv_bfloat16>(__nv_bfloat16 x) {
-    return __bfloat162float(x);
-}
-
-template <typename T>
-__device__ __forceinline__ T store_from_f32(float v) { return (T)v; }
-
-template <>
-__device__ __forceinline__ __half store_from_f32<__half>(float v) {
-    return __float2half(v);
-}
-
-template <>
-__device__ __forceinline__ __nv_bfloat16 store_from_f32<__nv_bfloat16>(float v) {
-    return __float2bfloat16(v);
-}
+using ::baracuda::load_as_f32;
+using ::baracuda::store_from_f32;
 
 // f64 specialisation — keep the accumulator in double.
-template <>
-__device__ __forceinline__ float load_as_f32<double>(double x) {
-    return (float)x;  // narrowing — only used by f32 detour callers
-}
-
-template <>
-__device__ __forceinline__ double store_from_f32<double>(float v) {
-    return (double)v;
-}
-
 // SiLU activation: y = x * sigmoid(x).
 __device__ __forceinline__ float silu_f32(float x) {
     return x / (1.0f + __expf(-x));
