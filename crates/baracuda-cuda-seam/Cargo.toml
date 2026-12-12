@@ -1,6 +1,6 @@
 [package]
 name = "baracuda-cuda-seam"
-version = "0.75.0"
+version = "0.112.0"
 description = "FireLine's kernel-seam `Synthesizer` implementation (`BaracudaSynthesizer`) over the CUDA backend in `baracuda-cuda-emit`, as Fuel calls it."
 
 edition.workspace = true
@@ -32,11 +32,11 @@ unpopped-vocab = { workspace = true }
 # The §5 shared wire grammar + live-call envelope: FireLine's published crates (registry versions;
 # standing rule: no git deps). `fireline-grammar` carries the region grammar (what was
 # `fuel-kernel-seam-types`), `fireline-synth` the `Synthesizer` trait and its request/response
-# envelope (what was `fuel-kernel-seam`). `~0.1`, never `^`: each FireLine crate's version follows its
+# envelope (what was `fuel-kernel-seam`). `~0.21`, never `^`: each FireLine crate's version follows its
 # interface and a 0.x minor is a breaking change. Both crates must resolve to ONE copy each in the
 # graph (Fuel's `jit-synth` feature implements the same `fireline_synth::Synthesizer`).
-fireline-grammar = "~0.20.0"
-fireline-synth = "~0.20.0"
+fireline-grammar = "~0.21.0"
+fireline-synth = "~0.21.0"
 
 [lints]
 workspace = true

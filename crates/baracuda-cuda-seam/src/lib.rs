@@ -11,7 +11,7 @@
 //! **Published** on crates.io (read 2026-11-07: `baracuda-cuda-seam` has 9 versions, newest
 //! `0.1.0-alpha.95`). It depends on `fireline-synth` and `fireline-grammar` (FireLine's
 //! crates; the same interfaces Fuel published as `fuel-kernel-seam{,-types}` up to 0.43) by
-//! registry version (`~0.1`, see `Cargo.toml` and `tests/seam_pin.rs`); up to alpha.104 it
+//! registry version (`~0.21`, see `Cargo.toml` and `tests/seam_pin.rs`); up to alpha.104 it
 //! required `fuel-kernel-seam{,-types}` `^0.43`, and before that it depended on them by
 //! git rev, which crates.io rejects even for an optional dependency, and that is why it was
 //! split from `baracuda-cuda-emit`.
