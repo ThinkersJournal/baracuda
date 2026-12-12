@@ -152,6 +152,7 @@ fn oracle_module(c: &Case) -> Module {
         decl: 0,
         args: (0..np).map(local).collect(),
         results: vec![np],
+        places: vec![],
     });
     body.push(Stmt::Store {
         place: slot(np),

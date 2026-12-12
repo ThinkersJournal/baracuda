@@ -219,7 +219,7 @@ fn asm_body(decl: &ExternDecl) -> Result<(&str, &str), ExternError> {
         return Err(ExternError::NotAsm { decl: name() });
     };
     let e = &decl.effects;
-    if !e.reads.is_empty() || !e.writes.is_empty() || e.sync.is_some() {
+    if !decl.mem.is_empty() || !e.reads.is_empty() || !e.writes.is_empty() || e.sync.is_some() {
         return Err(ExternError::UnsupportedEffect { decl: name() });
     }
     Ok((template, constraints))
@@ -258,7 +258,7 @@ fn operand_list(cs: &[String], xs: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use unpopped::kernel::{Effects, TargetBody};
+    use unpopped::kernel::{Effects, MemAccess, MemOperand, TargetBody};
     use unpopped_vocab::ElementKind;
 
     fn popc() -> ExternDecl {
@@ -278,6 +278,18 @@ mod tests {
     }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| (*x).to_string()).collect()
+    }
+
+    #[test]
+    fn a_memory_operand_is_declined_by_name() {
+        let mut d = popc();
+        d.mem = vec![MemOperand::new(ElementKind::U32, MemAccess::Read)];
+        assert_eq!(
+            extern_asm_cuda(&d, &s(&["x"]), &s(&["r"])),
+            Err(ExternError::UnsupportedEffect {
+                decl: "popc".into()
+            })
+        );
     }
 
     #[test]
