@@ -345,7 +345,8 @@ impl GemmSku {
             | ElementKind::F8E3M4
             | ElementKind::F8UE4M3
             | ElementKind::Fp8E4M3FNUZ
-            | ElementKind::Fp8E5M2FNUZ => MathPrecision::Int8,
+            | ElementKind::Fp8E5M2FNUZ
+            | ElementKind::Fp8E4M3B15 => MathPrecision::Int8,
             // FP8 kernels live in baracuda-kernels-sys, not baracuda-cutlass.
             // No CUTLASS SKU produces these element kinds; defensive arm.
             ElementKind::Fp8E4M3FN => MathPrecision::Fp8E4M3FN,

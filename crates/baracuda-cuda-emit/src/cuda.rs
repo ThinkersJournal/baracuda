@@ -835,7 +835,10 @@ fn body_packs(e: &ScalarExpr) -> bool {
         | ScalarExpr::Pack(_)
         | ScalarExpr::Extract(..)
         | ScalarExpr::BitcastPacked(..)
-        | ScalarExpr::Qualified(..) => false,
+        | ScalarExpr::Qualified(..)
+        | ScalarExpr::Aggregate(_)
+        | ScalarExpr::Field(..)
+        | ScalarExpr::ExternPure { .. } => false,
     }
 }
 
@@ -4550,7 +4553,8 @@ fn first_bit_op(e: &ScalarExpr) -> Option<UnaryOp> {
         | ScalarExpr::CoordInt(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::Exec(_) => None,
-        ScalarExpr::Pack(xs) => xs.iter().find_map(first_bit_op),
+        ScalarExpr::Pack(xs) | ScalarExpr::Aggregate(xs) => xs.iter().find_map(first_bit_op),
+        ScalarExpr::ExternPure { args, .. } => args.iter().find_map(first_bit_op),
         ScalarExpr::Unary(op, x) => {
             if op.is_bit_op() {
                 Some(*op)
@@ -4559,6 +4563,7 @@ fn first_bit_op(e: &ScalarExpr) -> Option<UnaryOp> {
             }
         }
         ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
         | ScalarExpr::BitcastPacked(x, _, _)
         | ScalarExpr::Qualified(x, _)
         | ScalarExpr::Cast(x, _)
@@ -4589,8 +4594,12 @@ fn contains_subexpr(e: &ScalarExpr, t: &ScalarExpr) -> bool {
         | ScalarExpr::CoordInt(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::Exec(_) => false,
-        ScalarExpr::Pack(xs) => xs.iter().any(|x| contains_subexpr(x, t)),
+        ScalarExpr::Pack(xs) | ScalarExpr::Aggregate(xs) => {
+            xs.iter().any(|x| contains_subexpr(x, t))
+        }
+        ScalarExpr::ExternPure { args, .. } => args.iter().any(|x| contains_subexpr(x, t)),
         ScalarExpr::Extract(x, _)
+        | ScalarExpr::Field(x, _)
         | ScalarExpr::BitcastPacked(x, _, _)
         | ScalarExpr::Qualified(x, _) => contains_subexpr(x, t),
         ScalarExpr::Unary(_, x) => contains_subexpr(x, t),
@@ -4624,6 +4633,13 @@ fn substitute_subexpr(e: &ScalarExpr, t: &ScalarExpr, marker: u8) -> ScalarExpr 
         | ScalarExpr::Local(_)
         | ScalarExpr::Exec(_) => e.clone(),
         ScalarExpr::Pack(xs) => ScalarExpr::Pack(xs.iter().map(|x| *bx(x)).collect()),
+        ScalarExpr::Aggregate(xs) => ScalarExpr::Aggregate(xs.iter().map(|x| *bx(x)).collect()),
+        ScalarExpr::Field(x, i) => ScalarExpr::Field(bx(x), *i),
+        ScalarExpr::ExternPure { decl, ty, args } => ScalarExpr::ExternPure {
+            decl: *decl,
+            ty: *ty,
+            args: args.iter().map(|x| *bx(x)).collect(),
+        },
         ScalarExpr::Extract(x, lane) => ScalarExpr::Extract(bx(x), *lane),
         ScalarExpr::Qualified(x, numerics) => ScalarExpr::Qualified(bx(x), *numerics),
         ScalarExpr::BitcastPacked(x, lane_ty, lanes) => {
@@ -6545,9 +6561,10 @@ fn emit_im2col(plan: &KernelPlan<'_>, ctype: &str) -> GeneratedKernel {
         Schedule::Im2Col {
             kernel,
             stride,
-            pad,
+            pad_lo,
+            pad_hi: _, // enters the output extents only, which the caller passes as `oH`/`oW`
             dilation,
-        } => (kernel, stride, pad, dilation),
+        } => (kernel, stride, pad_lo, dilation),
         _ => unreachable!("emit_im2col on a non-Im2Col schedule"),
     };
 
@@ -8476,6 +8493,15 @@ fn assert_coord_lowerable(e: &ScalarExpr, plan: &KernelPlan<'_>) -> Result<(), L
                 why:
                     "cuda backend: kernel-layer Exec (execution id) is not spelled by this emitter"
                         .to_string(),
+            }
+            .into());
+        }
+        ScalarExpr::Aggregate(_) | ScalarExpr::Field(..) | ScalarExpr::ExternPure { .. } => {
+            return Err(Decline::UnsupportedOp {
+                op: DeclinedOp::Kernel,
+                why: "cuda backend: aggregate values, field reads and pure extern calls are not \
+                      spelled by this emitter"
+                    .to_string(),
             }
             .into());
         }
@@ -17617,7 +17643,8 @@ mod im2col_tests {
             schedule: Schedule::Im2Col {
                 kernel: (3, 3),
                 stride: (1, 1),
-                pad: (1, 1),
+                pad_lo: (1, 1),
+                pad_hi: (1, 1),
                 dilation: (1, 1),
             },
             key: &key,
@@ -17628,7 +17655,8 @@ mod im2col_tests {
             access: &unpopped::ir::Access::Im2Col {
                 kernel: (3, 3),
                 stride: (1, 1),
-                pad: (1, 1),
+                pad_lo: (1, 1),
+                pad_hi: (1, 1),
                 dilation: (1, 1),
             },
             views: &[],

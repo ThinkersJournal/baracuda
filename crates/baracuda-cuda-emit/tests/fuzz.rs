@@ -346,8 +346,10 @@ fn has_cse_hoist(e: &unpopped::ScalarExpr, seen: &mut std::collections::HashSet<
         | unpopped::ScalarExpr::CoordInt(..)
         | unpopped::ScalarExpr::Local(_)
         | unpopped::ScalarExpr::Exec(_) => return false,
-        unpopped::ScalarExpr::Pack(xs) => xs.iter().collect(),
-        unpopped::ScalarExpr::Extract(a, _)
+        unpopped::ScalarExpr::Pack(xs) | unpopped::ScalarExpr::Aggregate(xs) => xs.iter().collect(),
+        unpopped::ScalarExpr::ExternPure { args, .. } => args.iter().collect(),
+        unpopped::ScalarExpr::Field(a, _)
+        | unpopped::ScalarExpr::Extract(a, _)
         | unpopped::ScalarExpr::BitcastPacked(a, _, _)
         | unpopped::ScalarExpr::Qualified(a, _) => vec![a],
     };
