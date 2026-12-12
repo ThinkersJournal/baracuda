@@ -123,7 +123,7 @@ dependencies = [
  "unpopped",
  "unpopped-convert",
  "unpopped-cpu-c",
- "unpopped-vocab 0.116.8",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -135,7 +135,7 @@ dependencies = [
  "tree-sitter-cuda",
  "unpopped",
  "unpopped-convert",
- "unpopped-vocab 0.116.8",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -146,7 +146,7 @@ dependencies = [
  "fireline-grammar",
  "fireline-synth",
  "unpopped",
- "unpopped-vocab 0.116.8",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -164,7 +164,7 @@ version = "0.1.0-alpha.270"
 dependencies = [
  "serde",
  "serde_json",
- "unpopped-vocab 0.116.8",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -560,7 +560,7 @@ dependencies = [
  "float8",
  "half",
  "thiserror",
- "unpopped-vocab 0.116.8",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -876,7 +876,7 @@ dependencies = [
  "float8",
  "half",
  "num-complex",
- "unpopped-vocab 0.116.8",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -1141,24 +1141,24 @@ checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
 name = "fireline-announce"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a607ffdfd0379a89927762a788a6a31049390053866130f05cdbd735d72f46cd"
+checksum = "a97047e6e65040779e9ac6f053192ef53e8e9a528d898c675bb927b97933f00b"
 
 [[package]]
 name = "fireline-grammar"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "feb2f535c3b77c6dca35638502a8d7a4fadd47d22d6803710e497655f8530826"
+checksum = "9f64614da0c6af637b50a4774e4fb023c5cde240452820c6c8b49bde6fc3d274"
 
 [[package]]
 name = "fireline-synth"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "476909882cc4cbd6123de1e3f9e71b4e0d96f8095828858c3ca1336eda42ddc6"
+checksum = "1b19d2d26ab4f1aa14c511ed71aa072b6218192faa802e711553c3b5ce9090e8"
 dependencies = [
  "fireline-grammar",
- "unpopped-vocab 0.112.1",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -1169,7 +1169,7 @@ checksum = "a7956d0d80308d2bb303fc0b67c23dbb0558bab50cb23ba76b3a4106c50dbc0e"
 dependencies = [
  "kiss-vulkan-vocab",
  "unpopped",
- "unpopped-vocab 0.116.8",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -1650,7 +1650,7 @@ dependencies = [
  "libm",
  "serde",
  "serde_json",
- "unpopped-vocab 0.116.8",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -1661,7 +1661,7 @@ checksum = "f812e046f9418d2ee5e2cfc6e23f39f21ca3dc1a69ce7af897aa3d1e40408ea3"
 dependencies = [
  "tree-sitter",
  "unpopped",
- "unpopped-vocab 0.116.8",
+ "unpopped-vocab",
 ]
 
 [[package]]
@@ -1671,17 +1671,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "807564cfa505c76e070921ce002cdccd3c155ee6e862b18cfccb9451c3d909e0"
 dependencies = [
  "unpopped",
- "unpopped-vocab 0.116.8",
-]
-
-[[package]]
-name = "unpopped-vocab"
-version = "0.112.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a29d4d20d465717ecd1b37f567d0d7f4877a73e8948768c9ed7cec88d9f3857"
-dependencies = [
- "float8",
- "half",
+ "unpopped-vocab",
 ]
 
 [[package]]
