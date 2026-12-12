@@ -102,6 +102,10 @@ fn instance_norm_bw_f32_with_affine() {
 
     let mut got_dx = vec![0f32; numel];
     dev_dx.copy_to_host(&mut got_dx).expect("dl dx");
+    assert!(
+        got_dx.iter().any(|v| *v != Default::default()),
+        "dx is all zero"
+    );
     for (i, v) in got_dx.iter().enumerate() {
         assert!(v.is_finite(), "in bw f32 dx[{i}] not finite: {v}");
     }
@@ -169,6 +173,10 @@ fn instance_norm_bw_f64_with_affine() {
 
     let mut got_dx = vec![0f64; numel];
     dev_dx.copy_to_host(&mut got_dx).expect("dl dx");
+    assert!(
+        got_dx.iter().any(|v| *v != Default::default()),
+        "dx is all zero"
+    );
     for (i, v) in got_dx.iter().enumerate() {
         assert!(v.is_finite(), "in bw f64 dx[{i}] not finite: {v}");
     }
@@ -236,6 +244,10 @@ fn instance_norm_bw_f16_with_affine() {
 
     let mut got_dx = vec![f16::ZERO; numel];
     dev_dx.copy_to_host(&mut got_dx).expect("dl dx");
+    assert!(
+        got_dx.iter().any(|v| *v != Default::default()),
+        "dx is all zero"
+    );
     for (i, v) in got_dx.iter().enumerate() {
         assert!(
             v.to_f32().is_finite(),
@@ -307,6 +319,10 @@ fn instance_norm_bw_bf16_with_affine() {
 
     let mut got_dx = vec![bf16::ZERO; numel];
     dev_dx.copy_to_host(&mut got_dx).expect("dl dx");
+    assert!(
+        got_dx.iter().any(|v| *v != Default::default()),
+        "dx is all zero"
+    );
     for (i, v) in got_dx.iter().enumerate() {
         assert!(
             v.to_f32().is_finite(),

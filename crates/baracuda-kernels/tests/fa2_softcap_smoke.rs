@@ -120,6 +120,10 @@ fn run_with_softcap(softcap: f32, is_causal: bool) {
             "softcap={softcap} causal={is_causal} non-finite @ {i}: {f}"
         );
     }
+    assert!(
+        got.iter().any(|v| v.to_f32().abs() > 1e-5),
+        "all output cells are near zero"
+    );
 }
 
 #[test]

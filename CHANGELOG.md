@@ -16,6 +16,20 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.268 - 2026-12-11
+
+`baracuda-kernels` tests strengthened so a zeroed output fails (ROADMAP SA-17): inputs, tolerances and starting buffers adjusted in about 40 test files, test-only. Verified on sm_89 (RTX 4070 Laptop, driver 621.47): each changed file passes as written, and with its output zeroed only tests that compare no output (refusals, plan selection) still pass.
+
+`baracuda-cuda-emit` now lowers `ScalarExpr::Qualified` (rounding mode, flush-to-zero, approximate) at f32 / f32s,
+and a rounding mode at f64, where it declined before (ROADMAP SA-46). A rounding mode is the intrinsic that carries it
+(`__fadd_rd`, `__dsqrt_ru`, ...); `ftz` flushes each operand and the result; `approx` is the PTX fast instruction for
+`Sqrt`, `Rsqrt`, `Recip`, `Exp2` and `Log2` and `__cosf` for `Cos`, while `Div` stays exact because `div.approx.f32` is
+documented only for divisors up to 2^126. f16 / bf16 elementwise bodies take a rounding mode on `Add`, `Sub`, `Mul`,
+`Div` and `Sqrt` (the `f32` intrinsic, then the conversion under the same mode); `ftz`, `approx` and `Fma` there
+decline by name. Verified on sm_89 (RTX 4070 Laptop, driver
+621.47): `typed_exprs` 10 of 10, directed rounding and flush-to-zero bit for bit against the Unpopped oracle, the
+approximate forms inside `unpopped::numerics::approx_within`.
+
 ## 0.1.0-alpha.267 - 2026-12-10
 
 `SortPlan`, `ArgsortPlan`, `MsortPlan`, `TopkPlan`, `KthvaluePlan`, their backward plans, `SearchsortedPlan`,

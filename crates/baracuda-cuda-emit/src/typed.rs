@@ -12,6 +12,8 @@
 //!   (the PTX `cvt` contract, which is also the IR's), narrow integer targets clamp the
 //!   32-bit result, and integer `Clamp` goes through an explicit `min`/`max`.
 //! - **Bitcast**: the `__*_as_*` reinterpret intrinsics (no pointer cast, no aliasing).
+//! - **Qualified** (ROADMAP SA-46): rounding mode, flush-to-zero and approximate forms, see
+//!   `qualified_f32` / `qualified_f64` / `qualified_f16`.
 //!
 //! The semantics being matched are `unpopped::cast_ref`'s; the end-to-end check is the
 //! device test `tests/typed_exprs.rs`, which compares against that oracle.
@@ -21,7 +23,7 @@
 //! [`ScalarExpr::Bitcast`]: unpopped::ir::ScalarExpr::Bitcast
 
 use unpopped::backend::{Decline, DeclinedOp, LowerError, Spelling};
-use unpopped::ir::{ArithOp, CastSpec, RoundMode, Saturation};
+use unpopped::ir::{ArithOp, CastSpec, Numerics, QualOp, RoundMode, Saturation};
 use unpopped::types::{int_range, is_cast_float, typed_bits};
 use unpopped_vocab::ElementKind;
 
@@ -130,6 +132,216 @@ pub(crate) fn fma_decline(_a: String, _b: String, _c: String) -> Result<Spelling
          half FMA through the float detour would round twice, so f16 / bf16 decline"
             .to_string(),
     )
+}
+
+/// A subnormal `float` replaced by a zero of the same sign (PTX `.ftz`); NaN, infinities,
+/// zeros and normal values pass through.
+fn flush_f32(x: &str) -> String {
+    format!("([](float v) {{ return fabsf(v) < 1.17549435e-38f ? copysignf(0.0f, v) : v; }}({x}))")
+}
+
+/// A one-operand PTX fast instruction (`<op>.approx{.ftz}.f32`) as an expression.
+fn ptx_approx_f32(op: &str, ftz: bool, x: &str) -> String {
+    let ftz = if ftz { ".ftz" } else { "" };
+    format!(
+        "([](float v) {{ float r; asm(\"{op}.approx{ftz}.f32 %0, %1;\" : \"=f\"(r) : \"f\"(v)); \
+         return r; }}({x}))"
+    )
+}
+
+/// The decline for a qualifier combination this backend does not spell.
+fn qualified_decline(why: String) -> Result<Spelling, LowerError> {
+    decline(DeclinedOp::Qualified, why)
+}
+
+/// [`ScalarExpr::Qualified`] at f32 / f32s (ROADMAP SA-46).
+///
+/// - A rounding mode is the intrinsic that carries it (`__fadd_rd`, `__fsqrt_ru`, ...), which
+///   nvcc never fuses with a neighbouring operation.
+/// - `ftz` without `approx` is the IR's definition written out: flush each operand, operate,
+///   flush the result.
+/// - `approx` on `Sqrt`, `Rsqrt`, `Recip`, `Exp2` and `Log2` is the PTX fast instruction
+///   (`.approx.ftz.f32` with `ftz`), and `__cosf` on `Cos`. `Div` stays the exact `__fdiv_rn`
+///   (allowed: `approx` is a licence): `div.approx.f32` is documented only for divisors up to
+///   2^126, which does not cover the IR's domain.
+///
+/// [`ScalarExpr::Qualified`]: unpopped::ir::ScalarExpr::Qualified
+pub(crate) fn qualified_f32(
+    op: QualOp,
+    args: Vec<String>,
+    n: Numerics,
+) -> Result<Spelling, LowerError> {
+    let directed = n.round != RoundMode::NearestEven;
+    let Some(r) = rsuf(n.round) else {
+        return qualified_decline(format!(
+            "cuda backend: {op:?} has no intrinsic for RoundMode::{:?}",
+            n.round
+        ));
+    };
+    if directed && (n.approx || !op.takes_directed_round()) {
+        return qualified_decline(format!(
+            "cuda backend: {op:?} takes no rounding mode here (RoundMode::{:?}, approx {})",
+            n.round, n.approx
+        ));
+    }
+    if args.len() != op.arity() {
+        return qualified_decline(format!(
+            "cuda backend: {op:?} takes {} operand(s), got {}",
+            op.arity(),
+            args.len()
+        ));
+    }
+    if n.approx {
+        let ptx = match op {
+            QualOp::Sqrt => Some("sqrt"),
+            QualOp::Rsqrt => Some("rsqrt"),
+            QualOp::Recip => Some("rcp"),
+            QualOp::Exp2 => Some("ex2"),
+            QualOp::Log2 => Some("lg2"),
+            QualOp::Div | QualOp::Cos => None,
+            QualOp::Add | QualOp::Sub | QualOp::Mul | QualOp::Fma => {
+                return qualified_decline(format!("cuda backend: {op:?} has no approximate form"));
+            }
+        };
+        if let Some(ptx) = ptx {
+            return Ok(Spelling::Spelled(ptx_approx_f32(ptx, n.ftz, &args[0])));
+        }
+    }
+    let a: Vec<String> = if n.ftz {
+        args.iter().map(|x| flush_f32(x)).collect()
+    } else {
+        args
+    };
+    let call = match op {
+        QualOp::Add => format!("__fadd_{r}({}, {})", a[0], a[1]),
+        QualOp::Sub => format!("__fsub_{r}({}, {})", a[0], a[1]),
+        QualOp::Mul => format!("__fmul_{r}({}, {})", a[0], a[1]),
+        QualOp::Div => format!("__fdiv_{r}({}, {})", a[0], a[1]),
+        QualOp::Fma => format!("__fmaf_{r}({}, {}, {})", a[0], a[1], a[2]),
+        QualOp::Sqrt => format!("__fsqrt_{r}({})", a[0]),
+        QualOp::Rsqrt => format!("rsqrtf({})", a[0]),
+        QualOp::Recip => format!("__frcp_rn({})", a[0]),
+        QualOp::Exp2 => format!("exp2f({})", a[0]),
+        QualOp::Log2 => format!("log2f({})", a[0]),
+        QualOp::Cos if n.approx => format!("__cosf({})", a[0]),
+        QualOp::Cos => format!("cosf({})", a[0]),
+    };
+    Ok(Spelling::Spelled(if n.ftz {
+        flush_f32(&call)
+    } else {
+        call
+    }))
+}
+
+/// [`ScalarExpr::Qualified`] at f64: a rounding mode only (`__dadd_rd`, ...). f64 has no
+/// flush-to-zero or approximate form.
+///
+/// [`ScalarExpr::Qualified`]: unpopped::ir::ScalarExpr::Qualified
+pub(crate) fn qualified_f64(
+    op: QualOp,
+    args: Vec<String>,
+    n: Numerics,
+) -> Result<Spelling, LowerError> {
+    let Some(r) = rsuf(n.round) else {
+        return qualified_decline(format!(
+            "cuda backend: {op:?} has no intrinsic for RoundMode::{:?}",
+            n.round
+        ));
+    };
+    if n.ftz || n.approx || args.len() != op.arity() {
+        return qualified_decline(format!(
+            "cuda backend: at f64 a qualifier is a rounding mode only ({op:?}, ftz {}, approx {})",
+            n.ftz, n.approx
+        ));
+    }
+    let a = args;
+    let call = match op {
+        QualOp::Add => format!("__dadd_{r}({}, {})", a[0], a[1]),
+        QualOp::Sub => format!("__dsub_{r}({}, {})", a[0], a[1]),
+        QualOp::Mul => format!("__dmul_{r}({}, {})", a[0], a[1]),
+        QualOp::Div => format!("__ddiv_{r}({}, {})", a[0], a[1]),
+        QualOp::Fma => format!("__fma_{r}({}, {}, {})", a[0], a[1], a[2]),
+        QualOp::Sqrt => format!("__dsqrt_{r}({})", a[0]),
+        QualOp::Rsqrt | QualOp::Recip | QualOp::Exp2 | QualOp::Log2 | QualOp::Cos => {
+            return qualified_decline(format!(
+                "cuda backend: {op:?} takes no rounding mode at f64"
+            ));
+        }
+    };
+    Ok(Spelling::Spelled(call))
+}
+
+/// [`ScalarExpr::Qualified`] on native `__half` operands: a rounding mode only.
+///
+/// [`ScalarExpr::Qualified`]: unpopped::ir::ScalarExpr::Qualified
+pub(crate) fn qualified_f16(
+    op: QualOp,
+    args: Vec<String>,
+    n: Numerics,
+) -> Result<Spelling, LowerError> {
+    qualified_half(op, args, n, "__half2float", "__float2half")
+}
+
+/// [`qualified_f16`] for `__nv_bfloat16` operands.
+pub(crate) fn qualified_bf16(
+    op: QualOp,
+    args: Vec<String>,
+    n: Numerics,
+) -> Result<Spelling, LowerError> {
+    qualified_half(op, args, n, "__bfloat162float", "__float2bfloat16")
+}
+
+/// The operation in `f32` under the rounding mode, then converted under the same mode. For a
+/// directed mode the two roundings equal one, because every half value is an `f32` value; for
+/// nearest-even `f32` is wide enough that the second rounding changes nothing for these five
+/// operations. `Fma` has no such guarantee and is declined.
+fn qualified_half(
+    op: QualOp,
+    args: Vec<String>,
+    n: Numerics,
+    widen: &str,
+    narrow: &str,
+) -> Result<Spelling, LowerError> {
+    let Some(r) = rsuf(n.round) else {
+        return qualified_decline(format!(
+            "cuda backend: {op:?} has no intrinsic for RoundMode::{:?}",
+            n.round
+        ));
+    };
+    if n.ftz || n.approx || args.len() != op.arity() {
+        return qualified_decline(format!(
+            "cuda backend: at half compute a qualifier is a rounding mode only \
+             ({op:?}, ftz {}, approx {})",
+            n.ftz, n.approx
+        ));
+    }
+    let a: Vec<String> = args.iter().map(|x| format!("{widen}({x})")).collect();
+    let call = match op {
+        QualOp::Add => format!("__fadd_{r}({}, {})", a[0], a[1]),
+        QualOp::Sub => format!("__fsub_{r}({}, {})", a[0], a[1]),
+        QualOp::Mul => format!("__fmul_{r}({}, {})", a[0], a[1]),
+        QualOp::Div => format!("__fdiv_{r}({}, {})", a[0], a[1]),
+        QualOp::Sqrt => format!("__fsqrt_{r}({})", a[0]),
+        QualOp::Fma | QualOp::Rsqrt | QualOp::Recip | QualOp::Exp2 | QualOp::Log2 | QualOp::Cos => {
+            return qualified_decline(format!(
+                "cuda backend: {op:?} takes no rounding mode at half compute"
+            ));
+        }
+    };
+    Ok(Spelling::Spelled(format!("{narrow}_{r}({call})")))
+}
+
+/// Every other compute dtype declines a qualifier; it is never dropped.
+pub(crate) fn qualified_other(
+    op: QualOp,
+    _args: Vec<String>,
+    n: Numerics,
+) -> Result<Spelling, LowerError> {
+    qualified_decline(format!(
+        "cuda backend: Qualified {op:?} ({:?}, ftz {}, approx {}) is spelled at f32 / f32s, f64 \
+         and native f16 / bf16 only (ROADMAP SA-46)",
+        n.round, n.ftz, n.approx
+    ))
 }
 
 /// The rounding suffix of a CUDA conversion intrinsic.

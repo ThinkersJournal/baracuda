@@ -14,7 +14,7 @@ use ElementKind::*;
 use baracuda_cuda_emit::{Cuda, NvrtcCompiler};
 use baracuda_driver::{Context, Device, DeviceBuffer, Function, Module, Stream, init};
 use unpopped::backend::GeneratedKernel;
-use unpopped::ir::{Expr, OpDef, RoundMode, Saturation, input, konst};
+use unpopped::ir::{Expr, Numerics, OpDef, QualOp, RoundMode, Saturation, UnaryOp, input, konst};
 use unpopped::jit::Compiler;
 use unpopped::oracle::{TypedBuffer, evaluate};
 use unpopped::{build_plan, try_generate};
@@ -35,6 +35,7 @@ fn bytes_of(dt: ElementKind) -> usize {
         I16 | U16 => 2,
         F32 | F32Strict | I32 | U32 => 4,
         F64 | I64 => 8,
+        F16 | Bf16 => 2,
         other => panic!("typed test: unsupported {other:?}"),
     }
 }
@@ -44,6 +45,10 @@ fn encode(v: f64, dt: ElementKind) -> Vec<u8> {
     match dt {
         F32 | F32Strict => (v as f32).to_le_bytes().to_vec(),
         F64 => v.to_le_bytes().to_vec(),
+        F16 | Bf16 => {
+            let bits = TypedBuffer::from_f64_as(dt, &[1], &[v]).bits_at(0) as u16;
+            bits.to_le_bytes().to_vec()
+        }
         other => panic!("typed test input must be a float, got {other:?}"),
     }
 }
@@ -60,6 +65,10 @@ fn value(bits: u128, t: ElementKind) -> Result<i128, f64> {
         U32 => Ok(i128::from(bits as u32)),
         F32 | F32Strict => Err(f64::from(f32::from_bits(bits as u32))),
         F64 => Err(f64::from_bits(bits as u64)),
+        // Half results compare by bit pattern; any NaN equals any NaN.
+        F16 if bits & 0x7fff > 0x7c00 => Err(f64::NAN),
+        Bf16 if bits & 0x7fff > 0x7f80 => Err(f64::NAN),
+        F16 | Bf16 => Ok(bits as i128),
         other => panic!("typed test: unsupported {other:?}"),
     }
 }
@@ -202,8 +211,10 @@ fn oracle_output(c: &Case, p: &Prepared) -> TypedBuffer {
         if c.dt == F32 || c.dt == F32Strict {
             let col32: Vec<f32> = col.iter().map(|v| *v as f32).collect();
             TypedBuffer::from_f32(&[n], &col32)
-        } else {
+        } else if c.dt == F64 {
             TypedBuffer::from_f64(&[n], col)
+        } else {
+            TypedBuffer::from_f64_as(c.dt, &[n], col)
         }
     };
     let bufs: Vec<TypedBuffer> = p.xs.iter().map(to_buf).collect();
@@ -536,4 +547,260 @@ fn fma_has_one_rounding_in_f32_and_f64() {
         });
     }
     run_cases(cases);
+}
+
+fn numerics(round: RoundMode, ftz: bool, approx: bool) -> Numerics {
+    Numerics {
+        round,
+        ftz,
+        approx,
+        ..Numerics::default()
+    }
+}
+
+/// Operands that separate the rounding modes and both flush steps, as values of `dt`.
+fn qualified_operands(dt: ElementKind) -> Vec<f64> {
+    let mut v = vec![
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        3.0,
+        -3.0,
+        0.1,
+        -0.1,
+        1.0 + 2.0f64.powi(-23),
+        1.0 - 2.0f64.powi(-24),
+        2.0f64.powi(100),
+        2.0f64.powi(-100),
+        2.0f64.powi(-30),
+        f64::from(f32::MAX),
+        -f64::from(f32::MAX),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        // The smallest normal f32, and f32 subnormals of both signs.
+        2.0f64.powi(-126),
+        -(2.0f64.powi(-126)),
+        2.0f64.powi(-130),
+        -(2.0f64.powi(-130)),
+        2.0f64.powi(-149),
+    ];
+    if dt == F64 {
+        v.extend([f64::MAX, -f64::MAX, f64::MIN_POSITIVE, 2.0f64.powi(-1060)]);
+    }
+    v
+}
+
+/// Every combination of `arity` operands from `values`, one column per operand.
+fn cross(values: &[f64], arity: usize) -> Vec<Vec<f64>> {
+    // A third operand takes every fifth value, to keep the case small.
+    let third: Vec<f64> = values.iter().copied().step_by(5).collect();
+    let mut rows = vec![Vec::new()];
+    for k in 0..arity {
+        let pool = if k == 2 { third.as_slice() } else { values };
+        rows = rows
+            .iter()
+            .flat_map(|r| {
+                pool.iter().map(move |v| {
+                    let mut r = r.clone();
+                    r.push(*v);
+                    r
+                })
+            })
+            .collect();
+    }
+    (0..arity)
+        .map(|k| rows.iter().map(|r| r[k]).collect())
+        .collect()
+}
+
+fn directed_op(op: QualOp) -> Expr {
+    match op {
+        QualOp::Add => input(0) + input(1),
+        QualOp::Sub => input(0) - input(1),
+        QualOp::Mul => input(0) * input(1),
+        QualOp::Div => input(0) / input(1),
+        QualOp::Fma => input(0).fma(input(1), input(2)),
+        QualOp::Sqrt => input(0).sqrt(),
+        other => panic!("not a directed op: {other:?}"),
+    }
+}
+
+const DIRECTED: [QualOp; 6] = [
+    QualOp::Add,
+    QualOp::Sub,
+    QualOp::Mul,
+    QualOp::Div,
+    QualOp::Fma,
+    QualOp::Sqrt,
+];
+
+fn directed_cases(dt: ElementKind, ftz: bool) -> Vec<Case> {
+    let values = qualified_operands(dt);
+    let mut cases = Vec::new();
+    for op in DIRECTED {
+        for (tag, mode) in MODES {
+            cases.push(Case {
+                tag: format!("q_{op:?}_{tag}_ftz{ftz}_{dt:?}"),
+                body: directed_op(op).qualified(numerics(mode, ftz, false)),
+                dt,
+                out: dt,
+                xs: cross(&values, op.arity()),
+            });
+        }
+    }
+    cases
+}
+
+#[test]
+fn qualified_rounding_modes_match_the_oracle_in_f32_and_f64() {
+    let mut cases = directed_cases(F32, false);
+    cases.extend(directed_cases(F64, false));
+    run_cases(cases);
+}
+
+/// f16 and bf16 operands, including each format's extremes and subnormals.
+fn half_operands(dt: ElementKind) -> Vec<f64> {
+    let mut v = vec![
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        3.0,
+        -3.0,
+        0.1,
+        -0.1,
+        255.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ];
+    if dt == F16 {
+        // Largest finite, smallest normal, smallest subnormal, and one step above 1.
+        v.extend([65504.0, -65504.0, 2.0f64.powi(-14), 2.0f64.powi(-24)]);
+        v.extend([-(2.0f64.powi(-24)), 1.0 + 2.0f64.powi(-10)]);
+    } else {
+        let max = f64::from(f32::from_bits(0x7f7f_0000));
+        v.extend([max, -max, 2.0f64.powi(-126), 2.0f64.powi(-133)]);
+        v.extend([-(2.0f64.powi(-133)), 1.0 + 2.0f64.powi(-7)]);
+    }
+    v
+}
+
+#[test]
+fn qualified_rounding_modes_match_the_oracle_in_f16_and_bf16() {
+    let mut cases = Vec::new();
+    for dt in [F16, Bf16] {
+        let values = half_operands(dt);
+        // A plan has no half `Fma`.
+        for op in DIRECTED.into_iter().filter(|op| *op != QualOp::Fma) {
+            for (tag, mode) in MODES {
+                cases.push(Case {
+                    tag: format!("q_{op:?}_{tag}_{dt:?}"),
+                    body: directed_op(op).qualified(numerics(mode, false, false)),
+                    dt,
+                    out: dt,
+                    xs: cross(&values, op.arity()),
+                });
+            }
+        }
+    }
+    run_cases(cases);
+}
+
+#[test]
+fn qualified_flush_to_zero_matches_the_oracle_in_f32() {
+    run_cases(directed_cases(F32, true));
+}
+
+/// `approx` forms, and the unary operations under `ftz`, are held to the IR's bound
+/// (`approx_within`) on its domain: normal operands (and `Cos` on `[-pi, pi]`).
+#[test]
+fn qualified_approx_and_unary_forms_stay_inside_the_bound() {
+    use unpopped::numerics::approx_within;
+
+    init().expect("driver init");
+    let device = Device::get(0).expect("device 0");
+    let ctx = Context::new(&device).expect("context");
+    let stream = Stream::new(&ctx).expect("stream");
+    let cc = NvrtcCompiler::new(ArchSku::Sm89.into()).expect("Sm89 is a well-formed cuda: target");
+
+    // A logarithmic sweep of the whole normal range, plus points near the special cases.
+    let mut wide: Vec<f64> = (-1260..1270)
+        .map(|i| f64::from((f64::from(i) / 10.0).exp2() as f32))
+        .collect();
+    wide.extend([1.0 + 2.0f64.powi(-23), 1.0 - 2.0f64.powi(-24), 3.0, 0.1]);
+    wide.retain(|v| (*v as f32).is_normal());
+    // Exp2 has a normal result only for operands in [-126, 128).
+    let exponents: Vec<f64> = (-1259..1279).map(|i| f64::from(i as f32 / 10.0)).collect();
+    let angles: Vec<f64> = (-1000..=1000)
+        .map(|i| f64::from(i as f32 * (std::f32::consts::PI / 1000.0)))
+        .filter(|v| (*v as f32).is_normal())
+        .collect();
+
+    let mut report = Vec::new();
+    let mut checked = 0usize;
+    for ftz in [false, true] {
+        for approx in [false, true] {
+            if !ftz && !approx {
+                continue;
+            }
+            for op in [
+                QualOp::Sqrt,
+                QualOp::Rsqrt,
+                QualOp::Recip,
+                QualOp::Exp2,
+                QualOp::Log2,
+                QualOp::Cos,
+                QualOp::Div,
+            ] {
+                let (body, xs) = match op {
+                    QualOp::Sqrt => (input(0).sqrt(), vec![wide.clone()]),
+                    QualOp::Rsqrt => (input(0).unary(UnaryOp::Rsqrt), vec![wide.clone()]),
+                    QualOp::Recip => (input(0).unary(UnaryOp::Recip), vec![wide.clone()]),
+                    QualOp::Exp2 => (input(0).unary(UnaryOp::Exp2), vec![exponents.clone()]),
+                    QualOp::Log2 => (input(0).unary(UnaryOp::Log2), vec![wide.clone()]),
+                    QualOp::Cos => (input(0).unary(UnaryOp::Cos), vec![angles.clone()]),
+                    QualOp::Div => {
+                        let a: Vec<f64> = wide.iter().rev().copied().collect();
+                        (input(0) / input(1), vec![a, wide.clone()])
+                    }
+                    other => panic!("not in this sweep: {other:?}"),
+                };
+                let c = Case {
+                    tag: format!("q_{op:?}_ftz{ftz}_approx{approx}"),
+                    body: body.qualified(numerics(RoundMode::NearestEven, ftz, approx)),
+                    dt: F32,
+                    out: F32,
+                    xs,
+                };
+                let p = prepare(&c).expect("generate");
+                let got = run_on_device(&ctx, &stream, &cc, &c, &p).expect("device");
+                let want = oracle_output(&c, &p);
+                for i in 0..p.xs[0].len() {
+                    let g = f32::from_bits(bits_of(&got, i, 4) as u32);
+                    let e = f32::from_bits(want.bits_at(i) as u32);
+                    checked += usize::from(e.is_normal());
+                    if !approx_within(op, g, e) {
+                        let inputs: Vec<f64> = p.xs.iter().map(|col| col[i]).collect();
+                        report.push(format!("  {}: x = {inputs:?} -> {g:e}, exact {e:e}", c.tag));
+                    }
+                }
+            }
+        }
+    }
+    // The control: a sweep that lands outside the domain would pass without checking anything.
+    assert!(checked > 30_000, "only {checked} in-domain results");
+    assert!(
+        report.is_empty(),
+        "{} of {checked} results are outside the approx bound, first 40:\n{}",
+        report.len(),
+        report
+            .iter()
+            .take(40)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
 }

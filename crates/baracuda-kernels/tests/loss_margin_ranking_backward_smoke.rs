@@ -301,4 +301,27 @@ fn loss_margin_ranking_backward_bf16_mean() {
             want2
         );
     }
+    assert_tracks(
+        got1.iter().map(|v| v.to_f32()),
+        e1.iter().map(|&v| v as f32),
+    );
+    assert_tracks(
+        got2.iter().map(|v| v.to_f32()),
+        e2.iter().map(|&v| v as f32),
+    );
+}
+
+/// Total error must be under half the reference's total magnitude, so an
+/// all-zero output cannot pass. The per-element bound alone is wider than
+/// many of the values compared here.
+fn assert_tracks(got: impl Iterator<Item = f32>, want: impl Iterator<Item = f32>) {
+    let (mut err, mut mag) = (0.0f32, 0.0f32);
+    for (g, w) in got.zip(want) {
+        err += (g - w).abs();
+        mag += w.abs();
+    }
+    assert!(
+        err < 0.5 * mag,
+        "total error {err} is not under half the reference magnitude {mag}"
+    );
 }

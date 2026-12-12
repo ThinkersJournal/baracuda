@@ -260,7 +260,8 @@ fn run_case_bf16(kind: ReduceKind, reduce_axis: usize, correction: i32) {
     let (ctx, stream) = setup();
     let input_shape = [3i32, 4, 5];
     let in_numel: usize = input_shape.iter().map(|&d| d as usize).product();
-    let host_x_f32: Vec<f32> = (0..in_numel).map(|i| 0.25 + 0.05 * (i as f32)).collect();
+    // Step 0.5, not 0.05: every variance must exceed the tolerance floor (0.031), or an all-zero output passes.
+    let host_x_f32: Vec<f32> = (0..in_numel).map(|i| 0.25 + 0.5 * (i as f32)).collect();
     let host_x: Vec<bf16> = host_x_f32.iter().map(|&v| bf16::from_f32(v)).collect();
     let host_x_round: Vec<f32> = host_x.iter().map(|v| v.to_f32()).collect();
     let do_sqrt = matches!(kind, ReduceKind::Std);

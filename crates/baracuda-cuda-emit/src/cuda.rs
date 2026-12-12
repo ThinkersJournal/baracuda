@@ -21,8 +21,8 @@ use unpopped::cfamily::{
     param_args, params_used, select_f32, select_f64,
 };
 use unpopped::ir::{
-    Access, ArithOp, AxisRole, BinaryOp, ExprDag, ReduceOp, ScalarExpr, SortOrder, SortOut,
-    UnaryOp, is_admissible_int_reduction_operand, is_bit_move_fold_output,
+    Access, ArithOp, AxisRole, BinaryOp, ExprDag, Numerics, QualOp, ReduceOp, ScalarExpr,
+    SortOrder, SortOut, UnaryOp, is_admissible_int_reduction_operand, is_bit_move_fold_output,
     is_bit_move_row_reduce_output, is_bit_or_sign_move, narrow_sign_masks,
 };
 use unpopped::plan::{HalfArith, KernelPlan, ReduceAxisClass, RrRole, Schedule, rr_role};
@@ -689,6 +689,16 @@ fn cuda_lowering_with<'a>(
         ElementKind::F64 => &typed::fma_f64,
         _ => &typed::fma_decline,
     };
+    // Qualified (SA-46): same pattern, one fn item per compute dtype.
+    let qualified: &'a dyn Fn(QualOp, Vec<String>, Numerics) -> Result<Spelling, LowerError> =
+        match dtype {
+            ElementKind::F32 | ElementKind::F32Strict => &typed::qualified_f32,
+            ElementKind::F64 => &typed::qualified_f64,
+            // Half operands are `__half` / `__nv_bfloat16` values only in the native bodies.
+            ElementKind::F16 if native_half => &typed::qualified_f16,
+            ElementKind::Bf16 if native_half => &typed::qualified_bf16,
+            _ => &typed::qualified_other,
+        };
     let constant: &'a dyn Fn(f64) -> Result<Spelling, LowerError> = match dtype {
         ElementKind::F32 | ElementKind::F32Strict => &typed::const_f32,
         _ => &typed::const_default,
@@ -710,6 +720,7 @@ fn cuda_lowering_with<'a>(
         .fma(fma)
         .cast(&typed::cast)
         .bitcast(&typed::bitcast)
+        .qualified(qualified)
         .compute_dtype(dtype)
         .type_name(&typed::type_name)
         .build()
@@ -8450,14 +8461,8 @@ fn assert_coord_lowerable(e: &ScalarExpr, plan: &KernelPlan<'_>) -> Result<(), L
             }
             .into());
         }
-        ScalarExpr::Qualified(..) => {
-            return Err(Decline::UnsupportedOp {
-                op: DeclinedOp::Qualified,
-                why: "cuda backend: Qualified (rounding / flush-to-zero / approximate) is not \n                      spelled by this emitter yet (ROADMAP SA-46, held)"
-                    .to_string(),
-            }
-            .into());
-        }
+        // The qualifier itself is spelled or declined by the `qualified` seam (SA-46).
+        ScalarExpr::Qualified(x, _) => assert_coord_lowerable(x, plan)?,
         ScalarExpr::Local(_) => {
             return Err(Decline::UnsupportedOp {
                 op: DeclinedOp::Kernel,

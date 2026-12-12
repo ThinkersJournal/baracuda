@@ -161,6 +161,10 @@ fn run_one_f16(d: i32, is_causal: bool) {
                 "f16 d={d} causal={is_causal} @ {i}: diff={diff} fa2={f} bespoke={r}"
             );
         }
+        assert_tracks(
+            got.iter().map(|v| v.to_f32()),
+            refv.iter().map(|v| v.to_f32()),
+        );
     } else {
         // For d > 128 the bespoke kernel rejects in select(). Just
         // smoke-test that the FA2 path runs cleanly.
@@ -204,6 +208,10 @@ fn run_one_f16(d: i32, is_causal: bool) {
                 "f16 d={d} causal={is_causal} non-finite at {i}: {f}"
             );
         }
+        assert!(
+            got.iter().any(|v| v.to_f32().abs() > 1e-5),
+            "all output cells are near zero"
+        );
     }
 }
 
@@ -277,6 +285,10 @@ fn run_one_bf16(d: i32, is_causal: bool) {
             "bf16 d={d} causal={is_causal} non-finite at {i}: {f}"
         );
     }
+    assert!(
+        got.iter().any(|v| v.to_f32().abs() > 1e-5),
+        "all output cells are near zero"
+    );
 }
 
 // Generate one #[test] per (head_dim, dtype, causal) combo.
@@ -338,3 +350,18 @@ hdim_test!(fa2_fanout_hdim512_f16_noncausal, 512, run_one_f16, false);
 hdim_test!(fa2_fanout_hdim512_f16_causal, 512, run_one_f16, true);
 hdim_test!(fa2_fanout_hdim512_bf16_noncausal, 512, run_one_bf16, false);
 hdim_test!(fa2_fanout_hdim512_bf16_causal, 512, run_one_bf16, true);
+
+/// Total error must be under half the reference's total magnitude, so an
+/// all-zero output cannot pass. The per-element bound alone is wider than
+/// many of the values compared here.
+fn assert_tracks(got: impl Iterator<Item = f32>, want: impl Iterator<Item = f32>) {
+    let (mut err, mut mag) = (0.0f32, 0.0f32);
+    for (g, w) in got.zip(want) {
+        err += (g - w).abs();
+        mag += w.abs();
+    }
+    assert!(
+        err < 0.5 * mag,
+        "total error {err} is not under half the reference magnitude {mag}"
+    );
+}

@@ -381,7 +381,8 @@ fn mmvq_q4_0_stride_and_offset() {
     // Stride-2 activation of length 128.
     let mut host_y = vec![-12345.0f32; 128];
     for c in 0..64 {
-        host_y[c * 2] = (c as f32) * 0.05 - 0.7;
+        // Quadratic: a linear ramp is orthogonal to `vals_b`, which made the expected value 0.
+        host_y[c * 2] = ((c * c) as f32) * 0.001 - 0.7;
     }
 
     let mut expected_b = [0.0f32];

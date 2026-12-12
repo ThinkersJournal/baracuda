@@ -22,6 +22,7 @@ const INV_SQRT2PI_F: f32 = 0.398_942_3;
 const INV_SQRT2_D: f64 = std::f64::consts::FRAC_1_SQRT_2;
 const INV_SQRT2PI_D: f64 = 0.398_942_280_401_432_7;
 
+// Inputs start at -1.5 so the gate half takes both signs.
 fn setup() -> (Context, Stream) {
     init().expect("driver init");
     let device = Device::get(0).expect("device 0");
@@ -139,7 +140,7 @@ fn geglu_bw_f32() {
     let split_dim: u8 = 1;
     let in_numel: usize = input_shape.iter().map(|&d| d as usize).product();
     let host_x: Vec<f32> = (0..in_numel)
-        .map(|i| ((i % 200) as f32) * 0.05 - 5.0)
+        .map(|i| ((i % 200) as f32) * 0.05 - 1.5)
         .collect();
     let desc = GatedActivationBackwardDescriptor {
         kind: GatedActivationKind::GeGlu,
@@ -200,7 +201,7 @@ fn geglu_bw_f64() {
     let split_dim: u8 = 1;
     let in_numel: usize = input_shape.iter().map(|&d| d as usize).product();
     let host_x: Vec<f64> = (0..in_numel)
-        .map(|i| ((i % 200) as f64) * 0.05 - 5.0)
+        .map(|i| ((i % 200) as f64) * 0.05 - 1.5)
         .collect();
     let desc = GatedActivationBackwardDescriptor {
         kind: GatedActivationKind::GeGlu,
@@ -261,7 +262,7 @@ fn geglu_bw_f16() {
     let split_dim: u8 = 1;
     let in_numel: usize = input_shape.iter().map(|&d| d as usize).product();
     let host_x: Vec<f16> = (0..in_numel)
-        .map(|i| f16::from_f32(((i % 200) as f32) * 0.05 - 5.0))
+        .map(|i| f16::from_f32(((i % 200) as f32) * 0.05 - 1.5))
         .collect();
     let desc = GatedActivationBackwardDescriptor {
         kind: GatedActivationKind::GeGlu,
@@ -325,7 +326,7 @@ fn geglu_bw_bf16() {
     let split_dim: u8 = 1;
     let in_numel: usize = input_shape.iter().map(|&d| d as usize).product();
     let host_x: Vec<bf16> = (0..in_numel)
-        .map(|i| bf16::from_f32(((i % 200) as f32) * 0.05 - 5.0))
+        .map(|i| bf16::from_f32(((i % 200) as f32) * 0.05 - 1.5))
         .collect();
     let desc = GatedActivationBackwardDescriptor {
         kind: GatedActivationKind::GeGlu,

@@ -183,7 +183,8 @@ fn argmax_ties_pick_first() {
     let host_x = vec![0f32; 16];
 
     let dev_x = DeviceBuffer::from_slice(&ctx, &host_x).expect("upload x");
-    let mut dev_y: DeviceBuffer<i64> = DeviceBuffer::zeros(&ctx, 1).expect("alloc y");
+    // Not 0: the expected index is 0, so the kernel must be seen to write it.
+    let mut dev_y = DeviceBuffer::from_slice(&ctx, &[-1i64]).expect("alloc y");
 
     let desc = ArgReduceDescriptor {
         kind: ArgReduceKind::Argmax,

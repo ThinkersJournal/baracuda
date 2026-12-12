@@ -456,6 +456,7 @@ fn svda_batched_f32_truncated_rank_singular_values() {
                 s_b[i]
             );
         }
+        assert!(s_b[0] > 0.0, "f32 largest σ is zero at batch {bi}");
         // s_b[0] >= s_b[1] (descending).
         assert!(
             s_b[0] + 1e-4 >= s_b[1],

@@ -298,7 +298,8 @@ mod axes {
 
     #[test]
     fn last_axis_with_size_one_axis_elsewhere() {
-        check([2, 1, 6], 2, [6, 6, 1]);
+        // Length 4: the first group has one zero, so its gradient is non-zero there. A group with two zeros has an all-zero gradient.
+        check([2, 1, 4], 2, [4, 4, 1]);
     }
 
     #[test]
