@@ -4594,7 +4594,9 @@ fn contains_subexpr(e: &ScalarExpr, t: &ScalarExpr) -> bool {
         | ScalarExpr::CoordInt(..)
         | ScalarExpr::Local(_)
         | ScalarExpr::Exec(_) => false,
-        ScalarExpr::Pack(xs) | ScalarExpr::Aggregate(xs) => xs.iter().any(|x| contains_subexpr(x, t)),
+        ScalarExpr::Pack(xs) | ScalarExpr::Aggregate(xs) => {
+            xs.iter().any(|x| contains_subexpr(x, t))
+        }
         ScalarExpr::ExternPure { args, .. } => args.iter().any(|x| contains_subexpr(x, t)),
         ScalarExpr::Extract(x, _)
         | ScalarExpr::Field(x, _)

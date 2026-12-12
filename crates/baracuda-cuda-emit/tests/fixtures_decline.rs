@@ -21,12 +21,21 @@ use unpopped::kernel::KernelFn;
 const STATEMENT: &str = "is not lowered by the CUDA backend yet";
 const LAUNCH: &str = "a cluster or multi-device launch is not lowered yet";
 const ALLOC: &str = "has no CUDA spelling";
+/// A kernel local of an element type the emitter does not compute in (`Bool` since the fixtures of unpopped 0.112); refused before any statement.
+const LOCAL: &str = "is not lowered (no CUDA spelling";
 
-/// Variants the CUDA backend refuses today, with where it stops them (fixtures-list order). Since ROADMAP S12a: `Collective`,
+/// Variants the CUDA backend refuses today (every statement added by unpopped 0.112 is refused by name; none lowers), with where it stops them (fixtures-list order). Since ROADMAP S12a: `Collective`,
 /// `MbarInit`, `MbarArrive`, `MbarWait`, `Tcgen05Commit`, `Tcgen05Alloc`, `Tcgen05Dealloc`, `Tcgen05RelinquishPermit` and `Tcgen05Ld`
 /// LOWER (a subgroup launch of 32 lanes, a `Private` array and a `U64` barrier are spelled now), `MbarCompleteTx` and `CopyBulk` are refused at
 /// their own statement arm, and the warpgroup / matrix statements stop at an element type with no CUDA spelling (the fixtures' half tiles).
 const REFUSED: &[(&str, &str)] = &[
+    ("LetGroup", STATEMENT),
+    ("AssignGroup", STATEMENT),
+    ("StoreAggregate", STATEMENT),
+    ("MarkedLoad", STATEMENT),
+    ("MarkedStore", STATEMENT),
+    ("AtomicLoad", STATEMENT),
+    ("AtomicStore", STATEMENT),
     ("MaskedLoad", STATEMENT),
     ("MaskedStore", STATEMENT),
     ("SetPtr", STATEMENT),
@@ -35,21 +44,62 @@ const REFUSED: &[(&str, &str)] = &[
     ("MulticastLoadReduce", LAUNCH),
     ("GridDepWait", STATEMENT),
     ("GridDepLaunchDependents", STATEMENT),
+    ("Trap", STATEMENT),
+    ("Print", STATEMENT),
+    ("Sleep", STATEMENT),
+    ("ReadCounter", STATEMENT),
+    ("RegisterBudget", STATEMENT),
+    ("StreamKShare", STATEMENT),
+    ("WorkRequest", STATEMENT),
+    ("GridRegisters", STATEMENT),
     ("Fence", STATEMENT),
+    ("MaskedSync", STATEMENT),
+    ("MaskedCollective", STATEMENT),
     ("Mma", ALLOC),
     ("MatrixLoad", ALLOC),
     ("MbarCompleteTx", STATEMENT),
+    ("MbarExpectTx", STATEMENT),
+    ("MbarTestWait", LOCAL),
+    ("MbarInitFence", STATEMENT),
+    ("MbarCluster", LAUNCH),
     ("MatrixStore", ALLOC),
     ("TileLoad", ALLOC),
     ("TileMma", ALLOC),
     ("TileFill", ALLOC),
     ("TileStore", ALLOC),
+    ("BindlessLoad", STATEMENT),
+    ("BindlessStore", STATEMENT),
+    ("Sample", STATEMENT),
+    ("MatVec", STATEMENT),
+    ("OuterAccumulate", STATEMENT),
     ("Wgmma", STATEMENT),
+    ("WgmmaFence", STATEMENT),
     ("WgmmaCommit", STATEMENT),
     ("WgmmaWait", STATEMENT),
     ("Tcgen05Mma", STATEMENT),
+    ("Tcgen05MmaPair", LAUNCH),
+    ("Tcgen05Cp", STATEMENT),
+    ("Tcgen05Shift", STATEMENT),
+    ("MmaRawDescriptor", STATEMENT),
+    ("Tcgen05CommitMulticast", LAUNCH),
     ("CopyBulk", STATEMENT),
+    ("CopyBulkMulticast", LAUNCH),
     ("CopyUnpack", ALLOC),
+    ("CopyTensor", ALLOC),
+    ("PrefetchTensor", ALLOC),
+    ("CopyTensorStore", ALLOC),
+    ("GatherTensor", ALLOC),
+    ("ScatterTensor", ALLOC),
+    ("TensorMapReplace", ALLOC),
+    ("TensorMapFence", ALLOC),
+    ("TensorMapCopyFence", ALLOC),
+    ("CopyBulkStore", STATEMENT),
+    ("CopyBulkReduce", STATEMENT),
+    ("CopyBulkCluster", LAUNCH),
+    ("StoreAsyncCluster", LAUNCH),
+    ("AsyncCopyArrive", STATEMENT),
+    ("BulkCommit", STATEMENT),
+    ("BulkWait", STATEMENT),
 ];
 
 /// Fixtures that are modules (a `Call` to a callee, a combining collective): not reachable through `lower_kernel`, see the test.
@@ -96,13 +146,20 @@ fn every_statement_variant_lowers_or_is_refused_by_the_emitter() {
                     !detail.contains("ill-formed"),
                     "{name}: this is the checker's refusal, not the emitter's: {detail}"
                 );
-                let class = [STATEMENT, LAUNCH, ALLOC]
+                let class = [STATEMENT, LAUNCH, ALLOC, LOCAL]
                     .into_iter()
                     .find(|c| detail.contains(c))
                     .unwrap_or_else(|| panic!("{name}: an unclassified emitter refusal: {detail}"));
                 if class == STATEMENT {
+                    // `AssignGroup`'s fixture declares its group with a `LetGroup` first, so the emitter
+                    // refuses that statement before it reaches the assignment.
+                    let named = if name == "AssignGroup" {
+                        "LetGroup"
+                    } else {
+                        name
+                    };
                     assert!(
-                        detail.contains(name),
+                        detail.contains(named),
                         "{name}: the refusal must name the statement: {detail}"
                     );
                 }
