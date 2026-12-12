@@ -115,6 +115,10 @@ the file-top docstring. Pairs with the host-side `baracuda-nvshmem` crate.
 - `load_as_acc<T>` / `store_from_acc<T>` in [`baracuda_norm.cuh`](../../crates/baracuda-kernels-sys/kernels/include/baracuda_norm.cuh) — dtype promotion to f32 for compute. The shared successor (`load_as_f32`/`store_from_f32` in `baracuda_dtype_promote.cuh`, Phase 67a) now exists; norm.cuh's local copy stays until that kernel is the retrofit target. Same for the local `load_as_f32`/`store_from_f32` copies in `baracuda_attention.cuh` / `baracuda_sdpa.cuh` / others — retrofit one kernel at a time.
 - `warp_reduce_sum` / `warp_reduce_max` in [`baracuda_moe.cuh`](../../crates/baracuda-kernels-sys/kernels/include/baracuda_moe.cuh) — already lifted into `baracuda_smem_reduce.cuh` as of Phase 65a. The moe.cuh copy can stay until moe.cuh is the next retrofit target.
 
+Headers above that no kernel includes are compiled only by `python tools/check-helper-instantiation.py`
+(sources in `crates/baracuda-kernels-sys/tests/helper_instantiation/`; needs nvcc, no GPU). Add a helper's
+instantiations there until a kernel includes it.
+
 ## Planned helpers (parallel-buildable)
 
 All six are built. The per-helper session prompts that once lived under `docs/sessions/` are no longer in the tree.

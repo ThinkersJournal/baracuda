@@ -30,6 +30,11 @@
 // rounding step dominates the half-precision error budget anyway, so the
 // extra f32 work is essentially free in accuracy terms.
 //
+// Call these qualified (`baracuda::hmath::hexp(x)`). CUDA declares global
+// `hexp` / `hlog` / `htanh` / `hsqrt` for both half types, and argument-dependent
+// lookup finds them, so an unqualified call (also under `using namespace`) is
+// ambiguous and does not compile.
+//
 // All functions are `__device__ __forceinline__`. This is a header-only,
 // zero-side-effect-on-inclusion helper: including it does not pull in any
 // kernel or trigger a rebuild of TUs that don't use it.

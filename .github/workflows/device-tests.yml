@@ -79,6 +79,12 @@ jobs:
           WSVER="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/baracuda-types/Cargo.toml | head -1)"
           [ -n "$WSVER" ] || { echo "cannot derive the workspace version"; exit 1; }
           cargo gpu-test -p baracuda-driver@$WSVER --features device-tests --no-fail-fast
+      # SA-29: the helper headers no kernel includes are compiled nowhere else.
+      # nvcc only; no GPU is touched.
+      - name: instantiate the unconsumed kernel helper headers
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python tools/check-helper-instantiation.py
       - name: cargo gpu-test (baracuda-kernels, device-tests)
         if: ${{ !cancelled() }}
         shell: bash
