@@ -88,6 +88,9 @@ fn same_hardware_bit_exact_across_runs() {
     let a = run_once(SEED);
     let b = run_once(SEED);
 
+    // Two unwritten outputs are bit-equal too.
+    assert!(a.iter().any(|v| *v != 0.0), "dgemm output is all zero");
+
     // Bit-exact equality, not "approximately equal".
     let mut differ = 0usize;
     for (x, y) in a.iter().zip(&b) {

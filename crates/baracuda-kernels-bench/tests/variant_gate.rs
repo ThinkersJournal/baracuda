@@ -398,6 +398,12 @@ fn smemrow_variant_is_bit_identical_and_gated() {
     d_base.copy_to_host(&mut a).expect("copy a");
     d_smem.copy_to_host(&mut b).expect("copy b");
 
+    // Both promises compare downloads with each other; softmax of this input is not zero.
+    assert!(
+        a.iter().any(|v| *v > 0.0),
+        "base softmax output is all zero"
+    );
+
     // PROMISE 1 — DETERMINISTIC for a fixed launch configuration. The only way
     // to check it is to run it again and compare, so that is what this does.
     launch_smem();

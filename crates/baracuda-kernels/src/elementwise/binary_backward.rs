@@ -4,7 +4,8 @@
 //! Sibling of [`crate::BinaryPlan`] for gradient computation:
 //! `(da, db) = backward(dy, [saved tensors per op])`.
 //!
-//! Today wired: `{Add, Sub, Mul, Div, Maximum, Minimum} × {f32, f16, bf16, f64}`.
+//! Today wired: `{Add, Sub, Mul, Div, Maximum, Minimum, Pow, Atan2, Hypot}`
+//! × `{f32, f16, bf16, f64}`.
 //! Add and Sub need no saved tensors; Mul, Div, Maximum, Minimum require
 //! the saved forward inputs `a` and `b`:
 //! - Add: `(da, db) = (dy, dy)` — no saved

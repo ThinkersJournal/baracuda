@@ -57,9 +57,7 @@ fn relative_fro_error(got: &[f64], ref_: &[f64]) -> f64 {
         num += d * d;
         den += r * r;
     }
-    if den == 0.0 {
-        return num.sqrt();
-    }
+    assert!(den > 0.0, "reference is all zero");
     (num / den).sqrt()
 }
 
@@ -254,7 +252,8 @@ fn run_variant_sincos(m: usize, slices: OzakiSlices, variant: OzakiVariant) -> V
 fn relative_global(got: &[f64], ref_: &[f64]) -> f64 {
     let diff_sq: f64 = got.iter().zip(ref_).map(|(g, r)| (g - r) * (g - r)).sum();
     let ref_sq: f64 = ref_.iter().map(|v| v * v).sum();
-    (diff_sq / ref_sq.max(1e-300)).sqrt()
+    assert!(ref_sq > 0.0, "reference is all zero");
+    (diff_sq / ref_sq).sqrt()
 }
 
 #[test]
@@ -270,6 +269,10 @@ fn variants_all_finite_at_s8() {
         OzakiVariant::H,
     ] {
         let out = run_variant_sincos(256, OzakiSlices::S8, variant);
+        assert!(
+            out.iter().any(|v| *v != 0.0),
+            "variant {variant:?} produced all-zero output"
+        );
         let bad_cells = out.iter().filter(|v| !v.is_finite()).count();
         assert_eq!(
             bad_cells,

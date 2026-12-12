@@ -123,7 +123,8 @@ fn n_blocking_at_16384_matches_smaller_n_reference() {
             ref_sq += sv * sv;
         }
     }
-    let rel = diff_sq.sqrt() / ref_sq.sqrt().max(1e-300);
+    assert!(ref_sq > 0.0, "small-N reference is all zero");
+    let rel = diff_sq.sqrt() / ref_sq.sqrt();
     // n-blocking is supposed to be algebraically exact — split int8
     // GEMM along N produces bit-identical int32 partial sums. Tight
     // tolerance.

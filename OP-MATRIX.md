@@ -3,15 +3,16 @@
 Baseline generated for **baracuda-kernels** on **RTX 4070 (sm_89)**; the body
 has since been re-annotated with the **baracuda-kernelgen op-matrix audit**
 (rounds through **2026-07-03**). The workspace was at **0.1.0-alpha.28**
-(2026-10-25; the workspace is now at 0.1.0-alpha.271). The body reflects the alpha.77 line, with these items re-checked
+(2026-10-25; the workspace is now at 0.1.0-alpha.272). The body reflects the alpha.77 line, with these items re-checked
 against the code at `origin/main` on 2026-10-25 (ROADMAP SA-37): the
 `RepeatPlan` / `InterpolatePlan` dtypes, the `ArgsortPlan` row length, adaptive
 pool, and strided siblings. On 2026-12-10 the dtype cells of the Indexing,
 Segment and Sort tables (rows `Gather` to `MaskedFill`, all segment rows,
 `Msort`, `Unique`, `UniqueConsecutive`), the Image table (at `f7fdc537`) and the `Pad`, `Sdpa` backward and CTC
-notes were re-read from the source at `a1d0a653` (read, not run). On 2026-12-10, at `26e19d03`, a script compared the Backend and BW cells of the op tables with what each plan source calls (four batched QR / ormqr Backend cells were wrong and are fixed), and the numeric shape limits were compared with the source constants for the sort, top-k, sparsemax, FlashAttention, N-D FFT, int4 / binary GEMM, RoPE, SVD, least-squares, batched QR and `Triu` rows (both batched QR rows lacked `m ≥ n`). The remaining shape cells were then compared with each plan's validation code or shape-limit docs; the Cholesky, QR, ormqr, batch / group / instance norm, N-D FFT, `EmbeddingBag` and quantize rows were corrected (read, not run). Other cells (notes, and dtype cells not listed above) have **not** been re-audited for
-alpha.78 onward, except that the Plans with no row at all are listed
-in the last section (SA-37 coverage pass, alpha.65). `baracuda-kernelgen` has since left this repo (it lives in
+notes were re-read from the source at `a1d0a653` (read, not run). On 2026-12-10, at `26e19d03`, a script compared the Backend and BW cells of the op tables with what each plan source calls (four batched QR / ormqr Backend cells were wrong and are fixed), and the numeric shape limits were compared with the source constants for the sort, top-k, sparsemax, FlashAttention, N-D FFT, int4 / binary GEMM, RoPE, SVD, least-squares, batched QR and `Triu` rows (both batched QR rows lacked `m ≥ n`). The remaining shape cells were then compared with each plan's validation code or shape-limit docs; the Cholesky, QR, ormqr, batch / group / instance norm, N-D FFT, `EmbeddingBag` and quantize rows were corrected (read, not run). On 2026-12-12 the Notes that name op kinds, modes, FFI symbol counts or limits were checked against source (read, not run). The dtype cells of the other tables were compared with the element kinds each plan source
+names (a text search, not run). Performance figures have **not** been re-measured for
+alpha.78 onward; read each as of the date beside it. The Plans that had no row at all are
+listed in the last section (SA-37 coverage pass, alpha.65). `baracuda-kernelgen` has since left this repo (it lives in
 `unpopped` / `unpopped-vocab`), so read its "Kernelgen audit" notes below as
 historical.
 See the per-op "Kernelgen audit" notes below for the generated-vs-bespoke
@@ -78,10 +79,10 @@ measurement; the on-device bench gate (v1) and the Fuel `dispatch_record` feed
 
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
-| `UnaryPlan<T, N>` | Bespoke | FP-family | rank N (compile-time) | ✓ | ✓ via `UnaryBackwardPlan` | ~50 kinds: `{Neg, Abs, Sign, Reciprocal, Square, Cube, Sqrt, Rsqrt, Cbrt, Exp, Exp2, Expm1, Log, Log2, Log10, Log1p, Sin, Cos, Tan, Asin, Acos, Atan, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh, Floor, Ceil, Round, Trunc, Frac, Relu, Gelu, GeluTanh, Silu, Mish, Sigmoid, Softplus, Hardswish, Hardsigmoid, Hardtanh, Erf, Erfc, Lgamma, Logit, Softsign, Tanhshrink, Relu6, Selu, LeakyRelu, Elu, Hardshrink, Softshrink}`. Both contig + strided. Activation BWs use weighted tolerance (cancellation-aware). |
-| `UnaryParamPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `UnaryParamBackwardPlan` | Unary with one scalar param: `{Threshold, LeakyReluA, EluA, HardtanhAB, PowI, …}`. PowI added in Phase 12.1 (integer-exponent power-by-squaring; FW + BW; correct on negative bases — no NaN). Phase 14.2 added strided FFI sibling. |
-| `BinaryPlan<T, N>` | Bespoke | FP-family + `{i32, i64}` for bitwise + `Bool` for logical | broadcast-compatible (axis match or `dim==1 && stride==0`) | ✓ | ✓ via `BinaryBackwardPlan` | FP kinds: `{Add, Sub, Mul, Div, Pow, Atan2, Hypot, Copysign, Nextafter, Fmin, Fmax, Maximum, Minimum, FloorDivide, Mod, Remainder}`. Int kinds: `{BitwiseAnd/Or/Xor/LeftShift/RightShift}`. Bool kinds: `{LogicalAnd, LogicalOr, LogicalXor}` (contig only). **Kernelgen audit 2026-07-03 (f16 Add, contig, sm_89): three-way tie at the DRAM ceiling on large n; generated PACKED (4×`__half2`) wins the L2-resident regime (+15% vs bespoke, 793 vs 687 GB/s at 1Mi) — bit-identical outputs. Dispatch-table route for Small/Mid f16 cells: Generated (packed).** |
-| `BinaryParamPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `BinaryParamBackwardPlan` | Binary with one scalar param: `{Lerp(weight), …}`. |
+| `UnaryPlan<T, N>` | Bespoke | FP-family | rank N (compile-time) | ✓ | ✓ via `UnaryBackwardPlan` | Kinds: `{Neg, Abs, Sign, Reciprocal, Square, Cube, Sqrt, Rsqrt, Cbrt, Exp, Exp2, Expm1, Log, Log2, Log10, Log1p, Sin, Cos, Tan, Asin, Acos, Atan, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh, Floor, Ceil, Round, Trunc, Frac, Relu, Gelu, GeluTanh, Silu, Mish, Sigmoid, Softplus, Hardswish, Hardsigmoid, Hardtanh, Erf, Erfc, Lgamma, Logit, Softsign, Tanhshrink, Relu6, Selu, LeakyRelu, Elu, Hardshrink, Softshrink, Step}`. Both contig + strided. No BW for `{Neg, Abs, Sign, Cbrt, Floor, Ceil, Round, Trunc, Frac, Step, Softsign, Lgamma}` (`UnaryBackwardPlan` declines them). Activation BWs use weighted tolerance (cancellation-aware). |
+| `UnaryParamPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `UnaryParamBackwardPlan` | Unary with scalar params: only `{Threshold, PowI}` are wired (`LeakyRelu` / `Elu` run through `UnaryPlan` with fixed PyTorch defaults). PowI added in Phase 12.1 (integer-exponent power-by-squaring; FW + BW; correct on negative bases — no NaN). Phase 14.2 added strided FFI sibling. |
+| `BinaryPlan<T, N>` | Bespoke | FP-family + `{i32, i64}` for bitwise + `Bool` for logical | broadcast-compatible (axis match or `dim==1 && stride==0`) | ✓ | ✓ via `BinaryBackwardPlan` | FP kinds: `{Add, Sub, Mul, Div, Pow, Atan2, Hypot, Copysign, Nextafter, Fmin, Fmax, Maximum, Minimum, FloorDivide, Mod, Remainder}`. Int kinds: `{BitwiseAnd/Or/Xor/LeftShift/RightShift}`. Bool kinds: `{LogicalAnd, LogicalOr, LogicalXor}` (contig only). BW is wired only for `{Add, Sub, Mul, Div, Maximum, Minimum, Pow, Atan2, Hypot}`. **Kernelgen audit 2026-07-03 (f16 Add, contig, sm_89): three-way tie at the DRAM ceiling on large n; generated PACKED (4×`__half2`) wins the L2-resident regime (+15% vs bespoke, 793 vs 687 GB/s at 1Mi) — bit-identical outputs. Dispatch-table route for Small/Mid f16 cells: Generated (packed).** |
+| `BinaryParamPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `BinaryParamBackwardPlan` | Binary with one scalar param: only `Lerp(weight)` is wired. |
 | `BinaryCmpPlan<T, N>` | Bespoke | FP-family | broadcast-compatible | ✓ | N/A | Comparison ops: `{Eq, Ne, Lt, Le, Gt, Ge}`. Output is `Bool`. |
 | `TernaryPlan<T, N>` | Bespoke | FP-family | rank N | ✓ | ✓ via `TernaryBackwardPlan` | Kinds: `{Clamp, Fma, Addcmul, Addcdiv}`. |
 | `WherePlan<T, N>` | Bespoke | FP-family (cond: `Bool`) | broadcast-compatible | ✓ | ✓ via `WhereBackwardPlan` | `y = cond ? x : y_alt`. |
@@ -200,7 +201,7 @@ support `{None, Mean, Sum}` reduction. CtcLossCudnnPlan is the exception
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
 | `SdpaPlan<T>` | Bespoke | FP-family | `[B, H, S, D]` | ✓ | ✓ via `SdpaBackwardPlan` | Reference (non-flash) scaled-dot-product attention. **NaN rule (0.1.0-alpha.198): a NaN or +inf score makes its row NaN (was zeros); a fully masked row (all -inf) stays zeros with lse -inf; a NaN value at a zero weight (masked out) is unspecified (currently ignored by these tile kernels, not guaranteed). The sm89 flash kernels and flash_decoding follow in separate PRs.** Phase 14.4 added strided FFI sibling. FW and BW accept GQA broadcast (zero head-axis stride on K or V); in BW `dK`/`dV` then accumulate with atomicAdd (non-deterministic order) and the caller must pre-zero them (Phase 17.2). |
-| `FlashSdpaPlan<T>` | Bespoke (sm_80) | FP-family | `head_dim ≤ FLASH_SDPA_MAX_D = 128` (Phase 60 expands to `{160, 224, 512}` via FA2 backend) | ✓ | ✓ via `FlashSdpaBackwardPlan` | Tile-streamed online softmax. Paged variant shipped in Phase 46/66 as `BatchPagedDecodePlan` / `BatchPagedPrefillPlan` (FlashInfer, `flashinfer` feature). **NaN rule (0.1.0-alpha.198): a NaN or +inf score makes its row NaN (was zeros); a fully masked row (all -inf) stays zeros with lse -inf; a NaN value at a zero weight (masked out) is unspecified (currently ignored by these tile kernels, not guaranteed). The sm89 flash kernels and flash_decoding follow in separate PRs.** |
+| `FlashSdpaPlan<T>` | Bespoke (sm_80) | FP-family | `head_dim ≤ FLASH_SDPA_MAX_D = 128` (Phase 60 expands to `{160, 224, 512}` via the FA2 backend, `fa2` feature) | ✓ | ✓ via `FlashSdpaBackwardPlan` | Tile-streamed online softmax. Paged variant shipped in Phase 46/66 as `BatchPagedDecodePlan` / `BatchPagedPrefillPlan` (FlashInfer, `flashinfer` feature). **NaN rule (0.1.0-alpha.198): a NaN or +inf score makes its row NaN (was zeros); a fully masked row (all -inf) stays zeros with lse -inf; a NaN value at a zero weight (masked out) is unspecified (currently ignored by these tile kernels, not guaranteed). The sm89 flash kernels and flash_decoding follow in separate PRs.** |
 | `FlashSdpaSm89Plan<T>` | Bespoke (sm_89) | `{f16, bf16}` only | `head_dim ≤ 128` | ✓ | N/A | Phase 10.3 — Ada Lovelace variant with `cp.async` double-buffered K/V loads. Gated by `sm89` feature. Phase 17.1 added strided FW sibling. |
 | `RopePlan<T>` | Bespoke | FP-family | `head_dim` must be even | ✓ | ✓ via `RopeBackwardPlan` | Rotary positional encoding (Llama / Mistral / Gemma). Default base 10000.0. Phase 14.4 added strided FFI sibling — head_dim axis must remain stride=1 (RoPE rotates adjacent pairs); enforced at plan layer. |
 | `AlibiPlan<T>` | Bespoke | FP-family | `[B, H, S, S]` bias | ✓ | ✓ via `AlibiBackwardPlan` | Linear-bias attention (MPT / BLOOM). |
@@ -325,7 +326,7 @@ As of Phase 11.3, all BW dtypes are wired (bf16 / f16 route through
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
 | `EmbeddingPlan<T, I>` | Bespoke | FW + BW: FP-family | `[N, embedding_dim]` weight; `I ∈ {i32, i64}` | ✓ | ✓ via `EmbeddingBackwardPlan` | Optional `padding_idx` skip. BW atomicAdd (non-deterministic). |
-| `EmbeddingBagPlan<T, I>` | Bespoke | FW + BW: FP-family | `[V, D]` weight, `[total_indices]` indices, `[num_bags]` offsets; `I ∈ {i32, i64}` | ✓ | ✓ via `EmbeddingBagBackwardPlan` | Modes: `{Sum, Mean, Max}`. Phase 25 added Max mode (FW dual-emits `out_index` for BW; tie-break = first-occurrence, divergence from PyTorch which chooses last). |
+| `EmbeddingBagPlan<T, I>` | Bespoke | FW + BW: FP-family | `[V, D]` weight, `[total_indices]` indices, `[num_bags]` offsets; `I ∈ {i32, i64}` | ✓ | ✓ via `EmbeddingBagBackwardPlan` | Modes: `{Sum, Mean}`. Max is the separate `EmbeddingBagMaxPlan` (Phase 25; FW dual-emits `out_index` for BW; tie-break = first occurrence, unlike PyTorch which chooses the last). |
 
 ---
 
@@ -368,11 +369,11 @@ scaling for `dequantize_*`.
 | `QuantizePerGroupPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | `[outer, axis]`, `axis % group_size == 0` | ✓ | ✓ via `QuantizePerGroupBackwardPlan` | INT4 GPTQ-style. |
 | `DequantizePerGroupPlan<TIn, TOut>` | Bespoke | FP-family × `{s8, u8}` | `[outer, axis]`, `axis % group_size == 0` | ✓ | ✓ via `DequantizePerGroupBackwardPlan` | |
 | `FakeQuantizePlan<TIn>` | Bespoke | FP-family | flat `[numel]` | ✓ | ✓ via `FakeQuantizeBackwardPlan` | Quant-then-dequant in FP (no int storage). STE BW. |
-| `DynamicRangeQuantizePlan<TIn, TOut>` | Bespoke | `TIn ∈ {f32, f64}`, `TOut = S8` | `[N, D]`, `N ≤ 65535` | ✓ | N/A | One-shot min/max-driven dynamic-range W8 quant. |
+| `DynamicRangeQuantizePlan<TIn, TOut>` | Bespoke | `TIn ∈ {f32, f64}`, `TOut = S8` | `[N, D]`, `N ≤ 65535` | ✓ | N/A | One-shot min/max-driven dynamic-range W8 quant. `Symmetric` mode only (`Asymmetric` returns `Unsupported`). |
 | `QuantizedLinearPlan<TIn, TWQ>` | Bespoke | `TIn ∈ {f32, f64}`, `TWQ = S8` | `[M, K]` × `[C_out, K]`, `M ≤ 65535` | ✓ | N/A | Composing quant op — fused dequant + matmul. |
 | `GgufDequantizePlan` | Bespoke (vendored llama.cpp) | block → `f32` (`f16` for Q8K) | per-block-format size | ✓ | N/A | Block formats: `{Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2K, Q3K, Q4K, Q5K, Q6K, Q8K}`. Q8K is dequant-only (no MMVQ). |
 | `GgufMmvqPlan` | Bespoke (Q8_K is bespoke baracuda; rest vendored llama.cpp) | activation: `{f32, f16, bf16}`; weights: GGUF block | matrix-vector | ✓ | N/A | Fused dequant + matrix-vector multiply. **All 11 block formats wired** as of Phase 11.4 (Q8_K added bespoke; no llama.cpp upstream). Phase 14.5 added activation-strided sibling FFI. Phase 18 added f16 / bf16 activations across all 11 block formats × contig + strided (44 new FFI symbols). |
-| `GgufMmvqBatchedPlan` | Bespoke (Phase 20) | activation: `{f32, f16, bf16}`; weights: GGUF block; top-k routing | MoE × N-experts | ✓ | N/A | Phase 20 — batched MMVQ × N-experts. 36 FFI symbols (11 block formats × 3 act dtypes + 3 pure-FP). Template-bool `if constexpr` for atomic-vs-store dispatch on top_k. Phase 22 added debug-build assertion `ncols ≥ 64`. |
+| `GgufMmvqBatchedPlan` | Bespoke (Phase 20) | activation: `{f32, f16, bf16}`; weights: GGUF block; top-k routing | MoE × N-experts | ✓ | N/A | Phase 20 — batched MMVQ × N-experts. 36 FFI symbols (11 block formats × 3 act dtypes + 3 pure-FP). Template-bool `if constexpr` for atomic-vs-store dispatch on top_k. `Q4_0` / `Q4_1` / `Q5_0` / `Q5_1` / `Q8_0` require `n_cols` to be a multiple of 64 (refused at `select`, in every build). |
 
 ---
 
@@ -413,7 +414,7 @@ dtype.
 
 | Op | Backend | Dtypes | Shapes / Limits | FW | BW | Notes |
 |----|---------|--------|-----------------|----|----|-------|
-| `InterpolatePlan<T>` | Bespoke | `{f32, f64, f16, bf16}` (halves accumulate in f32) | NCHW 4-D | ✓ | ✓ via `InterpolateBackwardPlan` | Modes: bilinear 2-D (`interpolate.rs:226`). |
+| `InterpolatePlan<T>` | Bespoke | `{f32, f64, f16, bf16}` (halves accumulate in f32) | NCHW 4-D | ✓ | ✓ via `InterpolateBackwardPlan` | Modes: bilinear 2-D only (the other `InterpolateMode` variants return `Unsupported`). |
 | `GridSamplePlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | NCHW 4-D + `[N, H_out, W_out, 2]` grid | ✓ | ✓ via `GridSampleBackwardPlan` | |
 | `AffineGridPlan<T>` | Bespoke | `{f32, f64, f16, bf16}` | `[N, 2, 3]` theta → `[N, H, W, 2]` grid | ✓ | N/A | Pairs with `GridSample`. |
 | `PixelShufflePlan<T>` | Bespoke | FP-family | NCHW 4-D | ✓ | N/A (use `PixelUnshufflePlan`) | Memory-bound; FP-family supported. |
@@ -471,34 +472,34 @@ in subsequent phases:
 
 ## Plans added by the SA-37 coverage pass (alpha.65)
 
-37 `pub struct *Plan` types in `crates/baracuda-kernels/src` had no row above (found by listing the `Plan` structs at `origin/main` and looking for each name or its stem in this file; 293 Plan types, 37 with no mention). Each row below is taken from the type's own doc comment; the backend, dtype and shape columns above were NOT re-derived for them, no kernel was re-run for this pass, and `Notes` is a paraphrase of the doc comment, not a measurement. Treat the doc comment as the authority.
+37 `pub struct *Plan` types in `crates/baracuda-kernels/src` had no row above (found by listing the `Plan` structs at `origin/main` and looking for each name or its stem in this file; 293 Plan types, 37 with no mention). Each row was first taken from the type's own doc comment. On 2026-12-12 the dtypes, cargo features and the limits named here were checked against each plan's validation and dispatch code at `b5ceb6bd` (read, not run). Shapes not named here were not checked.
 
-| Plan | Source (under `crates/baracuda-kernels/src/`) | Per its doc comment |
+| Plan | Source (under `crates/baracuda-kernels/src/`) | Notes |
 |---|---|---|
-| `BatchPagedDecodeFp8Plan` | `attention/batch_paged_decode_fp8.rs` | FP8 KV-cache paged decode; Q/O `f16`/`bf16`, KV fp8 |
+| `BatchPagedDecodeFp8Plan` | `attention/batch_paged_decode_fp8.rs` | FP8 KV-cache paged decode, forward only; Q/O `f16`/`bf16`, KV E4M3 or E5M2; needs `flashinfer` |
 | `BatchRaggedPrefillPlan` | `attention/batch_ragged_prefill.rs` | Batched ragged-KV prefill; `f16`/`bf16`; needs the `flashinfer` feature |
-| `CascadeAttentionPlan` | `attention/cascade_attn.rs` | Cascade-attention LSE merge (FlashInfer `MergeStateInPlace`); `f16`/`bf16` (f32 accumulate); needs `flashinfer` |
-| `CascadeMergeStatesPlan` | `attention/cascade_attn.rs` | Many-way cascade LSE merge (FlashInfer `MergeStates`); f32 accumulate; needs `flashinfer` |
-| `CausalConv1dPlan / CausalConv1dBackwardPlan` | `causal_conv1d.rs` | Causal conv1d forward and backward |
-| `Col2Im1dPlan` | `conv/col2im1d.rs` | 1-D col2im (inverse of `Im2Col1dPlan`); `f32`/`f64`/`f16`/`bf16`; caller pre-zeroes the output (atomicAdd accumulate) |
-| `EmbeddingBagMaxPlan / EmbeddingBagMaxBackwardPlan` | `embedding/embedding_bag_max*.rs` | `embedding_bag` Max mode; FW weight/output `f32`/`f64`/`f16`/`bf16`, BW `f32`/`f64` only, BW non-deterministic (atomicAdd), caller pre-zeroes `dweight` |
-| `FlashDecodingPlan` | `attention/flash_decoding.rs` | Split-K attention decode for `seq_q = 1` (Dao 2023) |
-| `FlashSdpaVarlenPlan / FlashSdpaVarlenBackwardPlan` | `attention/flash_sdpa_varlen.rs` | Flash attention varlen via the FA2 varlen path; `f16`/`bf16` only (Phase 59b) |
-| `FusedLinearCrossEntropyPlan / FusedLinearCrossEntropyBackwardPlan` | `loss/fused_linear_cross_entropy.rs` | Fused linear + cross-entropy; owns a lazy cuBLAS handle (`!Send`/`!Sync`); BW scales saved gradients by `dy` |
-| `GemmSparse24Plan` | `gemm/sparse24.rs` | 2:4 structured-sparsity GEMM; `f32`/`f16`/`bf16`; Tier 1 inflates to dense then multiplies (workspace `M*K*sizeof(T)`) |
-| `GemvDensePlan` | `gemm/gemv_dense.rs` | Capture-safe dense m=1 GEMV (bespoke); see `DenseGemmPlan` |
-| `HyperConnectionPlan` | `attention/hyper_connection.rs` | mHC Hyper-Connection forward, static-H, bf16 weights, Tier 1 (see SA-31 for Tier 2/3) |
+| `CascadeAttentionPlan` | `attention/cascade_attn.rs` | Cascade-attention LSE merge (FlashInfer `MergeStateInPlace`); `f32`/`f16`/`bf16` (f32 accumulate); needs `flashinfer` |
+| `CascadeMergeStatesPlan` | `attention/cascade_attn.rs` | Many-way cascade LSE merge (FlashInfer `MergeStates`); `f32`/`f16`/`bf16` (f32 accumulate); needs `flashinfer` |
+| `CausalConv1dPlan / CausalConv1dBackwardPlan` | `causal_conv1d.rs` | Causal conv1d forward and backward; `f32`/`f64`/`f16`/`bf16`; BW `dw`/`db` are atomicAdd (caller zeroes them, not deterministic) |
+| `Col2Im1dPlan` | `conv/col2im1d.rs` | 1-D col2im (inverse of `Im2Col1dPlan`); `f32`/`f64`/`f16`/`bf16`; caller pre-zeroes the output (atomicAdd accumulate, not bit-stable) |
+| `EmbeddingBagMaxPlan / EmbeddingBagMaxBackwardPlan` | `embedding/embedding_bag_max*.rs` | `embedding_bag` Max mode; FW and BW `f32`/`f64`/`f16`/`bf16`; BW non-deterministic (atomicAdd), caller pre-zeroes `dweight` |
+| `FlashDecodingPlan` | `attention/flash_decoding.rs` | Split-K attention decode for `seq_q = 1` (Dao 2023), forward only; `f16`/`bf16`; `head_dim ≤ 128`; needs a caller workspace |
+| `FlashSdpaVarlenPlan / FlashSdpaVarlenBackwardPlan` | `attention/flash_sdpa_varlen.rs` | Flash attention varlen via the FA2 varlen path; `f16`/`bf16` only; FW needs `fa2`, BW needs `fa2_backward` |
+| `FusedLinearCrossEntropyPlan / FusedLinearCrossEntropyBackwardPlan` | `loss/fused_linear_cross_entropy.rs` | Fused linear + cross-entropy; `f32`/`f64`/`f16`/`bf16`; owns a lazy cuBLAS handle (`!Send`/`!Sync`); BW scales saved gradients by `dy` |
+| `GemmSparse24Plan` | `gemm/sparse24.rs` | 2:4 structured-sparsity GEMM; `f32`/`f16`/`bf16`; `K` a multiple of 8; inflates to dense then multiplies (workspace `M*K*sizeof(T)`); needs `xformers_sparse24` |
+| `GemvDensePlan` | `gemm/gemv_dense.rs` | Capture-safe dense m=1 GEMV (bespoke); `f32`/`f16`/`bf16`; see `DenseGemmPlan` |
+| `HyperConnectionPlan` | `attention/hyper_connection.rs` | mHC Hyper-Connection, static-H, forward and backward (`select_training` + `run_backward`, `sinkhorn_iters ≤ 20`); activations `f32`/`f16`/`bf16`, bf16 RMSNorm gamma; `n_streams < 32`; needs `mhc` |
 | `Im2ColPlan / Im2Col1dPlan` | `conv/im2col.rs, conv/im2col1d.rs` | 2-D / 1-D im2col, forward only; `f32`/`f64`/`f16`/`bf16`; bit-exact copy, no workspace |
 | `IndexAddPlan` | `indexing/index_add.rs` | `index_add` via atomicAdd (duplicate-index safe); `f32`/`f64`/`f16`/`bf16` |
-| `Int4AwqGemmPlan` | `gemm/int4_awq.rs` | AWQ int4 W4A16 GEMM; fp16 only (HF `*-AWQ` checkpoints) |
-| `Int4MarlinGemmPlan` | `gemm/int4_marlin.rs` | Marlin int4 W4A16 GEMM; fp16 only; decode batch M in [1, 64] |
-| `Nf4DequantizePlan / Nf4MmvqPlan / Nf4MmvqMultiMPlan` | `quantize/nf4.rs` | NF4: bulk dequantize (debug/export), fused dequant + GEMV (M=1), multi-M GEMV (M in {1,2,4,8}) |
-| `PagedKvAppendPlan` | `attention/paged_kv_append.rs` | Paged KV-cache append, decode time, one token per request |
-| `PerRowSamplingPlan / SpeculativeSamplingPlan` | `random/perrow_spec_sampling.rs` | Per-row sort-free sampling; speculative-decode verification (FlashInfer `ChainSpeculativeSampling`) |
-| `RingAttentionPlan` | `attention/ring_attention.rs` | Ring attention forward across `P > 1` GPUs via NCCL; works at `world_size == 1` as the validation path |
-| `SdpaBlockSparsePlan` | `attention/sdpa_block_sparse.rs` | Block-sparse SDPA forward; `f32`/`f16`/`bf16`/`f64` (f16/bf16 accumulate f32); no workspace |
-| `SelectiveScanPlan / SelectiveScanBackwardPlan` | `attention/selective_scan.rs` | Mamba-1 selective scan forward and backward |
-| `SmoothQuantLinearPlan` | `quantize/smoothquant.rs` | SmoothQuant W8A8 linear; Rust composition over the bespoke `quantized_linear_w8a8` kernel |
-| `SsdChunkScanPlan / SsdChunkScanBackwardPlan` | `attention/ssd_chunk_scan.rs` | Mamba-2 SSD chunk scan forward and backward |
+| `Int4AwqGemmPlan` | `gemm/int4_awq.rs` | AWQ int4 W4A16 GEMM; fp16 activations only; group size 64 or 128; needs `awq` |
+| `Int4MarlinGemmPlan` | `gemm/int4_marlin.rs` | Marlin int4 W4A16 GEMM; fp16 activations only; group size 128 or per-channel; tuned for M in [1, 64] (not enforced); needs `marlin` |
+| `Nf4DequantizePlan / Nf4MmvqPlan / Nf4MmvqMultiMPlan` | `quantize/nf4.rs` | NF4: bulk dequantize (debug/export; `f32`/`f16`/`bf16`), fused dequant + GEMV (M=1, `f16`/`bf16`), multi-M GEMV (M in {1,2,4,8}, `f16`/`bf16`) |
+| `PagedKvAppendPlan` | `attention/paged_kv_append.rs` | Paged KV-cache append, decode time, one token per request; `f32`/`f16`/`bf16`; `head_dim` 64, 128 or 256; needs `flashinfer` |
+| `PerRowSamplingPlan / SpeculativeSamplingPlan` | `random/perrow_spec_sampling.rs` | Per-row sort-free sampling; speculative-decode verification (FlashInfer `ChainSpeculativeSampling`); `f32` probabilities; needs `flashinfer` |
+| `RingAttentionPlan` | `attention/ring_attention.rs` | Ring attention forward across `P > 1` GPUs via NCCL; `f16`/`bf16`; needs `ring_attention`; works at `world_size == 1` as the validation path |
+| `SdpaBlockSparsePlan` | `attention/sdpa_block_sparse.rs` | Block-sparse SDPA forward; `f32`/`f16`/`bf16`/`f64` (f32 accumulate); no workspace; needs `xformers_blocksparse` |
+| `SelectiveScanPlan / SelectiveScanBackwardPlan` | `attention/selective_scan.rs` | Mamba-1 selective scan forward and backward; `f32`/`f16`/`bf16`; BW not deterministic (atomicAdd) |
+| `SmoothQuantLinearPlan` | `quantize/smoothquant.rs` | SmoothQuant W8A8 linear, `s8` activations and weights, `f32`/`f64` output; Rust composition over the bespoke `quantized_linear_w8a8` kernel |
+| `SsdChunkScanPlan / SsdChunkScanBackwardPlan` | `attention/ssd_chunk_scan.rs` | Mamba-2 SSD chunk scan forward and backward; `f32`/`f16`/`bf16`; BW not deterministic (atomicAdd) |
 | `TokenPenaltyPlan` | `random/token_penalty.rs` | Token penalties (native baracuda, always available) |
-| `TopKTopPSamplingPlan` | `random/topk_topp_sampling.rs` | Sort-free top-K / top-P / min-P sampling (FlashInfer `Top*FromProb`); needs `flashinfer` |
+| `TopKTopPSamplingPlan` | `random/topk_topp_sampling.rs` | Sort-free top-K / top-P / min-P sampling (FlashInfer `Top*FromProb`); `f32` probabilities; needs `flashinfer` |

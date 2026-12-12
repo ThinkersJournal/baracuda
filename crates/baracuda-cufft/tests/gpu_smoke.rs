@@ -116,6 +116,11 @@ fn strided_c2c_columns_match_contiguous() {
     let mut got = vec![Complex32::default(); rows * cols];
     d_out.copy_to_host(&mut got).unwrap();
 
+    // Both sides are downloads: without this, two unwritten outputs compare equal.
+    assert!(
+        got.iter().any(|z| z.re.abs() > 1.0),
+        "strided FFT output is all near zero"
+    );
     let max_err = max_err_vs_contiguous(&ctx, &m, &got, rows, cols);
     assert!(
         max_err < 1e-3,

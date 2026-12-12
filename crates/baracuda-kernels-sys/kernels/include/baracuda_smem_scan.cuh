@@ -182,8 +182,9 @@ __device__ __forceinline__ float block_scan_inclusive_min_f32(
 
 // Exclusive sum: each thread sees the sum of all strictly-prior threads;
 // the first thread (threadIdx.x == 0) gets the identity (0). Derived
-// from the inclusive scan by subtracting the thread's own value — exact
-// for the additive group (no extra reduction pass).
+// from the inclusive scan by subtracting the thread's own value (no extra
+// reduction pass), so it is subject to floating-point rounding: it need not
+// equal a direct sum of the prior values, and a non-finite own value gives NaN.
 __device__ __forceinline__ float block_scan_exclusive_sum_f32(
     float value,
     float* __restrict__ warp_buf)

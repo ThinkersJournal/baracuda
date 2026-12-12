@@ -126,8 +126,11 @@ __device__ __forceinline__ void smem_unstage_row_strided(
 // scratch (warp-reduce SMEM buffers, register spills, etc.).
 __host__ __device__ inline std::size_t smem_budget_for_arch(int compute_capability) {
     // Reserve 16 KB headroom for cross-warp reduction buffers + spills.
+    // sm_12x, sm_89 and sm_86 have 100 KB of SMEM per SM (99 KB per block).
+    if (compute_capability >= 120) return ( 99u - 16u) * 1024u;  // sm_120 / sm_121
     if (compute_capability >= 90) return (228u - 16u) * 1024u;  // sm_90 / Hopper
     if (compute_capability >= 89) return ( 99u - 16u) * 1024u;  // sm_89 / Ada
+    if (compute_capability == 86) return ( 99u - 16u) * 1024u;  // sm_86 / consumer Ampere
     if (compute_capability >= 80) return (164u - 16u) * 1024u;  // sm_80 / Ampere
     return ( 48u - 16u) * 1024u;                                 // sm_75 / Turing default
 }
