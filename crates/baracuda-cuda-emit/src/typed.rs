@@ -198,7 +198,7 @@ pub(crate) fn qualified_f32(
             QualOp::Recip => Some("rcp"),
             QualOp::Exp2 => Some("ex2"),
             QualOp::Log2 => Some("lg2"),
-            QualOp::Div | QualOp::Cos => None,
+            QualOp::Div | QualOp::Cos | QualOp::Sin | QualOp::Tan => None,
             QualOp::Add | QualOp::Sub | QualOp::Mul | QualOp::Fma => {
                 return qualified_decline(format!("cuda backend: {op:?} has no approximate form"));
             }
@@ -225,6 +225,10 @@ pub(crate) fn qualified_f32(
         QualOp::Log2 => format!("log2f({})", a[0]),
         QualOp::Cos if n.approx => format!("__cosf({})", a[0]),
         QualOp::Cos => format!("cosf({})", a[0]),
+        QualOp::Sin if n.approx => format!("__sinf({})", a[0]),
+        QualOp::Sin => format!("sinf({})", a[0]),
+        QualOp::Tan if n.approx => format!("__tanf({})", a[0]),
+        QualOp::Tan => format!("tanf({})", a[0]),
     };
     Ok(Spelling::Spelled(if n.ftz {
         flush_f32(&call)
@@ -262,7 +266,13 @@ pub(crate) fn qualified_f64(
         QualOp::Div => format!("__ddiv_{r}({}, {})", a[0], a[1]),
         QualOp::Fma => format!("__fma_{r}({}, {}, {})", a[0], a[1], a[2]),
         QualOp::Sqrt => format!("__dsqrt_{r}({})", a[0]),
-        QualOp::Rsqrt | QualOp::Recip | QualOp::Exp2 | QualOp::Log2 | QualOp::Cos => {
+        QualOp::Rsqrt
+        | QualOp::Recip
+        | QualOp::Exp2
+        | QualOp::Log2
+        | QualOp::Cos
+        | QualOp::Sin
+        | QualOp::Tan => {
             return qualified_decline(format!(
                 "cuda backend: {op:?} takes no rounding mode at f64"
             ));
@@ -322,7 +332,14 @@ fn qualified_half(
         QualOp::Mul => format!("__fmul_{r}({}, {})", a[0], a[1]),
         QualOp::Div => format!("__fdiv_{r}({}, {})", a[0], a[1]),
         QualOp::Sqrt => format!("__fsqrt_{r}({})", a[0]),
-        QualOp::Fma | QualOp::Rsqrt | QualOp::Recip | QualOp::Exp2 | QualOp::Log2 | QualOp::Cos => {
+        QualOp::Fma
+        | QualOp::Rsqrt
+        | QualOp::Recip
+        | QualOp::Exp2
+        | QualOp::Log2
+        | QualOp::Cos
+        | QualOp::Sin
+        | QualOp::Tan => {
             return qualified_decline(format!(
                 "cuda backend: {op:?} takes no rounding mode at half compute"
             ));

@@ -1311,7 +1311,15 @@ impl Cx<'_> {
                 b_ty,
                 negate_a,
                 negate_b,
+                disable_output_lane,
+                block_scale,
             } => {
+                if *disable_output_lane != [0; 4] || block_scale.is_some() {
+                    return Err(refuse(format!(
+                        "kernel `{}`: `tcgen05.mma` with an output-lane disable vector or the block-scaled form is not lowered by the CUDA backend yet",
+                        self.k.name
+                    )));
+                }
                 self.tcgen05_mma(
                     *n, *ab, *acc, a, b, *d, d_col, scale_d, *a_layout, *b_layout, *m, *d_lane,
                     *b_ty, *negate_a, *negate_b,
