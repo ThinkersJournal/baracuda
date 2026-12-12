@@ -471,34 +471,34 @@ in subsequent phases:
 
 ## Plans added by the SA-37 coverage pass (alpha.65)
 
-37 `pub struct *Plan` types in `crates/baracuda-kernels/src` had no row above (found by listing the `Plan` structs at `origin/main` and looking for each name or its stem in this file; 293 Plan types, 37 with no mention). Each row below is taken from the type's own doc comment; the backend, dtype and shape columns above were NOT re-derived for them, no kernel was re-run for this pass, and `Notes` is a paraphrase of the doc comment, not a measurement. Treat the doc comment as the authority.
+37 `pub struct *Plan` types in `crates/baracuda-kernels/src` had no row above (found by listing the `Plan` structs at `origin/main` and looking for each name or its stem in this file; 293 Plan types, 37 with no mention). Each row was first taken from the type's own doc comment. On 2026-12-12 the dtypes, cargo features and the limits named here were checked against each plan's validation and dispatch code at `b5ceb6bd` (read, not run). Shapes not named here were not checked.
 
-| Plan | Source (under `crates/baracuda-kernels/src/`) | Per its doc comment |
+| Plan | Source (under `crates/baracuda-kernels/src/`) | Notes |
 |---|---|---|
-| `BatchPagedDecodeFp8Plan` | `attention/batch_paged_decode_fp8.rs` | FP8 KV-cache paged decode; Q/O `f16`/`bf16`, KV fp8 |
+| `BatchPagedDecodeFp8Plan` | `attention/batch_paged_decode_fp8.rs` | FP8 KV-cache paged decode, forward only; Q/O `f16`/`bf16`, KV E4M3 or E5M2; needs `flashinfer` |
 | `BatchRaggedPrefillPlan` | `attention/batch_ragged_prefill.rs` | Batched ragged-KV prefill; `f16`/`bf16`; needs the `flashinfer` feature |
-| `CascadeAttentionPlan` | `attention/cascade_attn.rs` | Cascade-attention LSE merge (FlashInfer `MergeStateInPlace`); `f16`/`bf16` (f32 accumulate); needs `flashinfer` |
-| `CascadeMergeStatesPlan` | `attention/cascade_attn.rs` | Many-way cascade LSE merge (FlashInfer `MergeStates`); f32 accumulate; needs `flashinfer` |
-| `CausalConv1dPlan / CausalConv1dBackwardPlan` | `causal_conv1d.rs` | Causal conv1d forward and backward |
-| `Col2Im1dPlan` | `conv/col2im1d.rs` | 1-D col2im (inverse of `Im2Col1dPlan`); `f32`/`f64`/`f16`/`bf16`; caller pre-zeroes the output (atomicAdd accumulate) |
-| `EmbeddingBagMaxPlan / EmbeddingBagMaxBackwardPlan` | `embedding/embedding_bag_max*.rs` | `embedding_bag` Max mode; FW weight/output `f32`/`f64`/`f16`/`bf16`, BW `f32`/`f64` only, BW non-deterministic (atomicAdd), caller pre-zeroes `dweight` |
-| `FlashDecodingPlan` | `attention/flash_decoding.rs` | Split-K attention decode for `seq_q = 1` (Dao 2023) |
-| `FlashSdpaVarlenPlan / FlashSdpaVarlenBackwardPlan` | `attention/flash_sdpa_varlen.rs` | Flash attention varlen via the FA2 varlen path; `f16`/`bf16` only (Phase 59b) |
-| `FusedLinearCrossEntropyPlan / FusedLinearCrossEntropyBackwardPlan` | `loss/fused_linear_cross_entropy.rs` | Fused linear + cross-entropy; owns a lazy cuBLAS handle (`!Send`/`!Sync`); BW scales saved gradients by `dy` |
-| `GemmSparse24Plan` | `gemm/sparse24.rs` | 2:4 structured-sparsity GEMM; `f32`/`f16`/`bf16`; Tier 1 inflates to dense then multiplies (workspace `M*K*sizeof(T)`) |
-| `GemvDensePlan` | `gemm/gemv_dense.rs` | Capture-safe dense m=1 GEMV (bespoke); see `DenseGemmPlan` |
-| `HyperConnectionPlan` | `attention/hyper_connection.rs` | mHC Hyper-Connection forward, static-H, bf16 weights, Tier 1 (see SA-31 for Tier 2/3) |
+| `CascadeAttentionPlan` | `attention/cascade_attn.rs` | Cascade-attention LSE merge (FlashInfer `MergeStateInPlace`); `f32`/`f16`/`bf16` (f32 accumulate); needs `flashinfer` |
+| `CascadeMergeStatesPlan` | `attention/cascade_attn.rs` | Many-way cascade LSE merge (FlashInfer `MergeStates`); `f32`/`f16`/`bf16` (f32 accumulate); needs `flashinfer` |
+| `CausalConv1dPlan / CausalConv1dBackwardPlan` | `causal_conv1d.rs` | Causal conv1d forward and backward; `f32`/`f64`/`f16`/`bf16`; BW `dw`/`db` are atomicAdd (caller zeroes them, not deterministic) |
+| `Col2Im1dPlan` | `conv/col2im1d.rs` | 1-D col2im (inverse of `Im2Col1dPlan`); `f32`/`f64`/`f16`/`bf16`; caller pre-zeroes the output (atomicAdd accumulate, not bit-stable) |
+| `EmbeddingBagMaxPlan / EmbeddingBagMaxBackwardPlan` | `embedding/embedding_bag_max*.rs` | `embedding_bag` Max mode; FW and BW `f32`/`f64`/`f16`/`bf16`; BW non-deterministic (atomicAdd), caller pre-zeroes `dweight` |
+| `FlashDecodingPlan` | `attention/flash_decoding.rs` | Split-K attention decode for `seq_q = 1` (Dao 2023), forward only; `f16`/`bf16`; `head_dim ≤ 128`; needs a caller workspace |
+| `FlashSdpaVarlenPlan / FlashSdpaVarlenBackwardPlan` | `attention/flash_sdpa_varlen.rs` | Flash attention varlen via the FA2 varlen path; `f16`/`bf16` only; FW needs `fa2`, BW needs `fa2_backward` |
+| `FusedLinearCrossEntropyPlan / FusedLinearCrossEntropyBackwardPlan` | `loss/fused_linear_cross_entropy.rs` | Fused linear + cross-entropy; `f32`/`f64`/`f16`/`bf16`; owns a lazy cuBLAS handle (`!Send`/`!Sync`); BW scales saved gradients by `dy` |
+| `GemmSparse24Plan` | `gemm/sparse24.rs` | 2:4 structured-sparsity GEMM; `f32`/`f16`/`bf16`; `K` a multiple of 8; inflates to dense then multiplies (workspace `M*K*sizeof(T)`); needs `xformers_sparse24` |
+| `GemvDensePlan` | `gemm/gemv_dense.rs` | Capture-safe dense m=1 GEMV (bespoke); `f32`/`f16`/`bf16`; see `DenseGemmPlan` |
+| `HyperConnectionPlan` | `attention/hyper_connection.rs` | mHC Hyper-Connection, static-H, forward and backward (`select_training` + `run_backward`, `sinkhorn_iters ≤ 20`); activations `f32`/`f16`/`bf16`, bf16 RMSNorm gamma; `n_streams < 32`; needs `mhc` |
 | `Im2ColPlan / Im2Col1dPlan` | `conv/im2col.rs, conv/im2col1d.rs` | 2-D / 1-D im2col, forward only; `f32`/`f64`/`f16`/`bf16`; bit-exact copy, no workspace |
 | `IndexAddPlan` | `indexing/index_add.rs` | `index_add` via atomicAdd (duplicate-index safe); `f32`/`f64`/`f16`/`bf16` |
-| `Int4AwqGemmPlan` | `gemm/int4_awq.rs` | AWQ int4 W4A16 GEMM; fp16 only (HF `*-AWQ` checkpoints) |
-| `Int4MarlinGemmPlan` | `gemm/int4_marlin.rs` | Marlin int4 W4A16 GEMM; fp16 only; decode batch M in [1, 64] |
-| `Nf4DequantizePlan / Nf4MmvqPlan / Nf4MmvqMultiMPlan` | `quantize/nf4.rs` | NF4: bulk dequantize (debug/export), fused dequant + GEMV (M=1), multi-M GEMV (M in {1,2,4,8}) |
-| `PagedKvAppendPlan` | `attention/paged_kv_append.rs` | Paged KV-cache append, decode time, one token per request |
-| `PerRowSamplingPlan / SpeculativeSamplingPlan` | `random/perrow_spec_sampling.rs` | Per-row sort-free sampling; speculative-decode verification (FlashInfer `ChainSpeculativeSampling`) |
-| `RingAttentionPlan` | `attention/ring_attention.rs` | Ring attention forward across `P > 1` GPUs via NCCL; works at `world_size == 1` as the validation path |
-| `SdpaBlockSparsePlan` | `attention/sdpa_block_sparse.rs` | Block-sparse SDPA forward; `f32`/`f16`/`bf16`/`f64` (f16/bf16 accumulate f32); no workspace |
-| `SelectiveScanPlan / SelectiveScanBackwardPlan` | `attention/selective_scan.rs` | Mamba-1 selective scan forward and backward |
-| `SmoothQuantLinearPlan` | `quantize/smoothquant.rs` | SmoothQuant W8A8 linear; Rust composition over the bespoke `quantized_linear_w8a8` kernel |
-| `SsdChunkScanPlan / SsdChunkScanBackwardPlan` | `attention/ssd_chunk_scan.rs` | Mamba-2 SSD chunk scan forward and backward |
+| `Int4AwqGemmPlan` | `gemm/int4_awq.rs` | AWQ int4 W4A16 GEMM; fp16 activations only; group size 64 or 128; needs `awq` |
+| `Int4MarlinGemmPlan` | `gemm/int4_marlin.rs` | Marlin int4 W4A16 GEMM; fp16 activations only; group size 128 or per-channel; tuned for M in [1, 64] (not enforced); needs `marlin` |
+| `Nf4DequantizePlan / Nf4MmvqPlan / Nf4MmvqMultiMPlan` | `quantize/nf4.rs` | NF4: bulk dequantize (debug/export; `f32`/`f16`/`bf16`), fused dequant + GEMV (M=1, `f16`/`bf16`), multi-M GEMV (M in {1,2,4,8}, `f16`/`bf16`) |
+| `PagedKvAppendPlan` | `attention/paged_kv_append.rs` | Paged KV-cache append, decode time, one token per request; `f32`/`f16`/`bf16`; `head_dim` 64, 128 or 256; needs `flashinfer` |
+| `PerRowSamplingPlan / SpeculativeSamplingPlan` | `random/perrow_spec_sampling.rs` | Per-row sort-free sampling; speculative-decode verification (FlashInfer `ChainSpeculativeSampling`); `f32` probabilities; needs `flashinfer` |
+| `RingAttentionPlan` | `attention/ring_attention.rs` | Ring attention forward across `P > 1` GPUs via NCCL; `f16`/`bf16`; needs `ring_attention`; works at `world_size == 1` as the validation path |
+| `SdpaBlockSparsePlan` | `attention/sdpa_block_sparse.rs` | Block-sparse SDPA forward; `f32`/`f16`/`bf16`/`f64` (f32 accumulate); no workspace; needs `xformers_blocksparse` |
+| `SelectiveScanPlan / SelectiveScanBackwardPlan` | `attention/selective_scan.rs` | Mamba-1 selective scan forward and backward; `f32`/`f16`/`bf16`; BW not deterministic (atomicAdd) |
+| `SmoothQuantLinearPlan` | `quantize/smoothquant.rs` | SmoothQuant W8A8 linear, `s8` activations and weights, `f32`/`f64` output; Rust composition over the bespoke `quantized_linear_w8a8` kernel |
+| `SsdChunkScanPlan / SsdChunkScanBackwardPlan` | `attention/ssd_chunk_scan.rs` | Mamba-2 SSD chunk scan forward and backward; `f32`/`f16`/`bf16`; BW not deterministic (atomicAdd) |
 | `TokenPenaltyPlan` | `random/token_penalty.rs` | Token penalties (native baracuda, always available) |
-| `TopKTopPSamplingPlan` | `random/topk_topp_sampling.rs` | Sort-free top-K / top-P / min-P sampling (FlashInfer `Top*FromProb`); needs `flashinfer` |
+| `TopKTopPSamplingPlan` | `random/topk_topp_sampling.rs` | Sort-free top-K / top-P / min-P sampling (FlashInfer `Top*FromProb`); `f32` probabilities; needs `flashinfer` |

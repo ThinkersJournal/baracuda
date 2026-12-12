@@ -29,7 +29,7 @@
 //!   rounded once to `T` on the way out; the cast is a scratch conversion,
 //!   not a change to the numerics. See [`HyperConnectionPlan::scratch_bytes`]
 //!   for the scratch size and the per-call traffic.
-//! - **n ≤ 32**. Above 32 the upstream switches to a cuBLAS-Lt
+//! - **n < 32**. Above that the upstream switches to a cuBLAS-Lt
 //!   tensor-core mixing kernel that has not yet been validated in
 //!   the C-ABI shim.
 //!
