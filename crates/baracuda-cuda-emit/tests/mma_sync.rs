@@ -228,8 +228,8 @@ mod device {
                 value: ScalarExpr::Local(local),
             });
         };
-        for i in 0..3 {
-            for v in 0..values[i] {
+        for (i, n) in values.into_iter().enumerate().take(3) {
+            for v in 0..n {
                 mv(&mut body, i, v);
             }
         }
@@ -257,7 +257,7 @@ mod device {
                 let h = (i + seed).wrapping_mul(2_654_435_761) >> 13;
                 let mut x = (h % 9) as f32 - 4.0;
                 if tf32 && i % 3 == 0 {
-                    x = (1.0 + 1.0 / 2048.0) * if h % 2 == 0 { 1.0 } else { -1.0 };
+                    x = (1.0 + 1.0 / 2048.0) * if h.is_multiple_of(2) { 1.0 } else { -1.0 };
                 }
                 let bits = x.to_bits();
                 match t {
