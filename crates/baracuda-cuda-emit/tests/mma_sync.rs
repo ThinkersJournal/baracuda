@@ -8,11 +8,30 @@ use unpopped::exec::{AllocDecl, Extent, LaunchShape, MemorySpace};
 use unpopped::kernel::{Block, KernelFn, Stmt, check_kernel};
 use unpopped::mma::MmaAtom;
 use unpopped_vocab::ElementKind;
+use unpopped_vocab::layout_algebra::Layout;
+
+fn flat(modes: &[(i64, i64)]) -> Layout {
+    let leaves: Vec<Layout> = modes
+        .iter()
+        .map(|&(s, d)| Layout::leaf(s, d).expect("a mode"))
+        .collect();
+    Layout::from_modes(&leaves).expect("a layout")
+}
+
+/// The layout of the metadata operand the emitter accepts.
+const META: [(i64, i64); 4] = [(4, 0), (8, 1), (4, 16), (2, 8)];
+
+/// `base` made 2:4 sparse with the `A` layout the emitter accepts and the metadata layout `meta`.
+fn sparse(base: MmaAtom, dtype: ElementKind, meta: &[(i64, i64)]) -> MmaAtom {
+    let a = flat(&[(4, 32), (8, 1), (2, 16), (2, 8)]);
+    base.with_sparse_24(&a, (dtype, &flat(meta)))
+        .expect("a well-formed sparse atom")
+}
 
 /// A warp that runs `atom` once over its (unfilled) `Private` fragments.
 fn kernel(atom: MmaAtom) -> KernelFn {
     let (ta, tb, tacc) = atom.dtypes();
-    let allocs = [("a", ta, 0), ("b", tb, 1), ("c", tacc, 2), ("d", tacc, 2)]
+    let mut allocs = [("a", ta, 0), ("b", tb, 1), ("c", tacc, 2), ("d", tacc, 2)]
         .map(|(name, elem, which)| {
             AllocDecl::new(
                 name,
@@ -22,6 +41,19 @@ fn kernel(atom: MmaAtom) -> KernelFn {
             )
         })
         .to_vec();
+    let extra: Vec<u32> = atom
+        .extras()
+        .enumerate()
+        .map(|(i, (_, elem))| {
+            allocs.push(AllocDecl::new(
+                "e",
+                MemorySpace::Private,
+                elem,
+                Extent::Static(atom.values(3 + i)),
+            ));
+            4 + i as u32
+        })
+        .collect();
     KernelFn::new(
         "m",
         ElementKind::F32,
@@ -33,7 +65,7 @@ fn kernel(atom: MmaAtom) -> KernelFn {
             b: 1,
             c: 2,
             d: 3,
-            extra: Vec::new(),
+            extra,
         }]),
     )
     .with_allocs(allocs)
@@ -131,11 +163,41 @@ fn a_sixteen_bit_pair_is_packed_low_element_first() {
 }
 
 #[test]
+fn a_sparse_atom_lowers_to_mma_sp_with_one_metadata_field_per_value() {
+    for (base, kind) in [
+        (MmaAtom::nvidia_m16n8k16_f16_f32(), "f16"),
+        (MmaAtom::nvidia_m16n8k16_bf16_f32(), "bf16"),
+    ] {
+        for meta in [ElementKind::U32, ElementKind::I32] {
+            let k = kernel(sparse(base.clone(), meta, &META));
+            check_kernel(&k).expect("the fixture is well-formed");
+            let g = Cuda.lower_kernel(&k).expect("a sparse atom lowers");
+            let want = format!(
+                "mma.sp::ordered_metadata.sync.aligned.m16n8k16.row.col.f32.{kind}.{kind}.f32 {}, {}, {}, {}, %12, 0;",
+                operand(0, 4),
+                operand(4, 2),
+                operand(6, 2),
+                operand(8, 4)
+            );
+            assert!(g.source.contains(&want), "missing `{want}`:\n{}", g.source);
+            assert!(g.source.contains("(((unsigned int)pv4[7] & 0xfu) << 28);"));
+            assert!(g.source.contains("\"r\"(rm)"));
+        }
+    }
+}
+
+#[test]
 fn every_other_atom_is_declined_by_name() {
     for atom in [
         MmaAtom::nvidia_m16n8k32_s8_s32(),
         MmaAtom::nvidia_m16n8k8_f64_f64(),
         MmaAtom::nvidia_m8n8k4_f64_f64(),
+        // Sparse, but with the metadata field order within a row reversed: not the PTX layout.
+        sparse(
+            MmaAtom::nvidia_m16n8k16_f16_f32(),
+            ElementKind::U32,
+            &[(4, 0), (8, 1), (2, 8), (4, 16)],
+        ),
     ] {
         let name = atom.name().to_string();
         match Cuda.lower_kernel(&kernel(atom)) {
@@ -169,12 +231,17 @@ mod device {
 
     const LANES: u32 = 32;
 
-    /// `k(a, b, c, d)`: rank-1 buffers holding each operand as `lane * values + value`.
+    /// `k(a, b, c, d, extras..)`: rank-1 buffers holding each operand as `lane * values + value`.
     fn loaded(atom: MmaAtom) -> KernelFn {
         let (ta, tb, tacc) = atom.dtypes();
-        let types = [ta, tb, tacc, tacc];
-        let values = [0, 1, 2, 2].map(|w| atom.values(w));
-        let params = ["a", "b", "c", "d"]
+        let mut types = vec![ta, tb, tacc, tacc];
+        let mut values = [0, 1, 2, 2].map(|w| atom.values(w)).to_vec();
+        for (i, (_, ty)) in atom.extras().enumerate() {
+            types.push(ty);
+            values.push(atom.values(3 + i));
+        }
+        let count = types.len();
+        let params = ["a", "b", "c", "d", "e"][..count]
             .iter()
             .enumerate()
             .map(|(i, n)| {
@@ -186,10 +253,10 @@ mod device {
                 Param::buffer(*n, types[i], role, Some(1))
             })
             .collect();
-        let allocs = (0..4)
+        let allocs = (0..count)
             .map(|i| {
                 AllocDecl::new(
-                    ["fa", "fb", "fc", "fd"][i],
+                    ["fa", "fb", "fc", "fd", "fe"][i],
                     MemorySpace::Private,
                     types[i],
                     Extent::Static(values[i]),
@@ -228,7 +295,7 @@ mod device {
                 value: ScalarExpr::Local(local),
             });
         };
-        for (i, n) in values.into_iter().enumerate().take(3) {
+        for (i, &n) in values.iter().enumerate().filter(|(i, _)| *i != 3) {
             for v in 0..n {
                 mv(&mut body, i, v);
             }
@@ -239,7 +306,7 @@ mod device {
             b: 1,
             c: 2,
             d: 3,
-            extra: Vec::new(),
+            extra: (4..count as u32).collect(),
         });
         for v in 0..values[3] {
             mv(&mut body, 3, v);
@@ -278,12 +345,166 @@ mod device {
             .collect()
     }
 
-    #[test]
-    fn every_lowered_atom_matches_the_oracle_on_the_device() {
+    struct Gpu {
+        ctx: Context,
+        stream: Stream,
+        cc: NvrtcCompiler,
+    }
+
+    fn gpu() -> Gpu {
         init().expect("driver init");
         let ctx = Context::new(&Device::get(0).expect("device 0")).expect("context");
         let stream = Stream::new(&ctx).expect("stream");
         let cc = NvrtcCompiler::new(TargetId::parse("cuda:sm89").expect("token")).expect("nvrtc");
+        Gpu { ctx, stream, cc }
+    }
+
+    fn floats(b: &[u8]) -> Vec<f32> {
+        b.chunks(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect()
+    }
+
+    /// Run `k` on one warp over `host` (operand `i` holds `n[i]` elements) and return buffer 3, the `D` fragments.
+    fn run(g: &Gpu, k: &KernelFn, host: &[Vec<u8>], n: &[u32]) -> Vec<f32> {
+        let l = Cuda.lower_kernel(k).expect("lowers");
+        let ptx =
+            g.cc.compile(&l.source, &l.name, 10_000)
+                .unwrap_or_else(|e| panic!("{e}\n{}", l.source));
+        let module =
+            Module::load_ptx(&g.ctx, &String::from_utf8(ptx).expect("utf8")).expect("load");
+        let func = module.get_function(&l.name).expect("function");
+        let dev: Vec<_> = host
+            .iter()
+            .map(|h| DeviceBuffer::<u8>::from_slice(&g.ctx, h).expect("upload"))
+            .collect();
+        let p: Vec<_> = dev.iter().map(|d| d.as_raw()).collect();
+        // `Args_m`: shape, stride and base of each rank-1 buffer. Unused trailing entries stay zero.
+        let mut blk = [0i64; 15];
+        for (i, len) in n.iter().enumerate() {
+            blk[3 * i] = i64::from(*len);
+            blk[3 * i + 1] = 1;
+        }
+        let mut launch = func
+            .launch()
+            .grid((1, 1, 1))
+            .block((LANES, 1, 1))
+            .stream(&g.stream);
+        for ptr in &p {
+            launch = launch.arg(ptr);
+        }
+        let (four, five): ([i64; 12], [i64; 15]) = (std::array::from_fn(|i| blk[i]), blk);
+        launch = if n.len() == 4 {
+            launch.arg(&four)
+        } else {
+            launch.arg(&five)
+        };
+        // SAFETY: the kernel takes one pointer per buffer and then `Args_m` = 3 x i64 per buffer (pinned by the
+        // source's static_assert), which `four` / `five` are; each buffer holds its `n[i]` elements and outlives the
+        // launch (synchronised below).
+        unsafe { launch.launch() }.expect("launch");
+        g.stream.synchronize().expect("sync");
+        let mut got = vec![0u8; host[3].len()];
+        dev[3].copy_to_host(&mut got).expect("download");
+        floats(&got)
+    }
+
+    /// The sparse atoms against the product of the dense matrix their operands describe. The dense `A` (16 x 16,
+    /// two non-zeros in every four of a row) is built here first; the compressed operand and the positions are read
+    /// out of it, so the expected value never passes through the compressed form.
+    #[test]
+    fn the_sparse_atoms_match_the_dense_product_on_the_device() {
+        const PAIRS: [(u32, u32); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
+        let gpu = gpu();
+        let mut checked = 0usize;
+        for base in [
+            MmaAtom::nvidia_m16n8k16_f16_f32(),
+            MmaAtom::nvidia_m16n8k16_bf16_f32(),
+        ] {
+            let (t, _, _) = base.dtypes();
+            let atom = sparse(base, ElementKind::U32, &META);
+            let mut dense = [0f32; 16 * 16];
+            let mut comp = [0f32; 16 * 8];
+            let mut positions = [0u32; 16 * 4];
+            let mut seen = [false; 6];
+            for r in 0..16u32 {
+                for chunk in 0..4u32 {
+                    let h = (r * 4 + chunk + 7).wrapping_mul(2_654_435_761) >> 13;
+                    let which = (h % 6) as usize;
+                    seen[which] = true;
+                    let (i0, i1) = PAIRS[which];
+                    positions[(r + 16 * chunk) as usize] = i0 | (i1 << 2);
+                    for (kept, pos) in [i0, i1].into_iter().enumerate() {
+                        let x = ((h >> (3 + 4 * kept)) % 4 + 1) as f32
+                            * if (h >> kept) & 1 == 0 { 1.0 } else { -1.0 };
+                        dense[(r + 16 * (4 * chunk + pos)) as usize] = x;
+                        comp[(r + 16 * (2 * chunk + kept as u32)) as usize] = x;
+                    }
+                }
+            }
+            assert_eq!(seen, [true; 6], "every pair of positions is exercised");
+            let small = |seed: u32, i: u32| {
+                (((i + seed).wrapping_mul(2_654_435_761) >> 13) % 9) as f32 - 4.0
+            };
+            let b: Vec<f32> = (0..16 * 8).map(|i| small(1000, i)).collect();
+            let c: Vec<f32> = (0..16 * 8).map(|i| small(5000, i)).collect();
+            // Fragment buffer of operand `which`, taking each element from its logical place.
+            let frag = |which: usize, from: &dyn Fn(u32) -> f32| -> Vec<f32> {
+                (0..LANES)
+                    .flat_map(|lane| (0..atom.values(which)).map(move |v| (lane, v)))
+                    .map(|(lane, v)| from(atom.id(which, lane, v).expect("in range")))
+                    .collect()
+            };
+            let halves = |v: &[f32]| -> Vec<u8> {
+                v.iter()
+                    .flat_map(|&x| {
+                        let bits = x.to_bits();
+                        let half = match t {
+                            ElementKind::Bf16 => (bits >> 16) as u16,
+                            _ if x == 0.0 => 0,
+                            _ => {
+                                let exp = ((bits >> 23) & 0xff) - 127 + 15;
+                                (((bits >> 31) << 15) | (exp << 10) | ((bits >> 13) & 0x3ff)) as u16
+                            }
+                        };
+                        half.to_le_bytes()
+                    })
+                    .collect()
+            };
+            let words = |v: &[f32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+            let meta: Vec<u8> = frag(3, &|id| positions[id as usize] as f32)
+                .iter()
+                .flat_map(|&x| (x as u32).to_le_bytes())
+                .collect();
+            let fa = halves(&frag(0, &|id| comp[id as usize]));
+            let fb = halves(&frag(1, &|id| b[id as usize]));
+            let fc = words(&frag(2, &|id| c[id as usize]));
+            let d_len = fc.len();
+            let host = vec![fa, fb, fc, vec![0; d_len], meta];
+            let n = [0, 1, 2, 2, 3].map(|w| atom.values(w) * LANES);
+            let want = frag(2, &|id| {
+                let (m, col) = (id % 16, id / 16);
+                c[id as usize]
+                    + (0..16)
+                        .map(|k| dense[(m + 16 * k) as usize] * b[(k + 16 * col) as usize])
+                        .sum::<f32>()
+            });
+            let k = loaded(atom.clone());
+            check_kernel(&k).expect("well-formed");
+            let got = run(&gpu, &k, &host, &n);
+            assert_eq!(got.len(), want.len());
+            for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert!(g == w, "{t:?} element {i}: device {g} != dense {w}");
+            }
+            checked += got.len();
+        }
+        eprintln!("mma.sp atoms: {checked} D elements compared");
+        assert_eq!(checked, 2 * 128);
+    }
+
+    #[test]
+    fn every_lowered_atom_matches_the_oracle_on_the_device() {
+        let gpu = gpu();
         let mut checked = 0usize;
         for (atom, spelling, ..) in lowered() {
             let (ta, tb, tacc) = atom.dtypes();
@@ -313,48 +534,7 @@ mod device {
                 panic!("a buffer")
             };
 
-            let l = Cuda.lower_kernel(&k).expect("lowers");
-            let ptx = cc
-                .compile(&l.source, &l.name, 10_000)
-                .unwrap_or_else(|e| panic!("{spelling}: {e}\n{}", l.source));
-            let module =
-                Module::load_ptx(&ctx, &String::from_utf8(ptx).expect("utf8")).expect("load");
-            let func = module.get_function(&l.name).expect("function");
-            let dev = host
-                .each_ref()
-                .map(|h| DeviceBuffer::<u8>::from_slice(&ctx, h).expect("upload"));
-            let p = dev.each_ref().map(|d| d.as_raw());
-            // `Args_m`: shape, stride and base of each of the four rank-1 buffers.
-            let blk: [i64; 12] = std::array::from_fn(|i| match i % 3 {
-                0 => i64::from(n[i / 3]),
-                1 => 1,
-                _ => 0,
-            });
-            // SAFETY: the kernel is `(const A* p0, const B* p1, const float* p2, float* p3, Args_m a)` with `Args_m` =
-            // 12 x i64 (pinned by the source's static_assert); each buffer holds its `n[i]` elements and outlives the
-            // launch (synchronised below).
-            unsafe {
-                func.launch()
-                    .grid((1, 1, 1))
-                    .block((LANES, 1, 1))
-                    .stream(&stream)
-                    .arg(&p[0])
-                    .arg(&p[1])
-                    .arg(&p[2])
-                    .arg(&p[3])
-                    .arg(&blk)
-                    .launch()
-                    .expect("launch");
-            }
-            stream.synchronize().expect("sync");
-            let mut got = vec![0u8; host[3].len()];
-            dev[3].copy_to_host(&mut got).expect("download");
-            let floats = |b: &[u8]| -> Vec<f32> {
-                b.chunks(4)
-                    .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                    .collect()
-            };
-            let (got, want) = (floats(&got), floats(&want.bytes));
+            let (got, want) = (run(&gpu, &k, &host, &n), floats(&want.bytes));
             assert_eq!(got.len(), want.len(), "{spelling}");
             for (i, (g, w)) in got.iter().zip(&want).enumerate() {
                 assert!(g == w, "{spelling} element {i}: device {g} != oracle {w}");

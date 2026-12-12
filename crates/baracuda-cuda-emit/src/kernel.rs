@@ -58,8 +58,9 @@
 //!
 //! A dense `mma.sync.aligned` atom with an `F32` accumulator lowers: `m16n8k16` and `m16n8k8` with `F16` or `Bf16`
 //! inputs, `m16n8k8` and `m16n8k4` with tf32 inputs, each as its shipped [`unpopped::mma::MmaAtom`] constructor builds
-//! it. The fragments are `Private` arrays (a 16-bit float one may be declared and accessed), and the source needs
-//! sm_80 or newer. Every other atom is declined by name.
+//! it. The 2:4 sparse `m16n8k16` atoms (`F16`, `Bf16`) lower to `mma.sp::ordered_metadata`, with the layouts stated
+//! in `mma_sync`; that needs a toolchain with PTX ISA 8.5. The fragments are `Private` arrays (a 16-bit float one may
+//! be declared and accessed), and the source needs sm_80 or newer. Every other atom is declined by name.
 //!
 //! # Stage 3: the four statements ruled by board 434 C (NVIDIA only)
 //!
@@ -1334,7 +1335,7 @@ impl Cx<'_> {
                     *b_ty, *negate_a, *negate_b,
                 )?;
             }
-            // `D = A.B + C` over `Private` fragments, one warp: the dense atoms of `mma_sync`.
+            // `D = A.B + C` over `Private` fragments, one warp: the atoms of `mma_sync`.
             Stmt::Mma {
                 atom,
                 a,
@@ -1343,8 +1344,7 @@ impl Cx<'_> {
                 d,
                 extra,
             } => {
-                let body = crate::mma_sync::lines(atom, *a, *b, *c, *d)
-                    .filter(|_| extra.is_empty())
+                let body = crate::mma_sync::lines(atom, [*a, *b, *c, *d], extra)
                     .ok_or_else(|| {
                         refuse(format!(
                             "kernel `{}`: statement `Mma` with atom `{}` is not lowered by the CUDA backend yet",
