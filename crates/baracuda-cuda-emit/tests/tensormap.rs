@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! ROADMAP S4: the tensor-map copies. `CopyTensor` (the tile load) with the `mbarrier` transaction count (`MbarArrive` with `tx`)
 //! it completes against, `CopyTensorStore` (store and reduce) with the bulk groups it completes in, `PrefetchTensor`, and the
-//! four-row `GatherTensor` and `ScatterTensor`.
+//! four-row `GatherTensor` and `ScatterTensor`; and the device-side map changes and their fences.
 //!
 //! RUNTIME UNVERIFIED on hardware (no sm_90 device on the lane's box): what is checked is the emitted text, and that NVRTC and
 //! `ptxas -arch=sm_90a` (`sm_100a` for gather and scatter) accept the source.
 
 use baracuda_cuda_emit::Cuda;
 use unpopped::backend::{Backend, LowerError};
-use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace};
+use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
-    AtomicOp, Block, BufferRole, KernelFn, L2Eviction, Param, Place, Stmt, check_kernel,
+    AtomicOp, Block, BufferRole, KernelFn, L2Eviction, Param, Place, Stmt, TensorMapField,
+    check_kernel,
 };
 use unpopped_vocab::ElementKind;
 
@@ -262,6 +263,107 @@ fn a_gather_and_a_scatter_of_four_rows_lower_with_their_targets() {
     }
 }
 
+/// Every field of a tensor map, once.
+fn every_field() -> [TensorMapField; 11] {
+    let v = || u(1);
+    let long = || ScalarExpr::ConstInt(64, ElementKind::I64);
+    [
+        TensorMapField::Rank(v()),
+        TensorMapField::BoxDim { ord: 0, value: v() },
+        TensorMapField::GlobalDim { ord: 1, value: v() },
+        TensorMapField::GlobalStride {
+            ord: 0,
+            value: long(),
+        },
+        TensorMapField::ElementStride { ord: 2, value: v() },
+        TensorMapField::GlobalAddress {
+            buffer: 0,
+            offset: u(0),
+        },
+        TensorMapField::ElemType(9),
+        TensorMapField::InterleaveLayout(0),
+        TensorMapField::SwizzleMode(0),
+        TensorMapField::SwizzleAtomicity(0),
+        TensorMapField::FillMode(0),
+    ]
+}
+
+/// Thread 0 changes one field of the map in `Shared` or in the global buffer, then releases and acquires it.
+fn replace(field: TensorMapField, shared: bool) -> KernelFn {
+    let mut k = store(2, ElementKind::F32, None).with_allocs(vec![AllocDecl::new(
+        "map",
+        MemorySpace::Shared,
+        ElementKind::U64,
+        Extent::Static(16),
+    )]);
+    k.params[1] = Param::buffer("map", ElementKind::U64, BufferRole::ReadWrite, Some(1));
+    k.body = on_thread0(vec![
+        Stmt::TensorMapReplace {
+            map: if shared { alloc(0) } else { buffer(1) },
+            field,
+        },
+        Stmt::TensorMapFence {
+            scope: Scope::Device,
+            acquire: None,
+        },
+        Stmt::TensorMapFence {
+            scope: Scope::Device,
+            acquire: Some(buffer(1)),
+        },
+    ]);
+    k
+}
+
+/// The whole block copies a map from `Shared` to the global buffer and releases it.
+fn copy_fence() -> KernelFn {
+    let mut k = replace(TensorMapField::FillMode(0), true);
+    k.body = Block(vec![Stmt::TensorMapCopyFence {
+        dst: buffer(1),
+        src: alloc(0),
+        scope: Scope::Device,
+    }]);
+    k
+}
+
+#[test]
+fn swizzle_atomicity_requires_sm_100() {
+    let k = replace(TensorMapField::SwizzleAtomicity(0), false);
+    let src = Cuda.lower_kernel(&k).expect("lowers").source;
+    assert!(
+        src.contains("swizzle_atomicity needs sm_100 or newer"),
+        "{src}"
+    );
+}
+
+#[test]
+fn a_map_change_and_its_fences_lower() {
+    for (field, shared) in every_field()
+        .into_iter()
+        .flat_map(|f| [(f.clone(), true), (f, false)])
+    {
+        let k = replace(field.clone(), shared);
+        check_kernel(&k).unwrap_or_else(|e| panic!("{field:?}: {e:?}"));
+        let src = Cuda.lower_kernel(&k).expect("lowers").source;
+        let space = if shared { "shared::cta" } else { "global" };
+        for want in [
+            format!(".{space}.b1024.b"),
+            "fence.proxy.tensormap::generic.release.gpu;".to_string(),
+            "fence.proxy.tensormap::generic.acquire.gpu [%0], 128;".to_string(),
+        ] {
+            assert!(src.contains(&want), "{field:?}: missing `{want}`:\n{src}");
+        }
+    }
+    let k = copy_fence();
+    check_kernel(&k).expect("well-formed");
+    let src = Cuda.lower_kernel(&k).expect("lowers").source;
+    assert!(
+        src.contains(
+            "tensormap.cp_fenceproxy.global.shared::cta.tensormap::generic.release.gpu.sync.aligned [%0], [%1], 128;"
+        ),
+        "{src}"
+    );
+}
+
 /// Thread 0 stores the tile through the map, commits the bulk group and waits for it.
 fn store(dims: usize, elem: ElementKind, reduce: Option<AtomicOp>) -> KernelFn {
     KernelFn::new(
@@ -388,6 +490,35 @@ mod nvrtc {
             .expect("nvrtc target sm_100a");
         for (tag, k) in [("gather", gather()), ("scatter", scatter())] {
             assemble(&c, &exe, "sm_100a", tag, &k);
+        }
+    }
+
+    #[test]
+    fn map_changes_and_fences_are_accepted_by_nvrtc_and_ptxas_for_sm_90a() {
+        let exe = require_optional!(ptxas(), "ptxas from the CUDA toolkit (CUDA_PATH or PATH)");
+        let c = NvrtcCompiler::new(TargetId::parse("cuda:sm90a").expect("token"))
+            .expect("nvrtc target sm_90a");
+        for (i, field) in every_field().into_iter().enumerate() {
+            // `swizzle_atomicity` is an sm_100 field.
+            if matches!(field, TensorMapField::SwizzleAtomicity(_)) {
+                continue;
+            }
+            for shared in [true, false] {
+                let tag = format!("replace{i}-{shared}");
+                assemble(&c, &exe, "sm_90a", &tag, &replace(field.clone(), shared));
+            }
+        }
+        assemble(&c, &exe, "sm_90a", "copyfence", &copy_fence());
+    }
+
+    #[test]
+    fn the_swizzle_atomicity_change_is_accepted_by_nvrtc_and_ptxas_for_sm_100a() {
+        let exe = require_optional!(ptxas(), "ptxas from the CUDA toolkit (CUDA_PATH or PATH)");
+        let c = NvrtcCompiler::new(TargetId::parse("cuda:sm100a").expect("token"))
+            .expect("nvrtc target sm_100a");
+        for shared in [true, false] {
+            let k = replace(TensorMapField::SwizzleAtomicity(0), shared);
+            assemble(&c, &exe, "sm_100a", &format!("atomicity-{shared}"), &k);
         }
     }
 
