@@ -10,7 +10,7 @@ loading.
 > callers; new code should prefer this one. nvImageCodec uses nvJPEG
 > internally for the JPEG path, so linking both is fine (different `.so`).
 
-## Coverage (v0.1)
+## Coverage
 
 - **Single-image decode** of JPEG / PNG / TIFF (and any other codec the
   installed library supports) into a caller-provided `DeviceBuffer<u8>`.
@@ -19,10 +19,13 @@ loading.
 - **Metadata probe**: `CodeStream::image_info()` reports dimensions, codec
   name, sample format, and color spec without decoding.
 - Interleaved 8-bit RGB output via `Image::new_interleaved_rgb8`.
+- **Encode** (`Encoder::encode_interleaved_rgb8`): a device RGB8 buffer to JPEG
+  (quality, optional optimized Huffman, 4:2:0) or PNG bytes. It blocks until
+  done. JPEG needs nvJPEG; PNG does not use the GPU for compression.
 
 ### Deferred (Tier-2)
 
-Encoder support, batch / GPU-resident batch decode, JPEG2000 / WebP / BMP /
+Batch / GPU-resident batch decode, batch encode, JPEG2000 / WebP / BMP /
 DICOM specifics, and augmentation pipelines are follow-ups. Augmentation
 belongs in a separate crate (`baracuda-cvcuda` / DALI), not here.
 
@@ -61,7 +64,8 @@ classic use-after-free footguns of the C API are unrepresentable here.
 
 `libnvimgcodec` ships separately from the CUDA toolkit (part of NVIDIA's
 nvImageCodec / cuCIM family). Install via pip
-(`pip install nvidia-nvimgcodec-cu12`) or the standalone tarball, then make
+(`pip install nvidia-nvimgcodec-cu13`, or `-cu12`: match your CUDA major, or
+its nvJPEG will not load) or the standalone tarball, then make
 sure `libnvimgcodec.so.0` (Linux) / `nvimgcodec_0.dll` (Windows) is on the
 loader search path. The crate resolves it lazily — there is no link-time
 dependency, so it builds without the library present (the GPU smoke tests
