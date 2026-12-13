@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! ROADMAP S4: the tensor-map copies. `CopyTensor` (the tile load) with the `mbarrier` transaction count (`MbarArrive` with `tx`)
-//! it completes against, `CopyTensorStore` (store and reduce) with the bulk groups it completes in, and `PrefetchTensor`.
+//! it completes against, `CopyTensorStore` (store and reduce) with the bulk groups it completes in, `PrefetchTensor`, and the
+//! four-row `GatherTensor` and `ScatterTensor`.
 //!
 //! RUNTIME UNVERIFIED on hardware (no sm_90 device on the lane's box): what is checked is the emitted text, and that NVRTC and
-//! `ptxas -arch=sm_90a` accept the source.
+//! `ptxas -arch=sm_90a` (`sm_100a` for gather and scatter) accept the source.
 
 use baracuda_cuda_emit::Cuda;
 use unpopped::backend::{Backend, LowerError};
@@ -175,6 +176,92 @@ fn a_prefetch_with_a_cache_policy_is_refused_by_name() {
     }
 }
 
+/// Thread 0 gathers four rows into `Shared` and waits for them.
+fn gather() -> KernelFn {
+    let mut k = kernel(2, None);
+    let body = [
+        Stmt::MbarInit {
+            bar: alloc(1),
+            count: u(1),
+        },
+        Stmt::MbarArrive {
+            bar: alloc(1),
+            tx: Some(u(256)),
+        },
+        Stmt::GatherTensor {
+            dst: alloc(0),
+            src: 0,
+            map: buffer(1),
+            col: u(0),
+            rows: [u(0), u(3), u(1), u(7)],
+            bar: alloc(1),
+        },
+        Stmt::MbarWait {
+            bar: alloc(1),
+            parity: u(0),
+        },
+    ];
+    k.body = on_thread0(body.to_vec());
+    k
+}
+
+/// Thread 0 scatters four rows from `Shared` and waits for the bulk group.
+fn scatter() -> KernelFn {
+    let mut k = store(2, ElementKind::F32, None);
+    k.body = on_thread0(vec![
+        Stmt::ScatterTensor {
+            dst: 0,
+            map: buffer(1),
+            col: u(0),
+            rows: [u(0), u(3), u(1), u(7)],
+            src: alloc(0),
+        },
+        Stmt::BulkCommit,
+        Stmt::BulkWait { pending: 0 },
+    ]);
+    k
+}
+
+fn on_thread0(body: Vec<Stmt>) -> Block {
+    Block(vec![Stmt::If {
+        cond: ScalarExpr::Binary(
+            BinaryOp::CmpEq,
+            Box::new(ScalarExpr::Exec(ExecId::ThreadIdx(0))),
+            Box::new(u(0)),
+        ),
+        then: Block(body),
+        els: Block(vec![]),
+    }])
+}
+
+#[test]
+fn a_gather_and_a_scatter_of_four_rows_lower_with_their_targets() {
+    for (k, wants) in [
+        (
+            gather(),
+            [
+                "cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3, %4, %5, %6}], [%7];",
+                "#error \"tile::gather4 needs sm_100 or newer\"",
+                "if ((_c0 | _c1 | _c2 | _c3 | _c4) < 0) __trap();",
+            ],
+        ),
+        (
+            scatter(),
+            [
+                "cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group [%0, {%1, %2, %3, %4, %5}], [%6];",
+                "#error \"tile::scatter4 needs sm_100a or newer\"",
+                "if ((_c0 | _c1 | _c2 | _c3 | _c4) < 0) __trap();",
+            ],
+        ),
+    ] {
+        check_kernel(&k).expect("well-formed");
+        let src = Cuda.lower_kernel(&k).expect("lowers").source;
+        for want in wants {
+            assert!(src.contains(want), "missing `{want}`:\n{src}");
+        }
+    }
+}
+
 /// Thread 0 stores the tile through the map, commits the bulk group and waits for it.
 fn store(dims: usize, elem: ElementKind, reduce: Option<AtomicOp>) -> KernelFn {
     KernelFn::new(
@@ -295,6 +382,41 @@ mod nvrtc {
 
     /// The kernels are accepted by NVRTC and `ptxas -arch=sm_90a`. Nothing runs.
     #[test]
+    fn gather_and_scatter_are_accepted_by_nvrtc_and_ptxas_for_sm_100a() {
+        let exe = require_optional!(ptxas(), "ptxas from the CUDA toolkit (CUDA_PATH or PATH)");
+        let c = NvrtcCompiler::new(TargetId::parse("cuda:sm100a").expect("token"))
+            .expect("nvrtc target sm_100a");
+        for (tag, k) in [("gather", gather()), ("scatter", scatter())] {
+            assemble(&c, &exe, "sm_100a", tag, &k);
+        }
+    }
+
+    fn assemble(c: &NvrtcCompiler, exe: &std::path::Path, arch: &str, tag: &str, k: &KernelFn) {
+        let g = Cuda.lower_kernel(k).expect("lowers");
+        let ptx = c
+            .compile(&g.source, &g.name, 10_000)
+            .unwrap_or_else(|e| panic!("{tag}: nvrtc: {e:?}\n{}", g.source));
+        let dir = std::env::temp_dir().join(format!("baracuda-tm-{}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let (src, out) = (dir.join("k.ptx"), dir.join("k.cubin"));
+        std::fs::write(&src, &ptx).expect("write ptx");
+        let r = std::process::Command::new(exe)
+            .arg(format!("-arch={arch}"))
+            .arg("-o")
+            .arg(&out)
+            .arg(&src)
+            .output()
+            .expect("ptxas runs");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            r.status.success(),
+            "{tag}: ptxas: {}{}",
+            String::from_utf8_lossy(&r.stdout),
+            String::from_utf8_lossy(&r.stderr)
+        );
+    }
+
+    #[test]
     fn the_tile_copies_are_accepted_by_nvrtc_and_ptxas_for_sm_90a() {
         let exe = require_optional!(ptxas(), "ptxas from the CUDA toolkit (CUDA_PATH or PATH)");
         let c = NvrtcCompiler::new(TargetId::parse("cuda:sm90a").expect("token"))
@@ -308,28 +430,7 @@ mod nvrtc {
         });
         let prefetches = (1..=5).map(|d| (format!("prefetch{d}"), prefetch(d, None)));
         for (tag, k) in loads.chain(stores).chain(prefetches) {
-            let g = Cuda.lower_kernel(&k).expect("lowers");
-            let ptx = c
-                .compile(&g.source, &g.name, 10_000)
-                .unwrap_or_else(|e| panic!("{tag}: nvrtc: {e:?}\n{}", g.source));
-            let dir =
-                std::env::temp_dir().join(format!("baracuda-tm-{}-{tag}", std::process::id()));
-            std::fs::create_dir_all(&dir).expect("temp dir");
-            let (src, out) = (dir.join("k.ptx"), dir.join("k.cubin"));
-            std::fs::write(&src, &ptx).expect("write ptx");
-            let r = std::process::Command::new(&exe)
-                .args(["-arch=sm_90a", "-o"])
-                .arg(&out)
-                .arg(&src)
-                .output()
-                .expect("ptxas runs");
-            let _ = std::fs::remove_dir_all(&dir);
-            assert!(
-                r.status.success(),
-                "{tag}: ptxas: {}{}",
-                String::from_utf8_lossy(&r.stdout),
-                String::from_utf8_lossy(&r.stderr)
-            );
+            assemble(&c, &exe, "sm_90a", &tag, &k);
         }
     }
 }
