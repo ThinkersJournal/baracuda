@@ -969,6 +969,8 @@ pub mod builder {
         pub fn trtLayerGetOutput(layer: trtILayer_t, index: i32) -> trtITensor_t;
         pub fn trtLayerGetNbOutputs(layer: trtILayer_t) -> i32;
         pub fn trtLayerSetName(layer: trtILayer_t, name: *const c_char);
+        /// The layer's `nvinfer1::LayerType`.
+        pub fn trtLayerGetType(layer: trtILayer_t) -> i32;
         pub fn trtTensorSetName(tensor: trtITensor_t, name: *const c_char);
         pub fn trtTensorGetName(tensor: trtITensor_t) -> *const c_char;
         pub fn trtTensorGetDimensions(tensor: trtITensor_t) -> trtDims_t;

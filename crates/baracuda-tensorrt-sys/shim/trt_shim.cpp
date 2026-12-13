@@ -402,6 +402,7 @@ void* trtNetworkAddResize(void* network, void* in) noexcept {
 void* trtLayerGetOutput(void* layer, std::int32_t index) noexcept { return asLayer(layer)->getOutput(index); }
 std::int32_t trtLayerGetNbOutputs(void* layer) noexcept { return asLayer(layer)->getNbOutputs(); }
 void trtLayerSetName(void* layer, const char* name) noexcept { asLayer(layer)->setName(name); }
+std::int32_t trtLayerGetType(void* layer) noexcept { return static_cast<std::int32_t>(asLayer(layer)->getType()); }
 
 void trtTensorSetName(void* tensor, const char* name) noexcept { asTensor(tensor)->setName(name); }
 const char* trtTensorGetName(void* tensor) noexcept { return asTensor(tensor)->getName(); }

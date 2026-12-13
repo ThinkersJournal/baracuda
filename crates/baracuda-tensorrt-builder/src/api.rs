@@ -1006,7 +1006,21 @@ impl Tensor<'_> {
     }
 }
 
+/// The `nvinfer1::LayerType` values that [`Layer`]'s setters require.
+#[repr(i32)]
+#[derive(Copy, Clone)]
+enum LayerKind {
+    Convolution = 0,
+    Pooling = 3,
+    Deconvolution = 7,
+    Concatenation = 8,
+    Shuffle = 13,
+    Resize = 25,
+}
+
 /// A layer inside a [`Network`].
+///
+/// The `set_*` methods return [`Error::Call`] when the layer is of another kind.
 #[derive(Debug, Copy, Clone)]
 pub struct Layer<'n> {
     raw: sys::trtILayer_t,
@@ -1030,6 +1044,16 @@ impl<'n> Layer<'n> {
         })
     }
 
+    /// The setters call through a C++ downcast, so each checks the kind first.
+    fn expect_kind(&self, kind: LayerKind, op: &'static str) -> Result<()> {
+        // SAFETY: the handle is live (owned by `self`).
+        if unsafe { ffi::trtLayerGetType(self.raw) } == kind as i32 {
+            Ok(())
+        } else {
+            Err(Error::Call { op })
+        }
+    }
+
     /// Name the layer (shows up in TensorRT's logs and profiles).
     pub fn set_name(&self, name: &str) -> Result<()> {
         let name = nul_terminated(name)?;
@@ -1039,112 +1063,192 @@ impl<'n> Layer<'n> {
     }
 
     /// For a concatenation layer: the axis to concatenate along.
-    pub fn set_concat_axis(&self, axis: i32) {
+    pub fn set_concat_axis(&self, axis: i32) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Concatenation,
+            "set_concat_axis on a layer that is not a concatenation layer",
+        )?;
         // SAFETY: the handle is live (owned by `self`); each pointer argument is a NUL-terminated `CString` or a local that outlives the call.
         unsafe { ffi::trtConcatenationSetAxis(self.raw, axis) };
+        Ok(())
     }
 
     /// For a convolution layer: the stride, one entry per spatial axis.
-    pub fn set_conv_stride(&self, dims: &Dims) {
+    pub fn set_conv_stride(&self, dims: &Dims) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Convolution,
+            "set_conv_stride on a layer that is not a convolution layer",
+        )?;
         let dims = dims.to_raw();
         // SAFETY: the handle is live (owned by `self`); `dims` is a local that outlives the call.
         unsafe { ffi::trtConvolutionSetStrideNd(self.raw, &dims) };
+        Ok(())
     }
 
     /// For a convolution layer: symmetric padding, one entry per spatial axis.
-    pub fn set_conv_padding(&self, dims: &Dims) {
+    pub fn set_conv_padding(&self, dims: &Dims) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Convolution,
+            "set_conv_padding on a layer that is not a convolution layer",
+        )?;
         let dims = dims.to_raw();
         // SAFETY: the handle is live (owned by `self`); `dims` is a local that outlives the call.
         unsafe { ffi::trtConvolutionSetPaddingNd(self.raw, &dims) };
+        Ok(())
     }
 
     /// For a convolution layer: the dilation, one entry per spatial axis.
-    pub fn set_conv_dilation(&self, dims: &Dims) {
+    pub fn set_conv_dilation(&self, dims: &Dims) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Convolution,
+            "set_conv_dilation on a layer that is not a convolution layer",
+        )?;
         let dims = dims.to_raw();
         // SAFETY: the handle is live (owned by `self`); `dims` is a local that outlives the call.
         unsafe { ffi::trtConvolutionSetDilationNd(self.raw, &dims) };
+        Ok(())
     }
 
     /// For a convolution layer: the number of groups.
-    pub fn set_conv_num_groups(&self, groups: i64) {
+    pub fn set_conv_num_groups(&self, groups: i64) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Convolution,
+            "set_conv_num_groups on a layer that is not a convolution layer",
+        )?;
         // SAFETY: the handle is live (owned by `self`).
         unsafe { ffi::trtConvolutionSetNbGroups(self.raw, groups) };
+        Ok(())
     }
 
     /// For a deconvolution layer: the stride, one entry per spatial axis.
-    pub fn set_deconv_stride(&self, dims: &Dims) {
+    pub fn set_deconv_stride(&self, dims: &Dims) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Deconvolution,
+            "set_deconv_stride on a layer that is not a deconvolution layer",
+        )?;
         let dims = dims.to_raw();
         // SAFETY: the handle is live (owned by `self`); `dims` is a local that outlives the call.
         unsafe { ffi::trtDeconvolutionSetStrideNd(self.raw, &dims) };
+        Ok(())
     }
 
     /// For a deconvolution layer: symmetric padding, one entry per spatial axis.
-    pub fn set_deconv_padding(&self, dims: &Dims) {
+    pub fn set_deconv_padding(&self, dims: &Dims) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Deconvolution,
+            "set_deconv_padding on a layer that is not a deconvolution layer",
+        )?;
         let dims = dims.to_raw();
         // SAFETY: the handle is live (owned by `self`); `dims` is a local that outlives the call.
         unsafe { ffi::trtDeconvolutionSetPaddingNd(self.raw, &dims) };
+        Ok(())
     }
 
     /// For a deconvolution layer: the dilation, one entry per spatial axis.
-    pub fn set_deconv_dilation(&self, dims: &Dims) {
+    pub fn set_deconv_dilation(&self, dims: &Dims) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Deconvolution,
+            "set_deconv_dilation on a layer that is not a deconvolution layer",
+        )?;
         let dims = dims.to_raw();
         // SAFETY: the handle is live (owned by `self`); `dims` is a local that outlives the call.
         unsafe { ffi::trtDeconvolutionSetDilationNd(self.raw, &dims) };
+        Ok(())
     }
 
     /// For a deconvolution layer: the number of groups.
-    pub fn set_deconv_num_groups(&self, groups: i64) {
+    pub fn set_deconv_num_groups(&self, groups: i64) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Deconvolution,
+            "set_deconv_num_groups on a layer that is not a deconvolution layer",
+        )?;
         // SAFETY: the handle is live (owned by `self`).
         unsafe { ffi::trtDeconvolutionSetNbGroups(self.raw, groups) };
+        Ok(())
     }
 
     /// For a resize layer: the output shape (same rank as the input).
-    pub fn set_resize_output_dims(&self, dims: &Dims) {
+    pub fn set_resize_output_dims(&self, dims: &Dims) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Resize,
+            "set_resize_output_dims on a layer that is not a resize layer",
+        )?;
         let dims = dims.to_raw();
         // SAFETY: the handle is live (owned by `self`); `dims` is a local that outlives the call.
         unsafe { ffi::trtResizeSetOutputDimensions(self.raw, &dims) };
+        Ok(())
     }
 
     /// For a resize layer: the interpolation mode.
-    pub fn set_resize_mode(&self, mode: InterpolationMode) {
+    pub fn set_resize_mode(&self, mode: InterpolationMode) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Resize,
+            "set_resize_mode on a layer that is not a resize layer",
+        )?;
         // SAFETY: the handle is live (owned by `self`).
         unsafe { ffi::trtResizeSetMode(self.raw, mode as i32) };
+        Ok(())
     }
 
     /// For a pooling layer: the stride, one entry per spatial axis.
-    pub fn set_pool_stride(&self, dims: &Dims) {
+    pub fn set_pool_stride(&self, dims: &Dims) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Pooling,
+            "set_pool_stride on a layer that is not a pooling layer",
+        )?;
         let dims = dims.to_raw();
         // SAFETY: the handle is live (owned by `self`); `dims` is a local that outlives the call.
         unsafe { ffi::trtPoolingSetStrideNd(self.raw, &dims) };
+        Ok(())
     }
 
     /// For a pooling layer: symmetric padding, one entry per spatial axis.
-    pub fn set_pool_padding(&self, dims: &Dims) {
+    pub fn set_pool_padding(&self, dims: &Dims) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Pooling,
+            "set_pool_padding on a layer that is not a pooling layer",
+        )?;
         let dims = dims.to_raw();
         // SAFETY: the handle is live (owned by `self`); `dims` is a local that outlives the call.
         unsafe { ffi::trtPoolingSetPaddingNd(self.raw, &dims) };
+        Ok(())
     }
 
     /// For a shuffle layer: reshape to `dims` (`-1` infers one axis).
-    pub fn set_reshape_dims(&self, dims: &Dims) {
+    pub fn set_reshape_dims(&self, dims: &Dims) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Shuffle,
+            "set_reshape_dims on a layer that is not a shuffle layer",
+        )?;
         let dims = dims.to_raw();
         // SAFETY: the handle is live (owned by `self`); each pointer argument is a NUL-terminated `CString` or a local that outlives the call.
         unsafe { ffi::trtShuffleSetReshapeDims(self.raw, &dims) };
+        Ok(())
     }
 
     /// For a shuffle layer: permute axes before the reshape. `order` lists the
     /// source axis for each output axis; missing entries default to identity.
-    pub fn set_first_transpose(&self, order: &[i32]) {
+    pub fn set_first_transpose(&self, order: &[i32]) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Shuffle,
+            "set_first_transpose on a layer that is not a shuffle layer",
+        )?;
         let order = permutation(order);
         // SAFETY: the handle is live (owned by `self`); each pointer argument is a NUL-terminated `CString` or a local that outlives the call.
         unsafe { ffi::trtShuffleSetFirstTranspose(self.raw, order.as_ptr()) };
+        Ok(())
     }
 
     /// For a shuffle layer: permute axes after the reshape.
-    pub fn set_second_transpose(&self, order: &[i32]) {
+    pub fn set_second_transpose(&self, order: &[i32]) -> Result<()> {
+        self.expect_kind(
+            LayerKind::Shuffle,
+            "set_second_transpose on a layer that is not a shuffle layer",
+        )?;
         let order = permutation(order);
         // SAFETY: the handle is live (owned by `self`); each pointer argument is a NUL-terminated `CString` or a local that outlives the call.
         unsafe { ffi::trtShuffleSetSecondTranspose(self.raw, order.as_ptr()) };
+        Ok(())
     }
 
     /// Raw `ILayer*`.
