@@ -25,7 +25,7 @@ const ALLOC: &str = "has no CUDA spelling";
 const LOCAL: &str = "is not lowered (no CUDA spelling";
 
 /// (ROADMAP S3: `WgmmaFence`, `WgmmaCommit` and `WgmmaWait` lower too; the `Wgmma` fixture is row-major, which stays refused.)
-/// Variants the CUDA backend refuses today (every statement added by unpopped 0.112 and 0.116 is refused by name; none lowers), with where it stops them (fixtures-list order). Since ROADMAP S12a: `Collective`,
+/// Variants the CUDA backend refuses today (the statements added by unpopped 0.117 to 0.128 are refused by name too), with where it stops them (fixtures-list order). Since ROADMAP S12a: `Collective`,
 /// `MbarInit`, `MbarArrive`, `MbarWait`, `Tcgen05Commit`, `Tcgen05Alloc`, `Tcgen05Dealloc`, `Tcgen05RelinquishPermit` and `Tcgen05Ld`
 /// LOWER (a subgroup launch of 32 lanes, a `Private` array and a `U64` barrier are spelled now), `MbarCompleteTx` and `CopyBulk` are refused at
 /// their own statement arm, and the warpgroup / matrix statements stop at an element type with no CUDA spelling (the fixtures' half tiles).
@@ -41,6 +41,8 @@ const REFUSED: &[(&str, &str)] = &[
     ("MaskedLoad", STATEMENT),
     ("MaskedStore", STATEMENT),
     ("SetPtr", STATEMENT),
+    ("StorePtr", STATEMENT),
+    ("PtrToInt", LOCAL),
     ("AtomicRmw", STATEMENT),
     ("AtomicCas", STATEMENT),
     ("MulticastLoadReduce", LAUNCH),
@@ -57,23 +59,28 @@ const REFUSED: &[(&str, &str)] = &[
     ("Fence", STATEMENT),
     ("MaskedSync", STATEMENT),
     ("MaskedCollective", STATEMENT),
+    ("LaneShuffle", STATEMENT),
     ("MatrixLoad", STATEMENT),
     ("MbarCompleteTx", STATEMENT),
     ("MbarExpectTx", STATEMENT),
     ("MbarTestWait", LOCAL),
     ("MbarInitFence", STATEMENT),
+    ("MbarInval", STATEMENT),
     ("MbarCluster", LAUNCH),
     ("MatrixStore", STATEMENT),
     ("TileLoad", ALLOC),
     ("TileMma", ALLOC),
     ("TileFill", ALLOC),
     ("TileConvert", ALLOC),
+    ("TileAxpby", ALLOC),
+    ("TileShape", ALLOC),
     ("TileStore", ALLOC),
     ("BindlessLoad", STATEMENT),
     ("BindlessStore", STATEMENT),
     ("Sample", STATEMENT),
     ("MatVec", STATEMENT),
     ("OuterAccumulate", STATEMENT),
+    ("ClusterProxyFence", LAUNCH),
     ("Wgmma", STATEMENT),
     ("Tcgen05Mma", STATEMENT),
     ("Tcgen05MmaPair", LAUNCH),
@@ -81,17 +88,18 @@ const REFUSED: &[(&str, &str)] = &[
     ("Tcgen05Shift", STATEMENT),
     ("MmaRawDescriptor", STATEMENT),
     ("Tcgen05CommitMulticast", LAUNCH),
+    ("Tcgen05St", STATEMENT),
     ("CopyBulk", STATEMENT),
     ("CopyBulkMulticast", LAUNCH),
     ("CopyUnpack", ALLOC),
-    ("CopyTensor", ALLOC),
-    ("PrefetchTensor", ALLOC),
-    ("CopyTensorStore", ALLOC),
-    ("GatherTensor", ALLOC),
-    ("ScatterTensor", ALLOC),
-    ("TensorMapReplace", ALLOC),
-    ("TensorMapFence", ALLOC),
-    ("TensorMapCopyFence", ALLOC),
+    ("CopyTensor", STATEMENT),
+    ("PrefetchTensor", STATEMENT),
+    ("CopyTensorStore", STATEMENT),
+    ("GatherTensor", STATEMENT),
+    ("ScatterTensor", STATEMENT),
+    ("TensorMapReplace", STATEMENT),
+    ("TensorMapFence", STATEMENT),
+    ("TensorMapCopyFence", STATEMENT),
     ("CopyBulkStore", STATEMENT),
     ("CopyBulkReduce", STATEMENT),
     ("CopyBulkCluster", LAUNCH),
@@ -152,10 +160,11 @@ fn every_statement_variant_lowers_or_is_refused_by_the_emitter() {
                 if class == STATEMENT {
                     // `AssignGroup`'s fixture declares its group with a `LetGroup` first, so the emitter
                     // refuses that statement before it reaches the assignment.
-                    let named = if name == "AssignGroup" {
-                        "LetGroup"
-                    } else {
-                        name
+                    // The pointer fixtures likewise set their pointer with a `SetPtr` before the statement they are named for.
+                    let named = match name {
+                        "AssignGroup" => "LetGroup",
+                        "StorePtr" | "PtrToInt" | "IntToPtr" | "LoadPtr" => "SetPtr",
+                        other => other,
                     };
                     assert!(
                         detail.contains(named),

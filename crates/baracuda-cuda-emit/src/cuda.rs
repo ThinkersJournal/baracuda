@@ -825,7 +825,10 @@ fn body_packs(e: &ScalarExpr) -> bool {
         // Fma / Cast / Bitcast never pack either: the packed pair path has no
         // pair-split spelling for a fused op or a type change, so these decline to
         // the scalar path (SA-43 / SA-44).
-        ScalarExpr::Fma(..) | ScalarExpr::Cast(..) | ScalarExpr::Bitcast(..) => false,
+        ScalarExpr::Fma(..)
+        | ScalarExpr::IntOp3(..)
+        | ScalarExpr::Cast(..)
+        | ScalarExpr::Bitcast(..) => false,
         // Integer leaves, kernel locals and packed values are declined by
         // `assert_coord_lowerable` before any emitter runs; none packs.
         ScalarExpr::ConstInt(..)
@@ -2159,13 +2162,13 @@ fn assert_views_lowerable(plan: &KernelPlan<'_>) -> Result<(), LowerError> {
                  (producer_rank {producer_rank} != rank {rank}) is out of item-01 \
                  scope"
             ),
-            // Unpopped 0.32.0 `View::Layout`: not folded into `offset_expr` here, so
+            // Unpopped 0.32.0 `View::Layout` and `View::Nested`: not folded into `offset_expr` here, so
             // a typed decline rather than a silent read of the un-viewed operand.
-            unpopped::ir::View::Layout { .. } => {
+            unpopped::ir::View::Layout { .. } | unpopped::ir::View::Nested { .. } => {
                 return Err(Decline::UnsupportedOp {
                     op: DeclinedOp::Leaf(u8::try_from(i).unwrap_or(u8::MAX)),
                     why: format!(
-                        "cuda backend: viewed op '{name}' input {i} Layout view is not \
+                        "cuda backend: viewed op '{name}' input {i} Layout or Nested view is not \
                          spelled by this emitter"
                     ),
                 }
@@ -4573,9 +4576,11 @@ fn first_bit_op(e: &ScalarExpr) -> Option<UnaryOp> {
         | ScalarExpr::Mul(a, b)
         | ScalarExpr::Div(a, b)
         | ScalarExpr::Binary(_, a, b) => first_bit_op(a).or_else(|| first_bit_op(b)),
-        ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => first_bit_op(c)
-            .or_else(|| first_bit_op(a))
-            .or_else(|| first_bit_op(b)),
+        ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
+            first_bit_op(c)
+                .or_else(|| first_bit_op(a))
+                .or_else(|| first_bit_op(b))
+        }
     }
 }
 
@@ -4608,7 +4613,7 @@ fn contains_subexpr(e: &ScalarExpr, t: &ScalarExpr) -> bool {
         | ScalarExpr::Mul(a, b)
         | ScalarExpr::Div(a, b)
         | ScalarExpr::Binary(_, a, b) => contains_subexpr(a, t) || contains_subexpr(b, t),
-        ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) => {
+        ScalarExpr::Select(c, a, b) | ScalarExpr::Fma(c, a, b) | ScalarExpr::IntOp3(_, c, a, b) => {
             contains_subexpr(c, t) || contains_subexpr(a, t) || contains_subexpr(b, t)
         }
         ScalarExpr::Cast(x, _) | ScalarExpr::Bitcast(x, _) => contains_subexpr(x, t),
@@ -4653,6 +4658,7 @@ fn substitute_subexpr(e: &ScalarExpr, t: &ScalarExpr, marker: u8) -> ScalarExpr 
         ScalarExpr::Binary(op, a, b) => ScalarExpr::Binary(*op, bx(a), bx(b)),
         ScalarExpr::Select(c, a, b) => ScalarExpr::Select(bx(c), bx(a), bx(b)),
         ScalarExpr::Fma(a, b, c) => ScalarExpr::Fma(bx(a), bx(b), bx(c)),
+        ScalarExpr::IntOp3(op, a, b, c) => ScalarExpr::IntOp3(*op, bx(a), bx(b), bx(c)),
         ScalarExpr::Cast(x, spec) => ScalarExpr::Cast(bx(x), *spec),
         ScalarExpr::Bitcast(x, to) => ScalarExpr::Bitcast(bx(x), *to),
     }
@@ -8501,6 +8507,15 @@ fn assert_coord_lowerable(e: &ScalarExpr, plan: &KernelPlan<'_>) -> Result<(), L
                 op: DeclinedOp::Kernel,
                 why: "cuda backend: aggregate values, field reads and pure extern calls are not \
                       spelled by this emitter"
+                    .to_string(),
+            }
+            .into());
+        }
+        ScalarExpr::IntOp3(..) => {
+            return Err(Decline::UnsupportedOp {
+                op: DeclinedOp::Kernel,
+                why: "cuda backend: three-operand integer operations (IntOp3) are kernel-body \
+                      only and not yet spelled by this emitter"
                     .to_string(),
             }
             .into());
