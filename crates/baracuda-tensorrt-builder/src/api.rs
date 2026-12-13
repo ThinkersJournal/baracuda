@@ -326,6 +326,7 @@ impl Builder {
             builder: self.raw,
             raw: non_null(raw, "createNetworkV2")?,
             weights: RefCell::new(Vec::new()),
+            plugins: RefCell::new(Vec::new()),
             _builder: PhantomData,
         })
     }
@@ -540,6 +541,8 @@ pub struct Network<'b> {
     builder: sys::trtIBuilder_t,
     raw: sys::trtINetworkDefinition_t,
     weights: RefCell<Vec<Box<[u8]>>>,
+    /// Plugin objects this network's layers were made from.
+    plugins: RefCell<Vec<*mut core::ffi::c_void>>,
     _builder: PhantomData<&'b Builder>,
 }
 
@@ -960,6 +963,63 @@ impl Network<'_> {
         self.layer(raw, "addNMS")
     }
 
+    /// A layer from the plugin creator registered as `name` / `version` in the
+    /// default namespace, such as one from
+    /// [`baracuda_tensorrt::register_plugin`], built from `state`.
+    pub fn add_plugin<'a>(
+        &'a self,
+        name: &str,
+        version: &str,
+        inputs: &[&Tensor<'a>],
+        state: &[u8],
+    ) -> Result<Layer<'a>> {
+        let registry = baracuda_tensorrt::PluginRegistry::global()?;
+        let name = nul_terminated(name)?;
+        let version = nul_terminated(version)?;
+        // SAFETY: the registry is live and the strings are NUL-terminated `CString`s.
+        let creator = unsafe {
+            sys::registry::trtPluginRegistryGetCreator(
+                registry.as_raw(),
+                name.as_ptr(),
+                version.as_ptr(),
+                c"".as_ptr(),
+            )
+        };
+        if creator.is_null() {
+            return Err(Error::Call {
+                op: "no plugin creator of that name and version",
+            });
+        }
+        let inputs = inputs
+            .iter()
+            .map(|t| self.own(t))
+            .collect::<Result<Vec<_>>>()?;
+        let (Ok(n), Ok(len)) = (i32::try_from(inputs.len()), i32::try_from(state.len())) else {
+            return Err(Error::Call {
+                op: "addPluginV3: too many inputs or state bytes",
+            });
+        };
+        let mut plugin = core::ptr::null_mut();
+        // SAFETY: the network, creator and tensors are live; the arrays have the stated
+        // lengths and `plugin` is writable.
+        let raw = unsafe {
+            ffi::trtNetworkAddPlugin(
+                self.raw,
+                creator,
+                name.as_ptr(),
+                inputs.as_ptr(),
+                n,
+                state.as_ptr(),
+                len,
+                &mut plugin,
+            )
+        };
+        if !plugin.is_null() {
+            self.plugins.borrow_mut().push(plugin);
+        }
+        self.layer(raw, "addPluginV3")
+    }
+
     /// Softmax over the axes whose bits are set in `axes`.
     pub fn add_softmax<'a>(&'a self, input: &Tensor<'a>, axes: u32) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
@@ -1167,6 +1227,10 @@ impl Drop for Network<'_> {
     fn drop(&mut self) {
         // SAFETY: `self.raw` came from the matching create call, is destroyed exactly once here, and nothing can still borrow it (children borrow `&self`).
         unsafe { ffi::trtNetworkDestroy(self.raw) };
+        for plugin in self.plugins.get_mut().drain(..) {
+            // SAFETY: we created it, and the network that referred to it is gone.
+            unsafe { ffi::trtPluginDestroy(plugin) };
+        }
     }
 }
 

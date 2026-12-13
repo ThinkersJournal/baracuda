@@ -83,6 +83,10 @@ pub fn shim_built() -> bool {
 }
 
 #[cfg(feature = "shim")]
+mod custom;
+#[cfg(feature = "shim")]
+pub use custom::{CustomPlugin, DimSource, PluginTensor, register_plugin};
+#[cfg(feature = "shim")]
 mod plugin;
 #[cfg(feature = "shim")]
 pub use plugin::{

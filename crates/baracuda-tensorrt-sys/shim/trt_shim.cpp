@@ -35,6 +35,9 @@
 #include <cstdint>
 #include <cstring>
 #include <new>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace nvinfer1;
 
@@ -754,6 +757,287 @@ const char* trtPluginCreatorNamespace(void* creator) noexcept {
         default: return nullptr;
     }
 }
+
+// ---- plugins written in Rust ---------------------------------------------
+
+} // extern "C"
+
+namespace {
+
+struct PluginTensor {
+    void* data;
+    Dims dims;
+};
+
+struct RustPluginVTable {
+    const void* (*create)(const void*, const std::uint8_t*, std::int32_t);
+    void (*retain)(const void*);
+    void (*release)(const void*);
+    std::int32_t (*outputCount)(const void*);
+    std::int32_t (*outputShape)(const void*, const std::int32_t*, std::int32_t, std::int32_t,
+                                std::int32_t*, std::int64_t*);
+    const std::uint8_t* (*state)(const void*, std::int32_t*);
+    bool (*enqueue)(const void*, const PluginTensor*, std::int32_t, const PluginTensor*,
+                    std::int32_t, void*);
+};
+
+// An `IPluginV3` whose behavior is a Rust object, shared by reference count
+// between this object and its clones.
+class RustPlugin final : public IPluginV3 {
+public:
+    // Takes over one reference to `instance`.
+    RustPlugin(std::string name, std::string version, const void* instance,
+               const RustPluginVTable* vtable)
+        : name_(std::move(name)), version_(std::move(version)), instance_(instance),
+          vtable_(vtable), core_(this), build_(this), runtime_(this) {}
+
+    ~RustPlugin() noexcept override { vtable_->release(instance_); }
+
+    RustPlugin(const RustPlugin&) = delete;
+    RustPlugin& operator=(const RustPlugin&) = delete;
+
+    IPluginCapability* getCapabilityInterface(PluginCapabilityType type) noexcept override {
+        switch (type) {
+            case PluginCapabilityType::kCORE: return &core_;
+            case PluginCapabilityType::kBUILD: return &build_;
+            case PluginCapabilityType::kRUNTIME: return &runtime_;
+            default: return nullptr;
+        }
+    }
+
+    IPluginV3* clone() noexcept override {
+        try {
+            auto* copy = new RustPlugin(name_, version_, instance_, vtable_);
+            vtable_->retain(instance_);
+            copy->nbInputs_ = nbInputs_;
+            return copy;
+        } catch (...) {
+            return nullptr;
+        }
+    }
+
+private:
+    struct Core final : IPluginV3OneCore {
+        explicit Core(RustPlugin* p) : plugin(p) {}
+        AsciiChar const* getPluginName() const noexcept override { return plugin->name_.c_str(); }
+        AsciiChar const* getPluginVersion() const noexcept override {
+            return plugin->version_.c_str();
+        }
+        AsciiChar const* getPluginNamespace() const noexcept override { return ""; }
+        RustPlugin* plugin;
+    };
+
+    struct Build final : IPluginV3OneBuild {
+        explicit Build(RustPlugin* p) : plugin(p) {}
+
+        std::int32_t configurePlugin(DynamicPluginTensorDesc const*, std::int32_t nbInputs,
+                                     DynamicPluginTensorDesc const*,
+                                     std::int32_t) noexcept override {
+            plugin->nbInputs_ = nbInputs;
+            return 0;
+        }
+
+        std::int32_t getOutputDataTypes(DataType* outputTypes, std::int32_t nbOutputs,
+                                        const DataType* inputTypes,
+                                        std::int32_t nbInputs) const noexcept override {
+            for (std::int32_t i = 0; i < nbInputs; ++i) {
+                if (inputTypes[i] != DataType::kFLOAT) {
+                    return 1;
+                }
+            }
+            for (std::int32_t i = 0; i < nbOutputs; ++i) {
+                outputTypes[i] = DataType::kFLOAT;
+            }
+            return 0;
+        }
+
+        std::int32_t getOutputShapes(DimsExprs const* inputs, std::int32_t nbInputs,
+                                     DimsExprs const*, std::int32_t, DimsExprs* outputs,
+                                     std::int32_t nbOutputs,
+                                     IExprBuilder& exprBuilder) noexcept override {
+            try {
+                std::vector<std::int32_t> ranks(nbInputs);
+                for (std::int32_t i = 0; i < nbInputs; ++i) {
+                    ranks[i] = inputs[i].nbDims;
+                }
+                for (std::int32_t o = 0; o < nbOutputs; ++o) {
+                    std::int32_t source[Dims::MAX_DIMS];
+                    std::int64_t value[Dims::MAX_DIMS];
+                    std::int32_t rank = plugin->vtable_->outputShape(
+                        plugin->instance_, ranks.data(), nbInputs, o, source, value);
+                    if (rank < 0) {
+                        return 1;
+                    }
+                    outputs[o].nbDims = rank;
+                    for (std::int32_t d = 0; d < rank; ++d) {
+                        outputs[o].d[d] = source[d] < 0 ? exprBuilder.constant(value[d])
+                                                        : inputs[source[d]].d[value[d]];
+                    }
+                }
+                return 0;
+            } catch (...) {
+                return 1;
+            }
+        }
+
+        bool supportsFormatCombination(std::int32_t pos, DynamicPluginTensorDesc const* inOut,
+                                       std::int32_t, std::int32_t) noexcept override {
+            return inOut[pos].desc.type == DataType::kFLOAT &&
+                   inOut[pos].desc.format == TensorFormat::kLINEAR;
+        }
+
+        std::int32_t getNbOutputs() const noexcept override {
+            return plugin->vtable_->outputCount(plugin->instance_);
+        }
+
+        RustPlugin* plugin;
+    };
+
+    struct Runtime final : IPluginV3OneRuntime {
+        explicit Runtime(RustPlugin* p) : plugin(p) {}
+
+        std::int32_t onShapeChange(PluginTensorDesc const*, std::int32_t nbInputs,
+                                   PluginTensorDesc const*, std::int32_t) noexcept override {
+            plugin->nbInputs_ = nbInputs;
+            return 0;
+        }
+
+        std::int32_t enqueue(PluginTensorDesc const* inputDesc, PluginTensorDesc const* outputDesc,
+                             void const* const* inputs, void* const* outputs, void*,
+                             cudaStream_t stream) noexcept override {
+            try {
+                std::vector<PluginTensor> in(plugin->nbInputs_);
+                for (std::size_t i = 0; i < in.size(); ++i) {
+                    in[i] = {const_cast<void*>(inputs[i]), inputDesc[i].dims};
+                }
+                std::vector<PluginTensor> out(plugin->vtable_->outputCount(plugin->instance_));
+                for (std::size_t i = 0; i < out.size(); ++i) {
+                    out[i] = {outputs[i], outputDesc[i].dims};
+                }
+                bool ok = plugin->vtable_->enqueue(
+                    plugin->instance_, in.data(), static_cast<std::int32_t>(in.size()), out.data(),
+                    static_cast<std::int32_t>(out.size()), stream);
+                return ok ? 0 : 1;
+            } catch (...) {
+                return 1;
+            }
+        }
+
+        IPluginV3* attachToContext(IPluginResourceContext*) noexcept override {
+            return plugin->clone();
+        }
+
+        PluginFieldCollection const* getFieldsToSerialize() noexcept override {
+            std::int32_t len = 0;
+            const std::uint8_t* state = plugin->vtable_->state(plugin->instance_, &len);
+            field_ = PluginField("state", state, PluginFieldType::kINT8, len);
+            fields_.nbFields = len > 0 ? 1 : 0;
+            fields_.fields = &field_;
+            return &fields_;
+        }
+
+        RustPlugin* plugin;
+        PluginField field_;
+        PluginFieldCollection fields_;
+    };
+
+    std::string name_;
+    std::string version_;
+    const void* instance_;
+    const RustPluginVTable* vtable_;
+    std::int32_t nbInputs_ = 0;
+    Core core_;
+    Build build_;
+    Runtime runtime_;
+};
+
+class RustPluginCreator final : public IPluginCreatorV3One {
+public:
+    RustPluginCreator(const char* name, const char* version, const void* factory,
+                      const RustPluginVTable* vtable)
+        : name_(name), version_(version), factory_(factory), vtable_(vtable) {}
+
+    IPluginV3* createPlugin(AsciiChar const*, PluginFieldCollection const* fc,
+                            TensorRTPhase) noexcept override {
+        const std::uint8_t* state = nullptr;
+        std::int32_t len = 0;
+        for (std::int32_t i = 0; fc != nullptr && i < fc->nbFields; ++i) {
+            if (std::strcmp(fc->fields[i].name, "state") == 0) {
+                state = static_cast<const std::uint8_t*>(fc->fields[i].data);
+                len = fc->fields[i].length;
+            }
+        }
+        const void* instance = vtable_->create(factory_, state, len);
+        if (instance == nullptr) {
+            return nullptr;
+        }
+        try {
+            return new RustPlugin(name_, version_, instance, vtable_);
+        } catch (...) {
+            vtable_->release(instance);
+            return nullptr;
+        }
+    }
+
+    PluginFieldCollection const* getFieldNames() noexcept override { return &names_; }
+    AsciiChar const* getPluginName() const noexcept override { return name_.c_str(); }
+    AsciiChar const* getPluginVersion() const noexcept override { return version_.c_str(); }
+    AsciiChar const* getPluginNamespace() const noexcept override { return ""; }
+
+private:
+    std::string name_;
+    std::string version_;
+    const void* factory_;
+    const RustPluginVTable* vtable_;
+    PluginFieldCollection names_{0, nullptr};
+};
+
+} // namespace
+
+extern "C" {
+
+// The creator lives as long as the process: the registry keeps a pointer to it.
+bool trtRegisterRustPlugin(void* registry, const char* name, const char* version,
+                           const void* factory, const void* vtable) noexcept {
+    try {
+        auto* r = static_cast<IPluginRegistry*>(registry);
+        if (r->getCreator(name, version, "") != nullptr) {
+            return false;
+        }
+        auto* creator = new RustPluginCreator(name, version, factory,
+                                              static_cast<const RustPluginVTable*>(vtable));
+        if (!r->registerCreator(*creator, "")) {
+            delete creator;
+            return false;
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+// Creates a plugin from a V3 creator and adds it as a layer. The caller owns
+// `*plugin` and destroys it after the network.
+void* trtNetworkAddPlugin(void* network, void* creator, const char* name, void* const* inputs,
+                          std::int32_t nbInputs, const std::uint8_t* state,
+                          std::int32_t stateLen, void** plugin) noexcept {
+    *plugin = nullptr;
+    if (creator_kind(creator) != kV3One) {
+        return nullptr;
+    }
+    PluginField field("state", state, PluginFieldType::kINT8, stateLen);
+    PluginFieldCollection fields{stateLen > 0 ? 1 : 0, &field};
+    IPluginV3* created = static_cast<IPluginCreatorV3One*>(creator)->createPlugin(
+        name, &fields, TensorRTPhase::kBUILD);
+    if (created == nullptr) {
+        return nullptr;
+    }
+    *plugin = created;
+    return Out(asNetwork(network)->addPluginV3(reinterpret_cast<ITensor* const*>(inputs), nbInputs,
+                                               nullptr, 0, *created));
+}
+
+void trtPluginDestroy(void* plugin) noexcept { delete static_cast<IPluginV3*>(plugin); }
 
 // Returns a pointer to the registry's array of creators and writes the count.
 void* const* trtPluginRegistryGetAllCreators(void* registry, std::int32_t* count) noexcept {

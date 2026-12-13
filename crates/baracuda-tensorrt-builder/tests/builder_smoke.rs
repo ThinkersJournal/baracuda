@@ -13,7 +13,10 @@
 use std::sync::Arc;
 
 use baracuda_driver::{Context, Device, DeviceBuffer, Stream, require_optional};
-use baracuda_tensorrt::{DataType, Dims, Logger, Runtime, Severity};
+use baracuda_tensorrt::{
+    CustomPlugin, DataType, DimSource, Dims, Logger, PluginTensor, Runtime, Severity,
+    register_plugin,
+};
 use baracuda_tensorrt_builder::{
     Activation, BoxFormat, Builder, BuilderConfig, BuilderFlag, ElementWiseOp, InterpolationMode,
     MatrixOp, MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, SampleMode, ScatterMode,
@@ -848,6 +851,84 @@ fn nms_drops_the_overlapping_box() {
     .expect("run");
     assert_eq!(dims, [2, 3]);
     assert_eq!(values, [0, 0, 0, 0, 0, 2]);
+}
+
+/// Output 0 copies the input; output 1 has the input's sizes swapped and is
+/// filled with the `f32` carried in the plugin's state.
+struct CopyAndFill(f32);
+
+impl CustomPlugin for CopyAndFill {
+    fn output_count(&self) -> usize {
+        2
+    }
+
+    fn output_shape(&self, output: usize, input_ranks: &[usize]) -> Option<Vec<DimSource>> {
+        let axis = |axis| DimSource::Input { input: 0, axis };
+        (input_ranks == [2]).then(|| match output {
+            0 => vec![axis(0), axis(1)],
+            _ => vec![axis(1), DimSource::Const(2)],
+        })
+    }
+
+    fn state(&self) -> Vec<u8> {
+        self.0.to_le_bytes().to_vec()
+    }
+
+    fn enqueue(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        stream: *mut std::ffi::c_void,
+    ) -> bool {
+        let driver = baracuda_cuda_sys::driver().expect("driver");
+        let copy = driver.cu_memcpy_dtod_async().expect("cuMemcpyDtoDAsync");
+        let fill = driver.cu_memset_d32_async().expect("cuMemsetD32Async");
+        let len = |t: &PluginTensor| t.dims.as_slice().iter().product::<i64>() as usize;
+        let ptr = |t: &PluginTensor| baracuda_cuda_sys::CUdeviceptr(t.data as usize as u64);
+        let stream = stream.cast();
+        // SAFETY: the pointers hold the stated number of `f32`s, on this stream's context.
+        unsafe {
+            copy(
+                ptr(&outputs[0]),
+                ptr(&inputs[0]),
+                len(&inputs[0]) * 4,
+                stream,
+            )
+            .is_success()
+                && fill(ptr(&outputs[1]), self.0.to_bits(), len(&outputs[1]), stream).is_success()
+        }
+    }
+}
+
+#[test]
+fn a_rust_plugin_runs_from_a_serialized_engine() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let factory = |state: &[u8]| -> Option<Box<dyn CustomPlugin>> {
+        let value = f32::from_le_bytes(state.try_into().ok()?);
+        Some(Box::new(CopyAndFill(value)))
+    };
+    register_plugin("BaracudaCopyAndFill", "1", factory).expect("register");
+    assert!(register_plugin("BaracudaCopyAndFill", "1", factory).is_err());
+
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let run = |output: usize| {
+        build_and_run(
+            Arc::clone(&logger),
+            |net| {
+                let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+                let layer =
+                    net.add_plugin("BaracudaCopyAndFill", "1", &[&tx], &7.5f32.to_le_bytes())?;
+                let out = layer.output(output as i32)?;
+                out.set_name("out")?;
+                net.mark_output(&out)
+            },
+            &[("x", &x)],
+            "out",
+            6,
+        )
+    };
+    assert_close(&run(0), &x, 0.0);
+    assert_close(&run(1), &[7.5; 6], 0.0);
 }
 
 #[test]

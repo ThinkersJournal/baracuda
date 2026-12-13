@@ -4,8 +4,8 @@
 //! and load third-party plugin libraries.
 //!
 //! The registry is a process-wide singleton owned by `libnvinfer`; [`PluginRegistry`]
-//! is a cheap handle to it. Writing a plugin in Rust (an `IPluginV3` implementation)
-//! is not covered here.
+//! is a cheap handle to it. To write a plugin in Rust, see [`crate::CustomPlugin`];
+//! it registers here.
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -101,6 +101,12 @@ impl PluginRegistry {
             });
         }
         Ok(Self { raw })
+    }
+
+    /// Raw `IPluginRegistry*`.
+    #[doc(hidden)]
+    pub fn as_raw(&self) -> sys::trtIPluginRegistry_t {
+        self.raw
     }
 
     /// Every creator currently registered, in the registry's order.

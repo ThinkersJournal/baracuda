@@ -756,9 +756,45 @@ pub use shim_stubs::*;
 pub mod registry {
     use super::*;
 
+    /// One plugin tensor as the shim hands it to Rust.
+    #[repr(C)]
+    #[derive(Copy, Clone, Debug)]
+    pub struct trtPluginTensor_t {
+        pub data: *mut c_void,
+        pub dims: trtDims_t,
+    }
+
+    /// The Rust side of a plugin; see `baracuda_tensorrt::CustomPlugin`.
+    #[repr(C)]
+    #[derive(Debug)]
+    pub struct trtRustPluginVTable {
+        pub create: unsafe extern "C" fn(*const c_void, *const u8, i32) -> *const c_void,
+        pub retain: unsafe extern "C" fn(*const c_void),
+        pub release: unsafe extern "C" fn(*const c_void),
+        pub output_count: unsafe extern "C" fn(*const c_void) -> i32,
+        pub output_shape:
+            unsafe extern "C" fn(*const c_void, *const i32, i32, i32, *mut i32, *mut i64) -> i32,
+        pub state: unsafe extern "C" fn(*const c_void, *mut i32) -> *const u8,
+        pub enqueue: unsafe extern "C" fn(
+            *const c_void,
+            *const trtPluginTensor_t,
+            i32,
+            *const trtPluginTensor_t,
+            i32,
+            *mut c_void,
+        ) -> bool,
+    }
+
     unsafe extern "C" {
         /// 1 = `IPluginCreator` (V2 / V1 interface), 2 = `IPluginCreatorV3One`, 0 = unknown.
         pub fn trtPluginCreatorKind(creator: *mut c_void) -> i32;
+        pub fn trtRegisterRustPlugin(
+            registry: trtIPluginRegistry_t,
+            name: *const c_char,
+            version: *const c_char,
+            factory: *const c_void,
+            vtable: *const trtRustPluginVTable,
+        ) -> bool;
         pub fn trtPluginCreatorName(creator: *mut c_void) -> *const c_char;
         pub fn trtPluginCreatorVersion(creator: *mut c_void) -> *const c_char;
         pub fn trtPluginCreatorNamespace(creator: *mut c_void) -> *const c_char;
@@ -851,6 +887,18 @@ pub mod builder {
     use super::*;
 
     unsafe extern "C" {
+        // Plugins
+        pub fn trtNetworkAddPlugin(
+            network: trtINetworkDefinition_t,
+            creator: *mut c_void,
+            name: *const c_char,
+            inputs: *const trtITensor_t,
+            nb_inputs: i32,
+            state: *const u8,
+            state_len: i32,
+            plugin: *mut *mut c_void,
+        ) -> trtILayer_t;
+        pub fn trtPluginDestroy(plugin: *mut c_void);
         // IBuilder
         pub fn trtBuilderDestroy(builder: trtIBuilder_t);
         pub fn trtBuilderCreateNetwork(
