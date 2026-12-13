@@ -20,7 +20,7 @@ use core::marker::PhantomData;
 use baracuda_cutlass::{Error, Result};
 use baracuda_driver::Stream;
 use baracuda_kernels_sys::{
-    curandCreateGenerator, curandDestroyGenerator, curandGenerateUniform, curandGenerator_t,
+    curandDestroyGenerator, curandGenerateUniform, curandGenerator_t,
     curandSetPseudoRandomGeneratorSeed, curandSetStream,
 };
 use baracuda_kernels_types::{
@@ -201,11 +201,8 @@ impl<T: Element, const N: usize> GumbelSoftmaxPlan<T, N> {
             return Ok(g);
         }
         crate::capture_guard::refuse_create_in_capture(stream)?;
-        let mut handle: curandGenerator_t = core::ptr::null_mut();
-        let status = unsafe { curandCreateGenerator(&mut handle as *mut _, 100) };
-        if status != 0 {
-            return Err(Error::KernelInternal(-status));
-        }
+        let handle: curandGenerator_t = baracuda_kernels_sys::handle_init::create_curand(100)
+            .map_err(|status| Error::KernelInternal(-status))?;
         let status = unsafe { curandSetPseudoRandomGeneratorSeed(handle, self.desc.seed) };
         if status != 0 {
             unsafe {

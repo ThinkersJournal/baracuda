@@ -14,3 +14,6 @@ baracuda-tensorrt-builder --features shim,device-tests --test builder_smoke`, 18
 `Int64` positions.
 
 Docs, comments and emitted kernel notes were tidied: notes now state only which targets a statement is lowered for.
+
+cuRAND generator creation now takes the same process-wide lock as cuBLAS and cuSOLVER handle creation: calls made at
+the same time on different threads could fail with status 5.
