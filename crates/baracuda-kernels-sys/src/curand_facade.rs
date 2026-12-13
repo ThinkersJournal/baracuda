@@ -68,10 +68,9 @@ use core::ptr;
 
 use super::{
     CURAND_RNG_PSEUDO_DEFAULT, baracuda_kernels_affine_inplace_f32_run,
-    baracuda_kernels_affine_inplace_f64_run, curandDestroyGenerator,
-    curandGenerateNormal, curandGenerateNormalDouble, curandGenerateUniform,
-    curandGenerateUniformDouble, curandGenerator_t, curandSetPseudoRandomGeneratorSeed,
-    curandSetStream,
+    baracuda_kernels_affine_inplace_f64_run, curandDestroyGenerator, curandGenerateNormal,
+    curandGenerateNormalDouble, curandGenerateUniform, curandGenerateUniformDouble,
+    curandGenerator_t, curandSetPseudoRandomGeneratorSeed, curandSetStream,
 };
 
 // =============================================================================
