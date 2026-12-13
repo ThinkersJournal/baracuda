@@ -460,6 +460,22 @@ fn s8_rrr_identity_100_70_50() {
     );
 }
 
+/// 16-byte-aligned `lda` / `ldb` with partial M, N and K tiles, so one launch
+/// takes both the `cp.async` and the scalar load paths.
+#[test]
+fn s8_rrr_identity_100_96_112_mixed_paths() {
+    run_s8_smoke::<f32>(
+        100,
+        96,
+        112,
+        IntSmokeCase {
+            epilogue: EpilogueKind::Identity,
+        },
+        mk_bias_f32,
+        bias_to_f32_f32,
+    );
+}
+
 // ---- S8 × f32 bias ----
 
 const M: i32 = 128;

@@ -25,9 +25,14 @@
 //   Each warp owns 32×64 of the M×N output tile.
 //   Per-warp MMA grid: M_ITER=2 (× 16-row mma), N_ITER=8 (× 8-col mma).
 //   Single K iteration per K-tile (K_TILE == K_MMA == 32).
-//   smem layout: smem_A[M_TILE][K_TILE], smem_B[N_TILE][K_TILE]
-//     — both K-contig; B is stored on-the-fly-transposed so
-//     mma.sync.row.col consumes it directly.
+//   smem layout: smem_A[2][M_TILE][K_TILE] (double-buffered),
+//     smem_Bn[2][K_TILE][N_TILE] (double-buffered, B as it lies in gmem)
+//     and smem_B[N_TILE][K_TILE] (K-contig, the form mma.sync.row.col
+//     consumes; transposed from smem_Bn inside shared memory).
+//   Loads: `cp.async` in 16-byte chunks, with the next K-tile in flight
+//     while the current one is multiplied. A tile that is partial in K
+//     (or, for B, in N), or an operand whose base pointer or leading
+//     dimension is not 16-byte aligned, takes a zero-padding scalar path.
 //
 // Per-thread MMA register layout for m16n8k32 with s8/u8 multiplicands:
 //   A : 4 b32 regs/thread, 4 K-adjacent bytes per b32
@@ -48,6 +53,7 @@
 #include <cuda_runtime.h>
 #include <type_traits>
 
+#include "baracuda_cp_async.cuh"
 #include "baracuda_dtype.cuh"
 #include "baracuda_epilogue_int8.cuh"
 
@@ -122,6 +128,98 @@ __device__ __forceinline__ uint8_t sat_cast_from_f32<uint8_t>(float x) {
     return sat_cast_f32_to_u8(x);
 }
 
+// Issue the loads of the K-tile starting at `kt`: A into `smem_A`, B (not yet
+// transposed) into `smem_Bn`. The `cp.async` copies are complete only after
+// `cp_async::wait_all()`; the scalar path is complete on return.
+template <typename InT>
+__device__ __forceinline__ void load_int8_k_tile(
+    int tid, int row0, int col0, int kt,
+    int M, int N, int K,
+    const InT * __restrict__ A, int64_t lda,
+    const InT * __restrict__ B, int64_t ldb,
+    InT (&smem_A)[M_TILE][K_TILE],
+    InT (&smem_Bn)[K_TILE][N_TILE]
+) {
+    constexpr int CHUNK = 16;
+    const int k_lim = (K - kt) < K_TILE ? (K - kt) : K_TILE;
+
+    // A: M_TILE * K_TILE bytes, two chunks per row.
+    const bool a_async = k_lim == K_TILE &&
+        ((reinterpret_cast<uintptr_t>(A) | static_cast<uintptr_t>(lda)) % CHUNK) == 0;
+    if (a_async) {
+        #pragma unroll
+        for (int c = tid; c < M_TILE * K_TILE / CHUNK; c += NUM_THREADS) {
+            const int row = c / (K_TILE / CHUNK);
+            const int kk = (c % (K_TILE / CHUNK)) * CHUNK;
+            if (row0 + row < M) {
+                cp_async::cp_async<CHUNK>(
+                    &smem_A[row][kk], &A[(int64_t)(row0 + row) * lda + kt + kk]);
+            } else {
+                *reinterpret_cast<uint4 *>(&smem_A[row][kk]) = make_uint4(0, 0, 0, 0);
+            }
+        }
+    } else {
+        // Each thread loads one row.
+        #pragma unroll
+        for (int kk = 0; kk < K_TILE; ++kk) {
+            InT v = (InT)0;
+            if (row0 + tid < M && kk < k_lim) v = A[(int64_t)(row0 + tid) * lda + kt + kk];
+            smem_A[tid][kk] = v;
+        }
+    }
+
+    // B: K_TILE * N_TILE bytes, four chunks per row.
+    const bool b_async = k_lim == K_TILE && col0 + N_TILE <= N &&
+        ((reinterpret_cast<uintptr_t>(B) | static_cast<uintptr_t>(ldb)) % CHUNK) == 0;
+    if (b_async) {
+        #pragma unroll
+        for (int c = tid; c < K_TILE * N_TILE / CHUNK; c += NUM_THREADS) {
+            const int kk = c / (N_TILE / CHUNK);
+            const int col = (c % (N_TILE / CHUNK)) * CHUNK;
+            cp_async::cp_async<CHUNK>(
+                &smem_Bn[kk][col], &B[(int64_t)(kt + kk) * ldb + col0 + col]);
+        }
+    } else {
+        // Each thread loads one column.
+        #pragma unroll
+        for (int kk = 0; kk < K_TILE; ++kk) {
+            InT v = (InT)0;
+            if (col0 + tid < N && kk < k_lim) v = B[(int64_t)(kt + kk) * ldb + col0 + tid];
+            smem_Bn[kk][tid] = v;
+        }
+    }
+}
+
+// smem_B[n][k] = smem_Bn[k][n], as 4x4 byte blocks of four 32-bit words.
+template <typename InT>
+__device__ __forceinline__ void transpose_int8_b_tile(
+    int tid,
+    const InT (&smem_Bn)[K_TILE][N_TILE],
+    InT (&smem_B)[N_TILE][K_TILE]
+) {
+    constexpr int K_BLOCKS = K_TILE / 4;
+    constexpr int N_BLOCKS = N_TILE / 4;
+    #pragma unroll
+    for (int b = tid; b < K_BLOCKS * N_BLOCKS; b += NUM_THREADS) {
+        const int k0 = (b / N_BLOCKS) * 4;
+        const int n0 = (b % N_BLOCKS) * 4;
+        uint32_t w[4];
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            w[i] = *reinterpret_cast<const uint32_t *>(&smem_Bn[k0 + i][n0]);
+        }
+        #pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const uint32_t t =
+                ((w[0] >> (8 * j)) & 0xffu) |
+                (((w[1] >> (8 * j)) & 0xffu) << 8) |
+                (((w[2] >> (8 * j)) & 0xffu) << 16) |
+                (((w[3] >> (8 * j)) & 0xffu) << 24);
+            *reinterpret_cast<uint32_t *>(&smem_B[n0 + j][k0]) = t;
+        }
+    }
+}
+
 // ============================================================================
 // Templated GEMM kernel.
 // ============================================================================
@@ -147,8 +245,9 @@ __global__ void gemm_int8_rrr_sm80_kernel(
     const int row0 = bm * M_TILE;
     const int col0 = bn * N_TILE;
 
-    __shared__ InT smem_A[M_TILE][K_TILE];
-    __shared__ InT smem_B[N_TILE][K_TILE];
+    __shared__ __align__(16) InT smem_A[2][M_TILE][K_TILE];
+    __shared__ __align__(16) InT smem_Bn[2][K_TILE][N_TILE];
+    __shared__ __align__(16) InT smem_B[N_TILE][K_TILE];
 
     int32_t acc[M_ITER][N_ITER][4];
     #pragma unroll
@@ -160,47 +259,23 @@ __global__ void gemm_int8_rrr_sm80_kernel(
         }
     }
 
+    load_int8_k_tile<InT>(tid, row0, col0, 0, M, N, K, A, lda, B, ldb,
+                          smem_A[0], smem_Bn[0]);
+    cp_async::commit();
+
+    int buf = 0;
     for (int kt = 0; kt < K; kt += K_TILE) {
-        // gmem → smem: A tile. Each thread loads one row.
-        {
-            const int row = tid;
-            if (row < M_TILE && (row0 + row) < M) {
-                const InT *src = &A[(int64_t)(row0 + row) * lda + kt];
-                const int k_lim = (K - kt) < K_TILE ? (K - kt) : K_TILE;
-                #pragma unroll
-                for (int kk = 0; kk < K_TILE; ++kk) {
-                    smem_A[row][kk] = (kk < k_lim) ? src[kk] : (InT)0;
-                }
-            } else if (row < M_TILE) {
-                #pragma unroll
-                for (int kk = 0; kk < K_TILE; ++kk) {
-                    smem_A[row][kk] = (InT)0;
-                }
-            }
-        }
-
-        // gmem → smem: B tile (transposed). Each thread covers one N-column.
-        {
-            const int col = tid;
-            if (col < N_TILE && (col0 + col) < N) {
-                const int k_lim = (K - kt) < K_TILE ? (K - kt) : K_TILE;
-                #pragma unroll
-                for (int kk = 0; kk < K_TILE; ++kk) {
-                    InT v = (InT)0;
-                    if (kk < k_lim) {
-                        v = B[(int64_t)(kt + kk) * ldb + (col0 + col)];
-                    }
-                    smem_B[col][kk] = v;
-                }
-            } else if (col < N_TILE) {
-                #pragma unroll
-                for (int kk = 0; kk < K_TILE; ++kk) {
-                    smem_B[col][kk] = (InT)0;
-                }
-            }
-        }
-
+        // Only the current tile's copies are outstanding here.
+        cp_async::wait_all();
         __syncthreads();
+        transpose_int8_b_tile<InT>(tid, smem_Bn[buf], smem_B);
+        __syncthreads();
+
+        if (kt + K_TILE < K) {
+            load_int8_k_tile<InT>(tid, row0, col0, kt + K_TILE, M, N, K, A, lda, B, ldb,
+                                  smem_A[buf ^ 1], smem_Bn[buf ^ 1]);
+            cp_async::commit();
+        }
 
         // ----------------------------------------------------------------
         // MMA pass. K_TILE == K_MMA, so one mma per (mi, ni) per K-tile.
@@ -213,13 +288,13 @@ __global__ void gemm_int8_rrr_sm80_kernel(
             const int ac = (lane % 4) * 4;
 
             const uint32_t a0 =
-                *reinterpret_cast<const uint32_t *>(&smem_A[frag_m0 + ar][ac]);
+                *reinterpret_cast<const uint32_t *>(&smem_A[buf][frag_m0 + ar][ac]);
             const uint32_t a1 =
-                *reinterpret_cast<const uint32_t *>(&smem_A[frag_m0 + ar + 8][ac]);
+                *reinterpret_cast<const uint32_t *>(&smem_A[buf][frag_m0 + ar + 8][ac]);
             const uint32_t a2 =
-                *reinterpret_cast<const uint32_t *>(&smem_A[frag_m0 + ar][ac + 16]);
+                *reinterpret_cast<const uint32_t *>(&smem_A[buf][frag_m0 + ar][ac + 16]);
             const uint32_t a3 =
-                *reinterpret_cast<const uint32_t *>(&smem_A[frag_m0 + ar + 8][ac + 16]);
+                *reinterpret_cast<const uint32_t *>(&smem_A[buf][frag_m0 + ar + 8][ac + 16]);
 
             #pragma unroll
             for (int ni = 0; ni < N_ITER; ++ni) {
@@ -241,6 +316,7 @@ __global__ void gemm_int8_rrr_sm80_kernel(
         }
 
         __syncthreads();
+        buf ^= 1;
     }
 
     // ----------------------------------------------------------------
