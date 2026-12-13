@@ -54,6 +54,14 @@
 //! `tcgen05.commit.cta_group::1.mbarrier::arrive::one`; `Tcgen05Mma` lowers to `tcgen05.mma.cta_group::1.kind::f16` for K-major unswizzled `Canonical` operands of `F16`/`Bf16`, an `F32` accumulator and `m = 128` (S12a-5; the rest is refused by name), and the forms ROADMAP S12 holds (a commit multicast with a `ctaMask`, an `mbarrier` arrive with a count or a
 //! mask, an `expect_tx` multicast) are not built.
 //!
+//! # `Wgmma` (ROADMAP S3; runtime unverified, ptxas for `sm_90a` only)
+//!
+//! `WgmmaFence`, `Wgmma`, `WgmmaCommit` and `WgmmaWait` lower to `wgmma.fence`, `wgmma.mma_async.m64nNk16`,
+//! `wgmma.commit_group` and `wgmma.wait_group` for `F16` / `Bf16` operands from `Shared` in an unswizzled `Canonical`
+//! layout (K-major or MN-major) and an `F32` accumulator. The 64-bit matrix descriptors are derived from the allocation's
+//! address and the layout's offsets (PTX ISA 9.5 9.7.17.5.1.2.2). `A` from registers, a swizzle, other types and
+//! `.satfinite` are refused by name. The source carries an `#error` guard for any target but `sm_90a`.
+//!
 //! # `Mma`
 //!
 //! A dense `mma.sync.aligned` atom with an `F32` accumulator lowers: `m16n8k16` and `m16n8k8` with `F16` or `Bf16`
@@ -360,6 +368,10 @@ struct Cx<'a> {
     async_used: bool,
     /// The kernel uses a `tcgen05` statement (needs sm_100a or newer; ROADMAP S12a).
     tcgen05_used: bool,
+    /// The kernel uses a `wgmma` statement (needs sm_90a; ROADMAP S3).
+    wgmma_used: bool,
+    /// The `D` fragments of the kernel's `Wgmma` statements: (allocation, elements).
+    wgmma_d: Vec<(u32, u64)>,
     /// The kernel uses an `mbarrier` statement (needs sm_80 or newer; ROADMAP S12a-2).
     mbar_used: bool,
     /// The kernel uses an `mma.sync` statement (needs sm_80 or newer).
@@ -1332,6 +1344,51 @@ impl Cx<'_> {
                     *b_ty, *negate_a, *negate_b,
                 )?;
             }
+            // ROADMAP S3: the `wgmma` statements, issued by a whole warpgroup (which the kernel arranges).
+            Stmt::WgmmaFence => {
+                self.wgmma_used = true;
+                self.line("asm volatile(\"wgmma.fence.sync.aligned;\" ::: \"memory\");");
+            }
+            Stmt::WgmmaCommit => {
+                self.wgmma_used = true;
+                self.line("asm volatile(\"wgmma.commit_group.sync.aligned;\" ::: \"memory\");");
+            }
+            Stmt::WgmmaWait { pending } => {
+                if *pending > 7 {
+                    return Err(refuse(format!(
+                        "kernel `{}`: `WgmmaWait` with {pending} pending groups: `wgmma.wait_group` takes 0 to 7",
+                        self.k.name
+                    )));
+                }
+                self.wgmma_used = true;
+                self.line(&format!(
+                    "asm volatile(\"wgmma.wait_group.sync.aligned {pending};\" ::: \"memory\");"
+                ));
+                // Replaced once every `Wgmma` has been seen (a loop's wait can come before its `Wgmma` in the text).
+                self.line(WGMMA_REGISTER_BARRIER);
+            }
+            Stmt::Wgmma {
+                n,
+                ab,
+                acc,
+                a,
+                b,
+                d,
+                scale_d,
+                a_layout,
+                b_layout,
+                a_regs,
+                b_ty,
+                satfinite,
+            } => {
+                if a_regs.is_some() || b_ty.is_some_and(|t| t != *ab) || *satfinite {
+                    return Err(refuse(format!(
+                        "kernel `{}`: `Wgmma` with `A` from registers, a `B` type that differs from `A` or `.satfinite` is not lowered by the CUDA backend yet",
+                        self.k.name
+                    )));
+                }
+                self.wgmma(*n, *ab, *acc, (a, *a_layout), (b, *b_layout), *d, scale_d)?;
+            }
             // `D = A.B + C` over `Private` fragments, one warp: the atoms of `mma_sync`.
             Stmt::Mma {
                 atom,
@@ -1653,6 +1710,128 @@ impl Cx<'_> {
         Ok(())
     }
 
+    /// `Wgmma` (ROADMAP S3): `m64nNk16`, `D = A.B (+ D)` with `D` the thread's `Private` fragment of `n / 2` floats.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one parameter per field of the `Wgmma` statement the arm destructures"
+    )]
+    fn wgmma(
+        &mut self,
+        n: u32,
+        ab: ElementKind,
+        acc: ElementKind,
+        a: (&Place, OperandLayout),
+        b: (&Place, OperandLayout),
+        d: u32,
+        scale_d: &ScalarExpr,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        let not_built = |what: String| {
+            refuse(format!(
+                "kernel `{name}`: `Wgmma` with {what} is not lowered by the CUDA backend yet (only unswizzled `Canonical` operands of `F16` or `Bf16` and an `F32` accumulator are built)"
+            ))
+        };
+        let ty = match ab {
+            ElementKind::F16 => "f16",
+            ElementKind::Bf16 => "bf16",
+            other => return Err(not_built(format!("input type {other:?}"))),
+        };
+        if acc != ElementKind::F32 {
+            return Err(not_built(format!("accumulator {acc:?}")));
+        }
+        if !(8..=256).contains(&n) || !n.is_multiple_of(8) {
+            return Err(refuse(format!(
+                "kernel `{name}`: `Wgmma` with n = {n}: a multiple of 8 from 8 to 256 is required"
+            )));
+        }
+        let regs = u64::from(n / 2);
+        match self.k.allocs.get(d as usize) {
+            Some(decl)
+                if matches!(decl.space, MemorySpace::Private)
+                    && decl.elem == ElementKind::F32
+                    && matches!(decl.extent, Extent::Static(e) if u64::from(e) >= regs) => {}
+            _ => {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `Wgmma` needs a `Private` `F32` allocation of at least {regs} elements for `D`"
+                )));
+            }
+        }
+        let operand = |this: &mut Self,
+                       (place, layout): (&Place, OperandLayout),
+                       which: &str|
+         -> Result<(String, u64, u32), LowerError> {
+            let OperandLayout::Canonical {
+                major,
+                swizzle: Swizzle::None,
+                lbo: Some(lbo),
+                sbo,
+            } = layout
+            else {
+                return Err(not_built(format!("the {which} layout {layout:?}")));
+            };
+            // 14-bit fields in units of 16 bytes.
+            if [lbo, sbo]
+                .iter()
+                .any(|v| !v.is_multiple_of(16) || (v >> 4) > 0x3FFF)
+            {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `Wgmma` {which} layout: lbo {lbo} and sbo {sbo} must be multiples of 16 bytes below 256 KiB"
+                )));
+            }
+            let Place::Alloc { alloc, .. } = place else {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `Wgmma` needs a `Shared` allocation place for {which}"
+                )));
+            };
+            let decl = &this.k.allocs[*alloc as usize];
+            if !matches!(decl.space, MemorySpace::Shared) || decl.elem != ab {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `Wgmma` {which} on `{}` ({:?} of {:?}): a `Shared` allocation of {ab:?} is required",
+                    decl.name, decl.space, decl.elem
+                )));
+            }
+            let lv = this.place(place)?;
+            // bits 0-13 the address >> 4, 16-29 LBO >> 4, 32-45 SBO >> 4; base offset 0 and no swizzle.
+            let hi = (u64::from(lbo >> 4) << 16) | (u64::from(sbo >> 4) << 32);
+            let trans = u32::from(matches!(major, Major::MN));
+            Ok((
+                format!("(unsigned int)__cvta_generic_to_shared(&{lv})"),
+                hi,
+                trans,
+            ))
+        };
+        let (a_addr, a_hi, a_trans) = operand(self, a, "`A`")?;
+        let (b_addr, b_hi, b_trans) = operand(self, b, "`B`")?;
+        let sc = self.ex(scale_d)?;
+        self.wgmma_used = true;
+        if !self.wgmma_d.contains(&(d, regs)) {
+            self.wgmma_d.push((d, regs));
+        }
+        let list = (0..regs)
+            .map(|i| format!("%{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let outs = (0..regs)
+            .map(|i| format!("\"+f\"(pv{d}[{i}])"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (ad, bd, s) = (regs, regs + 1, regs + 2);
+        self.line("{");
+        self.depth += 1;
+        self.line(&format!(
+            "unsigned long long _ad = ((unsigned long long)(({a_addr}) >> 4) & 0x3FFFull) | {a_hi}ull;"
+        ));
+        self.line(&format!(
+            "unsigned long long _bd = ((unsigned long long)(({b_addr}) >> 4) & 0x3FFFull) | {b_hi}ull;"
+        ));
+        self.line(&format!(
+            "asm volatile(\"{{ .reg .pred p; setp.ne.b32 p, %{s}, 0; wgmma.mma_async.sync.aligned.m64n{n}k16.f32.{ty}.{ty} {{{list}}}, %{ad}, %{bd}, p, 1, 1, {a_trans}, {b_trans}; }}\" : {outs} : \"l\"(_ad), \"l\"(_bd), \"r\"((unsigned int)({sc})) : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        Ok(())
+    }
+
     /// The shared-memory address of the `mbarrier` object at `bar`: a place of a `Shared` allocation of 64-bit elements.
     fn mbar_addr(&mut self, bar: &Place, what: &str) -> Result<String, LowerError> {
         let name = self.k.name.clone();
@@ -1704,6 +1883,9 @@ impl Cx<'_> {
         Ok(())
     }
 }
+
+/// Stands for the `D`-register barrier after a `WgmmaWait` until the kernel's `Wgmma` statements are all known.
+const WGMMA_REGISTER_BARRIER: &str = "// wgmma register barrier";
 
 /// The C type of an allocation's element: the typed table, plus `U64` (an `mbarrier` object is a 64-bit word, and the published
 /// `unpopped::fixtures` declare it `U64`; it is spelled only for allocations, never loaded or stored as a value).
@@ -2058,6 +2240,8 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         fresh: 0,
         async_used: false,
         tcgen05_used: false,
+        wgmma_used: false,
+        wgmma_d: Vec::new(),
         mbar_used: false,
         mma_used: false,
         flagged: false,
@@ -2097,6 +2281,18 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     cx.block(&k.body)?;
 
+    // After a wait the compiler must not have read a `D` register early: an empty `asm` on every fragment register pins them.
+    if cx.wgmma_used {
+        let barrier: String = cx
+            .wgmma_d
+            .iter()
+            .flat_map(|&(d, regs)| {
+                (0..regs).map(move |i| format!("asm volatile(\"\" : \"+f\"(pv{d}[{i}])); "))
+            })
+            .collect();
+        cx.out = cx.out.replace(WGMMA_REGISTER_BARRIER, barrier.trim_end());
+    }
+
     let (name, sname) = symbols(&ident(&k.name));
     let mut types = format!("struct {sname} {{\n");
     for f in &block.fields {
@@ -2113,6 +2309,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.tcgen05_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tcgen05 needs sm_100a or newer\"\n#endif\n");
+    }
+    if cx.wgmma_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ != 900\n#error \"wgmma needs sm_90a\"\n#endif\n");
     }
     if cx.mbar_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mbarrier needs sm_80 or newer\"\n#endif\n");
@@ -2151,6 +2350,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.tcgen05_used {
         iface = iface.with_requires("tcgen05 (sm_100a or newer)");
+    }
+    if cx.wgmma_used {
+        iface = iface.with_requires("wgmma (sm_90a only)");
     }
     if cx.mbar_used {
         iface = iface.with_requires("mbarrier (sm_80 or newer)");

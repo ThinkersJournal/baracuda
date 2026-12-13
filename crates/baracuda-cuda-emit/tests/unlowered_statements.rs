@@ -33,8 +33,6 @@ fn kernel_with_tmem(body: Vec<Stmt>) -> KernelFn {
 #[test]
 fn unlowered_statements_are_refused_by_the_emitter_and_named() {
     let cases = [
-        (Stmt::WgmmaCommit, "WgmmaCommit"),
-        (Stmt::WgmmaWait { pending: 0 }, "WgmmaWait"),
         (Stmt::GridDepWait, "GridDepWait"),
     ];
     let mut reached = Vec::new();
