@@ -118,6 +118,11 @@ Headers above that no kernel includes are compiled only by `python tools/check-h
 (sources in `crates/baracuda-kernels-sys/tests/helper_instantiation/`; needs nvcc, no GPU). Add a helper's
 instantiations there until a kernel includes it.
 
+`python tools/check-helper-instantiation.py --device` runs them on the GPU under the gpu-run lock
+(`tests/helper_device/helpers.cu`): row stager, coordinate unravel, block scans, tile load and store,
+the atomics over eight types and `hmath` over every 16-bit pattern, each compared with the host.
+Last run on sm_89 (RTX 4070 Laptop); the sm_90 / Hopper paths have not run.
+
 ## Planned helpers (parallel-buildable)
 
 All six are built. The per-helper session prompts that once lived under `docs/sessions/` are no longer in the tree.

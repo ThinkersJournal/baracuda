@@ -85,6 +85,11 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: python tools/check-helper-instantiation.py
+      # The same headers launched on the GPU (under the gpu-run lock) and compared with the host.
+      - name: run the unconsumed kernel helpers on the GPU
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python tools/check-helper-instantiation.py --device
       - name: cargo gpu-test (baracuda-kernels, device-tests)
         if: ${{ !cancelled() }}
         shell: bash
