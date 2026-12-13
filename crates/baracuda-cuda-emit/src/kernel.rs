@@ -47,7 +47,9 @@
 //!
 //! `CopyTensor` (the tile load) lowers to `cp.async.bulk.tensor.{1d..5d}.shared::cluster.global.mbarrier::complete_tx::bytes`,
 //! with the address of the host-built `CUtensorMap` in a global buffer; `MbarArrive` with a transaction count lowers to
-//! `mbarrier.arrive.expect_tx`. NVIDIA only (board 619 A). The im2col mode and cache policies are refused by name.
+//! `mbarrier.arrive.expect_tx`. NVIDIA only (board 619 A). `CopyTensorStore` lowers to the `.bulk_group` forms of
+//! `cp.async.bulk.tensor` and `cp.reduce.async.bulk.tensor`, with `BulkCommit` and `BulkWait` as `commit_group` and
+//! `wait_group`; a float `Min` or `Max` reduction is refused. The im2col mode and cache policies are refused by name.
 //!
 //! # Tensor memory (ROADMAP S12a-1; runtime unverified, ptxas for `sm_100a` only)
 //!
@@ -111,9 +113,9 @@ use unpopped::backend::{GeneratedKernel, LowerError, Spelling};
 use unpopped::exec::{ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use unpopped::kernel::{
-    BarrierKind, Block, BufferRole, CacheHint, CallArg, CollectiveKind, KernelFn, LaunchStream,
-    Major, Module, OperandLayout, ParamKind, Place, ShuffleMode, Stmt, Swizzle, VoteKind,
-    check_kernel, check_module,
+    AtomicOp, BarrierKind, Block, BufferRole, CacheHint, CallArg, CollectiveKind, KernelFn,
+    LaunchStream, Major, Module, OperandLayout, ParamKind, Place, ShuffleMode, Stmt, Swizzle,
+    VoteKind, check_kernel, check_module,
 };
 use unpopped::kernel_interface::{KernelInterface, LaunchBounds, ParamsBlock, ParamsBlockField};
 use unpopped::types::{Ty, infer_ty_in};
@@ -384,8 +386,8 @@ struct Cx<'a> {
     mma_used: bool,
     /// The kernel uses a tensor-map copy or an `mbarrier` arrive with a transaction count (needs sm_90 or newer; ROADMAP S4).
     bulk_used: bool,
-    /// The `Shared` allocations a tensor-map copy writes into: declared 128-byte aligned.
-    tile_dsts: Vec<u32>,
+    /// The `Shared` allocations a tensor-map copy reads or writes: declared 128-byte aligned.
+    tile_allocs: Vec<u32>,
     /// The kernel lowers a statement restricted to NVIDIA targets (board 434 C).
     flagged: bool,
     /// The kernels a `LaunchGrid` may start: empty outside [`lower_launch_module`].
@@ -1264,6 +1266,30 @@ impl Cx<'_> {
                 !im2col_offsets.is_empty(),
                 l2.is_some(),
             )?,
+            // ROADMAP S4: the tile store and the reducing store, which complete in this thread's bulk groups (NVIDIA only).
+            Stmt::CopyTensorStore {
+                dst,
+                map,
+                coords,
+                src,
+                reduce,
+                im2col,
+                l2,
+            } => {
+                self.copy_tensor_store(*dst, map, coords, src, *reduce, *im2col || l2.is_some())?
+            }
+            Stmt::BulkCommit => {
+                self.bulk_used = true;
+                self.flagged = true;
+                self.line("asm volatile(\"cp.async.bulk.commit_group;\" ::: \"memory\");");
+            }
+            Stmt::BulkWait { pending } => {
+                self.bulk_used = true;
+                self.flagged = true;
+                self.line(&format!(
+                    "asm volatile(\"cp.async.bulk.wait_group %0;\" :: \"n\"({pending}) : \"memory\");"
+                ));
+            }
             Stmt::MbarWait { bar, parity } => {
                 let addr = self.mbar_addr(bar, "MbarWait")?;
                 let q = self.ex(parity)?;
@@ -1897,13 +1923,7 @@ impl Cx<'_> {
         let map_lv = self.place(map)?;
         self.line("{");
         self.depth += 1;
-        for (d, c) in coords.iter().enumerate() {
-            let v = self.ex(c)?;
-            self.line(&format!("long long _c{d} = (long long)({v});"));
-            self.line(&format!(
-                "if (_c{d} < -2147483648ll || _c{d} > 2147483647ll) __trap();"
-            ));
-        }
+        self.tile_coords(coords)?;
         // Operands: %0 the destination, %1 the map, %2.. the coordinates, then the barrier.
         let list = (0..dims)
             .map(|d| format!("%{}", d + 2))
@@ -1916,10 +1936,102 @@ impl Cx<'_> {
         ));
         self.depth -= 1;
         self.line("}");
-        self.tile_dsts.push(*alloc);
+        self.tile_allocs.push(*alloc);
         self.mbar_used = true;
         self.bulk_used = true;
         self.flagged = true;
+        Ok(())
+    }
+
+    /// `cp.async.bulk.tensor` from `Shared` to global memory, or `cp.reduce.async.bulk.tensor` when the statement reduces, both
+    /// completing in the thread's open bulk group (PTX ISA 9.5 5.5.4; sm_90 or newer). A float `Min` or `Max` is refused: the IR's
+    /// rule propagates NaN and the hardware reduction is not shown to.
+    fn copy_tensor_store(
+        &mut self,
+        dst: u32,
+        map: &Place,
+        coords: &[ScalarExpr],
+        src: &Place,
+        reduce: Option<AtomicOp>,
+        unbuilt: bool,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        if unbuilt {
+            return Err(refuse(format!(
+                "kernel `{name}`: `CopyTensorStore` in the im2col mode or with an L2 eviction priority is not lowered by the CUDA backend yet"
+            )));
+        }
+        let (Place::Alloc { alloc, .. }, Place::Logical { .. }) = (src, map) else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `CopyTensorStore` needs a `Shared` allocation source and a tensor map in a global buffer"
+            )));
+        };
+        let dims = coords.len();
+        if !(1..=5).contains(&dims) {
+            return Err(refuse(format!(
+                "kernel `{name}`: `CopyTensorStore` with {dims} coordinates (1 to 5)"
+            )));
+        }
+        let float = !matches!(
+            &self.k.params[dst as usize].kind,
+            ParamKind::Buffer { elem, .. } if matches!(
+                elem,
+                ElementKind::I32 | ElementKind::U32 | ElementKind::I64 | ElementKind::U64
+            )
+        );
+        let op = match reduce {
+            None => None,
+            Some(AtomicOp::Add) => Some("add"),
+            Some(AtomicOp::Min) if !float => Some("min"),
+            Some(AtomicOp::Max) if !float => Some("max"),
+            Some(AtomicOp::And) => Some("and"),
+            Some(AtomicOp::Or) => Some("or"),
+            Some(AtomicOp::Xor) => Some("xor"),
+            Some(AtomicOp::Inc) => Some("inc"),
+            Some(AtomicOp::Dec) => Some("dec"),
+            Some(other) => {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `CopyTensorStore` reducing with {other:?} on this element type is not lowered by the CUDA backend yet"
+                )));
+            }
+        };
+        let lv = self.place(src)?;
+        let src_addr = format!("(unsigned int)__cvta_generic_to_shared(&{lv})");
+        let map_lv = self.place(map)?;
+        self.line("{");
+        self.depth += 1;
+        self.tile_coords(coords)?;
+        // Operands: %0 the map, %1.. the coordinates, then the source.
+        let list = (0..dims)
+            .map(|d| format!("%{}", d + 1))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let src_op = dims + 1;
+        let inputs: String = (0..dims).map(|d| format!("\"r\"((int)_c{d}), ")).collect();
+        let (head, red) = match op {
+            None => ("cp.async.bulk.tensor", String::new()),
+            Some(op) => ("cp.reduce.async.bulk.tensor", format!(".{op}")),
+        };
+        self.line(&format!(
+            "asm volatile(\"{head}.{dims}d.global.shared::cta{red}.bulk_group [%0, {{{list}}}], [%{src_op}];\" :: \"l\"(&{map_lv}), {inputs}\"r\"({src_addr}) : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        self.tile_allocs.push(*alloc);
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    /// The tile coordinates of a tensor-map copy as `_c<d>`, each trapping outside the 32-bit signed range the instruction takes.
+    fn tile_coords(&mut self, coords: &[ScalarExpr]) -> Result<(), LowerError> {
+        for (d, c) in coords.iter().enumerate() {
+            let v = self.ex(c)?;
+            self.line(&format!("long long _c{d} = (long long)({v});"));
+            self.line(&format!(
+                "if (_c{d} < -2147483648ll || _c{d} > 2147483647ll) __trap();"
+            ));
+        }
         Ok(())
     }
 
@@ -2338,7 +2450,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         mbar_used: false,
         mma_used: false,
         bulk_used: false,
-        tile_dsts: Vec::new(),
+        tile_allocs: Vec::new(),
         flagged: false,
         children,
         launch_used: false,
@@ -2388,8 +2500,8 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         cx.out = cx.out.replace(WGMMA_REGISTER_BARRIER, barrier.trim_end());
     }
 
-    // A tensor-map copy's destination is declared 128-byte aligned (a half tile already is).
-    for &d in &cx.tile_dsts {
+    // A tensor-map copy's shared tile is declared 128-byte aligned (a half tile already is).
+    for &d in &cx.tile_allocs {
         let decl = &k.allocs[d as usize];
         if let Some(t) = alloc_ctype(decl.elem) {
             cx.out = cx.out.replace(
