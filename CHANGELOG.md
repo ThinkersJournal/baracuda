@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.275 - 2026-12-13
+
+`baracuda-kernels`: `HyperConnectionPlan` returned wrong output, and wrong `x_expanded` and `h_res` gradients, with no error, for `n_streams` from 17 to 31 (all element types). Recompute any results obtained at those sizes. The fix is in the vendored mHC kernels (`vendor/mhc/VENDOR.md`). Forward and backward are verified against an `f64` reference and central differences at `n` = 1, 2, 3, 8, 16, 17 and 31 on sm_89 (RTX 4070 Laptop, driver 621.47) (ROADMAP SA-31).
+
 ## 0.1.0-alpha.274 - 2026-12-13
 
 The int8 RRR GEMM kernels (`s8` and `u8`, with and without bias) load their K-tiles with `cp.async` and fetch the next
