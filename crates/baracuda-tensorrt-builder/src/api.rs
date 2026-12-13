@@ -173,6 +173,22 @@ trt_enum! {
 }
 
 trt_enum! {
+    /// `nvinfer1::SampleMode`: what grid sampling does outside the input.
+    SampleMode {
+        /// Fail on an out-of-bounds coordinate.
+        StrictBounds = 0,
+        /// Wrap around.
+        Wrap = 1,
+        /// Clamp to the edge.
+        Clamp = 2,
+        /// Read zero.
+        Fill = 3,
+        /// Reflect.
+        Reflect = 4,
+    }
+}
+
+trt_enum! {
     /// `nvinfer1::MatrixOperation`.
     MatrixOp {
         /// Use the operand as given.
@@ -804,6 +820,83 @@ impl Network<'_> {
             )
         };
         self.layer(raw, "addNormalization")
+    }
+
+    /// One-hot encode the `Int32` or `Int64` `indices` along a new dimension of
+    /// size `depth` inserted at `axis`. `values` is a two-element tensor,
+    /// `[off, on]`, and sets the output type.
+    pub fn add_one_hot<'a>(
+        &'a self,
+        indices: &Tensor<'a>,
+        values: &Tensor<'a>,
+        depth: i32,
+        axis: i32,
+    ) -> Result<Layer<'a>> {
+        // TensorRT takes the depth as a constant scalar shape tensor.
+        let depth = self
+            .add_constant_i32(&Dims::new(&[]), &[depth])?
+            .output(0)?;
+        // SAFETY: `self.raw` and the three tensor handles are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddOneHot(
+                self.raw,
+                self.own(indices)?,
+                self.own(values)?,
+                self.own(&depth)?,
+                axis,
+            )
+        };
+        self.layer(raw, "addOneHot")
+    }
+
+    /// Reverse the first `lengths[b]` elements of batch entry `b` along
+    /// `sequence_axis`; the rest stay in place. `lengths` is a 1-D `Int32` or
+    /// `Int64` tensor with one entry per element of `batch_axis`. The two axes
+    /// differ.
+    pub fn add_reverse_sequence<'a>(
+        &'a self,
+        input: &Tensor<'a>,
+        lengths: &Tensor<'a>,
+        batch_axis: i32,
+        sequence_axis: i32,
+    ) -> Result<Layer<'a>> {
+        // SAFETY: `self.raw` and both tensor handles are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddReverseSequence(
+                self.raw,
+                self.own(input)?,
+                self.own(lengths)?,
+                batch_axis,
+                sequence_axis,
+            )
+        };
+        self.layer(raw, "addReverseSequence")
+    }
+
+    /// ONNX `GridSample`: read `input` (`NCHW`) at the positions in `grid`
+    /// (`N`, height, width, 2), whose last axis holds `x` then `y`, each in
+    /// `[-1, 1]`. `align_corners` puts -1 and 1 on the centers of the corner
+    /// pixels rather than on the image edges.
+    pub fn add_grid_sample<'a>(
+        &'a self,
+        input: &Tensor<'a>,
+        grid: &Tensor<'a>,
+        interpolation: InterpolationMode,
+        align_corners: bool,
+        outside: SampleMode,
+    ) -> Result<Layer<'a>> {
+        // SAFETY: `self.raw` and both tensor handles are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddGridSample(
+                self.raw,
+                self.own(input)?,
+                self.own(grid)?,
+                interpolation as i32,
+                align_corners,
+                outside as i32,
+            )
+        };
+        self.layer(raw, "addGridSample")
     }
 
     /// Softmax over the axes whose bits are set in `axes`.

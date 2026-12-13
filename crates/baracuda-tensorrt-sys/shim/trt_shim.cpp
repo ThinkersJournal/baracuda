@@ -393,6 +393,35 @@ void* trtNetworkAddNormalization(void* network, void* in, void* scale, void* bia
     return Out(layer);
 }
 
+void* trtNetworkAddOneHot(void* network, void* indices, void* values, void* depth,
+                          std::int32_t axis) noexcept {
+    return Out(asNetwork(network)->addOneHot(*asTensor(indices), *asTensor(values),
+                                             *asTensor(depth), axis));
+}
+
+void* trtNetworkAddReverseSequence(void* network, void* in, void* lens, std::int32_t batchAxis,
+                                   std::int32_t sequenceAxis) noexcept {
+    auto* layer = asNetwork(network)->addReverseSequence(*asTensor(in), *asTensor(lens));
+    if (layer != nullptr) {
+        layer->setBatchAxis(batchAxis);
+        layer->setSequenceAxis(sequenceAxis);
+    }
+    return Out(layer);
+}
+
+void* trtNetworkAddGridSample(void* network, void* in, void* grid, std::int32_t interpolation,
+                              bool alignCorners, std::int32_t sampleMode) noexcept {
+    auto* layer = asNetwork(network)->addGridSample(*asTensor(in), *asTensor(grid));
+    if (layer != nullptr) {
+        layer->setInterpolationMode(static_cast<InterpolationMode>(interpolation));
+        layer->setAlignCorners(alignCorners);
+        if (!layer->setSampleMode(static_cast<SampleMode>(sampleMode))) {
+            return nullptr;
+        }
+    }
+    return Out(layer);
+}
+
 void* trtNetworkAddResize(void* network, void* in) noexcept {
     return Out(asNetwork(network)->addResize(*asTensor(in)));
 }

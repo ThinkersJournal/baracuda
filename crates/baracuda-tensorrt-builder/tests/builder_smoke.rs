@@ -16,7 +16,8 @@ use baracuda_driver::{Context, Device, DeviceBuffer, Stream, require_optional};
 use baracuda_tensorrt::{DataType, Dims, Logger, Runtime, Severity};
 use baracuda_tensorrt_builder::{
     Activation, Builder, BuilderConfig, BuilderFlag, ElementWiseOp, InterpolationMode, MatrixOp,
-    MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, ScatterMode, TopKOp, UnaryOp,
+    MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, SampleMode, ScatterMode, TopKOp,
+    UnaryOp,
 };
 
 fn logger() -> Option<Arc<Logger>> {
@@ -677,6 +678,70 @@ fn normalization_over_last_axis_matches_cpu() {
         })
         .collect();
     assert_close(&got, &want, 1e-4);
+}
+
+#[test]
+fn one_hot_places_on_and_off_values() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let values = [-1.0f32, 5.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tv = net.add_input("values", DataType::Float, &Dims::new(&[2]))?;
+            let indices = net.add_constant_i32(&Dims::new(&[2]), &[2, 0])?.output(0)?;
+            let out = net.add_one_hot(&indices, &tv, 3, 1)?.output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("values", &values)],
+        "out",
+        6,
+    );
+    assert_close(&got, &[-1.0, -1.0, 5.0, 5.0, -1.0, -1.0], 1e-6);
+}
+
+#[test]
+fn reverse_sequence_reverses_each_prefix() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 4]))?;
+            let lengths = net.add_constant_i32(&Dims::new(&[2]), &[3, 2])?.output(0)?;
+            let out = net.add_reverse_sequence(&tx, &lengths, 0, 1)?.output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        8,
+    );
+    assert_close(&got, &[3.0, 2.0, 1.0, 4.0, 6.0, 5.0, 7.0, 8.0], 1e-6);
+}
+
+#[test]
+fn grid_sample_reads_corners_and_fills_outside() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let x = [1.0f32, 2.0, 3.0, 4.0];
+    // (x, y): bottom-right corner, top-right corner, the center, outside.
+    let grid = [1.0f32, 1.0, 1.0, -1.0, 0.0, 0.0, 3.0, 3.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[1, 1, 2, 2]))?;
+            let tg = net.add_input("grid", DataType::Float, &Dims::new(&[1, 1, 4, 2]))?;
+            let out = net
+                .add_grid_sample(&tx, &tg, InterpolationMode::Linear, true, SampleMode::Fill)?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x), ("grid", &grid)],
+        "out",
+        4,
+    );
+    assert_close(&got, &[4.0, 2.0, 2.5, 0.0], 1e-4);
 }
 
 #[test]

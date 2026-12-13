@@ -947,6 +947,28 @@ pub mod builder {
             axes: u32,
             epsilon: f32,
         ) -> trtILayer_t;
+        pub fn trtNetworkAddOneHot(
+            network: trtINetworkDefinition_t,
+            indices: trtITensor_t,
+            values: trtITensor_t,
+            depth: trtITensor_t,
+            axis: i32,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddReverseSequence(
+            network: trtINetworkDefinition_t,
+            input: trtITensor_t,
+            lengths: trtITensor_t,
+            batch_axis: i32,
+            sequence_axis: i32,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddGridSample(
+            network: trtINetworkDefinition_t,
+            input: trtITensor_t,
+            grid: trtITensor_t,
+            interpolation: i32,
+            align_corners: bool,
+            sample_mode: i32,
+        ) -> trtILayer_t;
         pub fn trtNetworkAddResize(
             network: trtINetworkDefinition_t,
             input: trtITensor_t,
