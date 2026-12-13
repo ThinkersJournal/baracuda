@@ -1,0 +1,239 @@
+{
+  "schema_version": 1,
+  "machine_state": {
+    "machine_id": "dev-laptop-4070",
+    "device_name": "NVIDIA GeForce RTX 4070 Laptop GPU",
+    "device_capability": [
+      8,
+      9
+    ],
+    "driver_version": "621.47",
+    "cuda_toolkit_version": "CUDA 13.5",
+    "sm_clock_mhz": 210,
+    "mem_clock_mhz": 405,
+    "power_limit_w": null,
+    "temperature_c": null,
+    "other_gpu_process_count": 17,
+    "power_plan": "Balanced",
+    "captured_unix_s": 1797120236
+  },
+  "note": "quiet window: no compiler running and all build slots held; G-Helper Turbo mode, Windows Balanced power plan, on AC; desktop apps left open; source 521d8a963",
+  "entries": [
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f32",
+        "shape_class": "R512_H1024",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 16547.84,
+        "max_ns": 30087.68,
+        "mean_ns": 20901.126336633664,
+        "median_ns": 21032.96,
+        "p99_ns": 27059.84,
+        "stddev_ns": 2459.6862704091054,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f16",
+        "shape_class": "R512_H1024",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 15810.56,
+        "max_ns": 31211.52,
+        "mean_ns": 20979.18099009901,
+        "median_ns": 21177.6,
+        "p99_ns": 24985.6,
+        "stddev_ns": 2413.0666053600685,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f32",
+        "shape_class": "R512_H4096",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 29158.4,
+        "max_ns": 43432.96,
+        "mean_ns": 31099.50099009901,
+        "median_ns": 30842.88,
+        "p99_ns": 40591.35999999999,
+        "stddev_ns": 1885.7132780769855,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f16",
+        "shape_class": "R512_H4096",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 26112.0,
+        "max_ns": 38195.2,
+        "mean_ns": 31166.118019801983,
+        "median_ns": 31088.64,
+        "p99_ns": 37043.84,
+        "stddev_ns": 2601.0873560802283,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f32",
+        "shape_class": "R2048_H1024",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 27279.36,
+        "max_ns": 42823.68,
+        "mean_ns": 33276.128316831666,
+        "median_ns": 33361.92,
+        "p99_ns": 41390.079999999994,
+        "stddev_ns": 2594.6865410456235,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f16",
+        "shape_class": "R2048_H1024",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 31129.6,
+        "max_ns": 40488.95999999999,
+        "mean_ns": 34078.48554455447,
+        "median_ns": 33484.8,
+        "p99_ns": 39239.68,
+        "stddev_ns": 1837.0775847883049,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f32",
+        "shape_class": "R2048_H4096",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 292349.44,
+        "max_ns": 481320.96,
+        "mean_ns": 366277.5055445544,
+        "median_ns": 336424.94,
+        "p99_ns": 479496.3,
+        "stddev_ns": 49712.329369609426,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f16",
+        "shape_class": "R2048_H4096",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 87531.52,
+        "max_ns": 169594.24,
+        "mean_ns": 140012.06495049506,
+        "median_ns": 140124.16,
+        "p99_ns": 166707.2,
+        "stddev_ns": 13887.869152975398,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f32",
+        "shape_class": "R4096_H1024",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 48779.52,
+        "max_ns": 115978.24,
+        "mean_ns": 87735.56594059404,
+        "median_ns": 90685.44,
+        "p99_ns": 111061.76,
+        "stddev_ns": 13457.426767863175,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f16",
+        "shape_class": "R4096_H1024",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 60702.72,
+        "max_ns": 101516.16,
+        "mean_ns": 64912.20277227723,
+        "median_ns": 61685.76,
+        "p99_ns": 101355.52,
+        "stddev_ns": 8283.62393298208,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f32",
+        "shape_class": "R4096_H4096",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 597317.12,
+        "max_ns": 996331.48,
+        "mean_ns": 713452.9926732675,
+        "median_ns": 675840.0,
+        "p99_ns": 988649.6,
+        "stddev_ns": 92483.93805102319,
+        "sample_count": 101
+      }
+    },
+    {
+      "key": {
+        "kernel": "rmsnorm",
+        "dtype": "f16",
+        "shape_class": "R4096_H4096",
+        "target_arch": "cuda:sm89",
+        "machine_id": "dev-laptop-4070"
+      },
+      "stats": {
+        "min_ns": 336486.4,
+        "max_ns": 419450.88,
+        "mean_ns": 396674.8063366337,
+        "median_ns": 396718.06,
+        "p99_ns": 419164.16,
+        "stddev_ns": 12823.624191889101,
+        "sample_count": 101
+      }
+    }
+  ]
+}
