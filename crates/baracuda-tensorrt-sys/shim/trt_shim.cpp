@@ -366,6 +366,33 @@ void* trtNetworkAddTopK(void* network, void* in, std::int32_t op, std::int32_t k
 #endif
 }
 
+void* trtNetworkAddCumulative(void* network, void* in, void* axis, std::int32_t op, bool exclusive,
+                              bool reverse) noexcept {
+    return Out(asNetwork(network)->addCumulative(
+        *asTensor(in), *asTensor(axis), static_cast<CumulativeOperation>(op), exclusive, reverse));
+}
+
+void* trtNetworkAddScatter(void* network, void* data, void* indices, void* updates,
+                           std::int32_t mode) noexcept {
+    return Out(asNetwork(network)->addScatter(*asTensor(data), *asTensor(indices),
+                                              *asTensor(updates), static_cast<ScatterMode>(mode)));
+}
+
+void* trtNetworkAddNormalization(void* network, void* in, void* scale, void* bias,
+                                 std::uint32_t axes, float epsilon) noexcept {
+#if NV_TENSORRT_VERSION >= 101500
+    auto* layer = asNetwork(network)->addNormalizationV2(*asTensor(in), *asTensor(scale),
+                                                         *asTensor(bias), axes);
+#else
+    auto* layer = asNetwork(network)->addNormalization(*asTensor(in), *asTensor(scale),
+                                                       *asTensor(bias), axes);
+#endif
+    if (layer != nullptr) {
+        layer->setEpsilon(epsilon);
+    }
+    return Out(layer);
+}
+
 void* trtNetworkAddResize(void* network, void* in) noexcept {
     return Out(asNetwork(network)->addResize(*asTensor(in)));
 }

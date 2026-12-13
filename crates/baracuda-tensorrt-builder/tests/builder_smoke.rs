@@ -16,7 +16,7 @@ use baracuda_driver::{Context, Device, DeviceBuffer, Stream, require_optional};
 use baracuda_tensorrt::{DataType, Dims, Logger, Runtime, Severity};
 use baracuda_tensorrt_builder::{
     Activation, Builder, BuilderConfig, BuilderFlag, ElementWiseOp, InterpolationMode, MatrixOp,
-    MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, TopKOp, UnaryOp,
+    MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, ScatterMode, TopKOp, UnaryOp,
 };
 
 fn logger() -> Option<Arc<Logger>> {
@@ -534,6 +534,91 @@ fn top_k_values_and_positions_match_cpu() {
     assert_close(&run(TopKOp::Max, 1), &[1.0, 3.0, 0.0, 2.0], 1e-6);
     assert_close(&run(TopKOp::Min, 0), &[1.0, 3.0, 2.0, 4.0], 1e-6);
     assert_close(&run(TopKOp::Min, 1), &[2.0, 0.0, 1.0, 3.0], 1e-6);
+}
+
+#[test]
+fn cumulative_sum_matches_cpu() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let run = |exclusive, reverse| {
+        build_and_run(
+            Arc::clone(&logger),
+            |net| {
+                let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+                let out = net
+                    .add_cumulative_sum(&tx, -1, exclusive, reverse)?
+                    .output(0)?;
+                out.set_name("out")?;
+                net.mark_output(&out)
+            },
+            &[("x", &x)],
+            "out",
+            6,
+        )
+    };
+    assert_close(&run(false, false), &[1.0, 3.0, 6.0, 4.0, 9.0, 15.0], 1e-6);
+    assert_close(&run(true, false), &[0.0, 1.0, 3.0, 0.0, 4.0, 9.0], 1e-6);
+    assert_close(&run(false, true), &[6.0, 5.0, 3.0, 15.0, 11.0, 6.0], 1e-6);
+}
+
+#[test]
+fn scatter_nd_writes_listed_positions() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let data = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let updates = [20.0f32, 50.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let td = net.add_input("data", DataType::Float, &Dims::new(&[6]))?;
+            let tu = net.add_input("updates", DataType::Float, &Dims::new(&[2]))?;
+            let indices = net
+                .add_constant_i32(&Dims::new(&[2, 1]), &[1, 4])?
+                .output(0)?;
+            let out = net
+                .add_scatter(&td, &indices, &tu, ScatterMode::Nd)?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("data", &data), ("updates", &updates)],
+        "out",
+        6,
+    );
+    assert_close(&got, &[1.0, 20.0, 3.0, 4.0, 50.0, 6.0], 1e-6);
+}
+
+#[test]
+fn normalization_over_last_axis_matches_cpu() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 10.0, 10.0, 14.0, 14.0];
+    let epsilon = 1e-5f32;
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 4]))?;
+            let one = Dims::new(&[1, 1]);
+            let scale = net.add_constant_f32(&one, &[2.0])?.output(0)?;
+            let bias = net.add_constant_f32(&one, &[0.5])?.output(0)?;
+            let out = net
+                .add_normalization(&tx, &scale, &bias, 1 << 1, epsilon)?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        8,
+    );
+    let want: Vec<f32> = x
+        .chunks(4)
+        .flat_map(|row| {
+            let mean = row.iter().sum::<f32>() / 4.0;
+            let var = row.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / 4.0;
+            row.iter()
+                .map(move |v| (v - mean) / (var + epsilon).sqrt() * 2.0 + 0.5)
+        })
+        .collect();
+    assert_close(&got, &want, 1e-4);
 }
 
 #[test]

@@ -163,6 +163,16 @@ trt_enum! {
 }
 
 trt_enum! {
+    /// `nvinfer1::ScatterMode`.
+    ScatterMode {
+        /// ONNX `ScatterElements`, along axis 0.
+        Element = 0,
+        /// ONNX `ScatterND`.
+        Nd = 1,
+    }
+}
+
+trt_enum! {
     /// `nvinfer1::MatrixOperation`.
     MatrixOp {
         /// Use the operand as given.
@@ -678,6 +688,61 @@ impl Network<'_> {
         // SAFETY: `self.raw` and `input.raw` are live handles of this network.
         let raw = unsafe { ffi::trtNetworkAddTopK(self.raw, input.raw, op as i32, k, axes) };
         self.layer(raw, "addTopK")
+    }
+
+    /// Running sum of `input` along `axis`, which may be negative to count from
+    /// the back. `exclusive` leaves each element out of its own sum; `reverse`
+    /// sums from the end.
+    pub fn add_cumulative_sum<'a>(
+        &'a self,
+        input: &Tensor<'a>,
+        axis: i32,
+        exclusive: bool,
+        reverse: bool,
+    ) -> Result<Layer<'a>> {
+        // TensorRT takes the axis as a constant scalar tensor.
+        let axis = self.add_constant_i32(&Dims::new(&[]), &[axis])?.output(0)?;
+        // `nvinfer1::CumulativeOperation::kSUM`, its only operation.
+        let sum = 0;
+        // SAFETY: `self.raw`, `input.raw` and `axis.raw` are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddCumulative(self.raw, input.raw, axis.raw, sum, exclusive, reverse)
+        };
+        self.layer(raw, "addCumulative")
+    }
+
+    /// `data` with `updates` written at the `Int32` positions in `indices`;
+    /// `updates` has the type of `data`.
+    pub fn add_scatter<'a>(
+        &'a self,
+        data: &Tensor<'a>,
+        indices: &Tensor<'a>,
+        updates: &Tensor<'a>,
+        mode: ScatterMode,
+    ) -> Result<Layer<'a>> {
+        // SAFETY: `self.raw` and the three tensor handles are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddScatter(self.raw, data.raw, indices.raw, updates.raw, mode as i32)
+        };
+        self.layer(raw, "addScatter")
+    }
+
+    /// `(x - mean) / sqrt(variance + epsilon) * scale + bias`, with mean and
+    /// variance taken over the axes whose bits are set in `axes`. `scale` and
+    /// `bias` have the rank of `input` and broadcast to it.
+    pub fn add_normalization<'a>(
+        &'a self,
+        input: &Tensor<'a>,
+        scale: &Tensor<'a>,
+        bias: &Tensor<'a>,
+        axes: u32,
+        epsilon: f32,
+    ) -> Result<Layer<'a>> {
+        // SAFETY: `self.raw` and the three tensor handles are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddNormalization(self.raw, input.raw, scale.raw, bias.raw, axes, epsilon)
+        };
+        self.layer(raw, "addNormalization")
     }
 
     /// Softmax over the axes whose bits are set in `axes`.
