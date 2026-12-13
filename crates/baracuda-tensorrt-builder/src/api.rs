@@ -297,6 +297,7 @@ impl Builder {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
         let raw = unsafe { ffi::trtBuilderCreateNetwork(self.raw, flags.0) };
         Ok(Network {
+            builder: self.raw,
             raw: non_null(raw, "createNetworkV2")?,
             weights: RefCell::new(Vec::new()),
             _builder: PhantomData,
@@ -308,6 +309,7 @@ impl Builder {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
         let raw = unsafe { ffi::trtBuilderCreateConfig(self.raw) };
         Ok(BuilderConfig {
+            builder: self.raw,
             raw: non_null(raw, "createBuilderConfig")?,
             _builder: PhantomData,
         })
@@ -321,6 +323,7 @@ impl Builder {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
         let raw = unsafe { ffi::trtBuilderCreateOptimizationProfile(self.raw) };
         Ok(OptimizationProfile {
+            builder: self.raw,
             raw: non_null(raw, "createOptimizationProfile")?,
             _builder: PhantomData,
         })
@@ -335,6 +338,11 @@ impl Builder {
         network: &Network<'_>,
         config: &BuilderConfig<'_>,
     ) -> Result<HostMemory> {
+        if network.builder != self.raw || config.builder != self.raw {
+            return Err(Error::Call {
+                op: "buildSerializedNetwork: the network or config belongs to another builder",
+            });
+        }
         // SAFETY: `self.raw`, `network.raw` and `config.raw` are live handles (the network and config
         // borrow this builder); TensorRT reads them for the call and returns a new `IHostMemory*` or null.
         let raw = unsafe { ffi::trtBuilderBuildSerialized(self.raw, network.raw, config.raw) };
@@ -359,6 +367,8 @@ impl Drop for Builder {
 /// An `IBuilderConfig`.
 #[derive(Debug)]
 pub struct BuilderConfig<'b> {
+    /// The `IBuilder*` that created this, to reject mixing builders.
+    builder: sys::trtIBuilder_t,
     raw: sys::trtIBuilderConfig_t,
     _builder: PhantomData<&'b Builder>,
 }
@@ -404,6 +414,11 @@ impl BuilderConfig<'_> {
     /// [`Error::Call`] when the profile is not valid (min <= opt <= max for
     /// every dynamic input); the logger receives the reason.
     pub fn add_optimization_profile(&self, profile: &OptimizationProfile<'_>) -> Result<i32> {
+        if profile.builder != self.builder {
+            return Err(Error::Call {
+                op: "addOptimizationProfile: the profile belongs to another builder",
+            });
+        }
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
         let index = unsafe { ffi::trtConfigAddOptimizationProfile(self.raw, profile.raw) };
         if index < 0 {
@@ -437,6 +452,8 @@ impl Drop for BuilderConfig<'_> {
 /// Owned by the [`Builder`] that created it.
 #[derive(Debug)]
 pub struct OptimizationProfile<'b> {
+    /// The `IBuilder*` that created this, to reject mixing builders.
+    builder: sys::trtIBuilder_t,
     raw: sys::trtIOptimizationProfile_t,
     _builder: PhantomData<&'b Builder>,
 }
@@ -493,6 +510,8 @@ impl OptimizationProfile<'_> {
 /// the bytes at build time.
 #[derive(Debug)]
 pub struct Network<'b> {
+    /// The `IBuilder*` that created this, to reject mixing builders.
+    builder: sys::trtIBuilder_t,
     raw: sys::trtINetworkDefinition_t,
     weights: RefCell<Vec<Box<[u8]>>>,
     _builder: PhantomData<&'b Builder>,
@@ -502,6 +521,7 @@ impl Network<'_> {
     fn tensor<'a>(&'a self, raw: sys::trtITensor_t, op: &'static str) -> Result<Tensor<'a>> {
         Ok(Tensor {
             raw: non_null(raw, op)?,
+            network: self.raw,
             _net: PhantomData,
         })
     }
@@ -509,8 +529,21 @@ impl Network<'_> {
     fn layer<'a>(&'a self, raw: sys::trtILayer_t, op: &'static str) -> Result<Layer<'a>> {
         Ok(Layer {
             raw: non_null(raw, op)?,
+            network: self.raw,
             _net: PhantomData,
         })
+    }
+
+    /// The raw handle of `tensor`, if it belongs to this network. The lifetimes do
+    /// not tell two live networks apart, and TensorRT does not check.
+    fn own(&self, tensor: &Tensor<'_>) -> Result<sys::trtITensor_t> {
+        if tensor.network == self.raw {
+            Ok(tensor.raw)
+        } else {
+            Err(Error::Call {
+                op: "a tensor belongs to another network",
+            })
+        }
     }
 
     /// Add a network input.
@@ -525,7 +558,7 @@ impl Network<'_> {
     /// Mark `tensor` as a network output.
     pub fn mark_output<'a>(&'a self, tensor: &Tensor<'a>) -> Result<()> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
-        unsafe { ffi::trtNetworkMarkOutput(self.raw, tensor.raw) };
+        unsafe { ffi::trtNetworkMarkOutput(self.raw, self.own(tensor)?) };
         Ok(())
     }
 
@@ -569,7 +602,9 @@ impl Network<'_> {
         op: ElementWiseOp,
     ) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
-        let raw = unsafe { ffi::trtNetworkAddElementWise(self.raw, a.raw, b.raw, op as i32) };
+        let raw = unsafe {
+            ffi::trtNetworkAddElementWise(self.raw, self.own(a)?, self.own(b)?, op as i32)
+        };
         self.layer(raw, "addElementWise")
     }
 
@@ -582,7 +617,7 @@ impl Network<'_> {
         beta: Option<f32>,
     ) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
-        let raw = unsafe { ffi::trtNetworkAddActivation(self.raw, input.raw, kind as i32) };
+        let raw = unsafe { ffi::trtNetworkAddActivation(self.raw, self.own(input)?, kind as i32) };
         let layer = self.layer(raw, "addActivation")?;
         if let Some(alpha) = alpha {
             // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
@@ -598,7 +633,7 @@ impl Network<'_> {
     /// A unary elementwise op.
     pub fn add_unary<'a>(&'a self, input: &Tensor<'a>, op: UnaryOp) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
-        let raw = unsafe { ffi::trtNetworkAddUnary(self.raw, input.raw, op as i32) };
+        let raw = unsafe { ffi::trtNetworkAddUnary(self.raw, self.own(input)?, op as i32) };
         self.layer(raw, "addUnary")
     }
 
@@ -612,7 +647,13 @@ impl Network<'_> {
     ) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
         let raw = unsafe {
-            ffi::trtNetworkAddMatrixMultiply(self.raw, a.raw, op_a as i32, b.raw, op_b as i32)
+            ffi::trtNetworkAddMatrixMultiply(
+                self.raw,
+                self.own(a)?,
+                op_a as i32,
+                self.own(b)?,
+                op_b as i32,
+            )
         };
         self.layer(raw, "addMatrixMultiply")
     }
@@ -656,7 +697,7 @@ impl Network<'_> {
     /// transpose setters.
     pub fn add_shuffle<'a>(&'a self, input: &Tensor<'a>) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
-        let raw = unsafe { ffi::trtNetworkAddShuffle(self.raw, input.raw) };
+        let raw = unsafe { ffi::trtNetworkAddShuffle(self.raw, self.own(input)?) };
         self.layer(raw, "addShuffle")
     }
 
@@ -670,7 +711,7 @@ impl Network<'_> {
     ) -> Result<Layer<'a>> {
         let raw =
             // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
-            unsafe { ffi::trtNetworkAddReduce(self.raw, input.raw, op as i32, axes, keep_dims) };
+            unsafe { ffi::trtNetworkAddReduce(self.raw, self.own(input)?, op as i32, axes, keep_dims) };
         self.layer(raw, "addReduce")
     }
 
@@ -686,7 +727,7 @@ impl Network<'_> {
         axes: u32,
     ) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and `input.raw` are live handles of this network.
-        let raw = unsafe { ffi::trtNetworkAddTopK(self.raw, input.raw, op as i32, k, axes) };
+        let raw = unsafe { ffi::trtNetworkAddTopK(self.raw, self.own(input)?, op as i32, k, axes) };
         self.layer(raw, "addTopK")
     }
 
@@ -706,7 +747,14 @@ impl Network<'_> {
         let sum = 0;
         // SAFETY: `self.raw`, `input.raw` and `axis.raw` are live handles of this network.
         let raw = unsafe {
-            ffi::trtNetworkAddCumulative(self.raw, input.raw, axis.raw, sum, exclusive, reverse)
+            ffi::trtNetworkAddCumulative(
+                self.raw,
+                self.own(input)?,
+                self.own(&axis)?,
+                sum,
+                exclusive,
+                reverse,
+            )
         };
         self.layer(raw, "addCumulative")
     }
@@ -722,7 +770,13 @@ impl Network<'_> {
     ) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and the three tensor handles are live handles of this network.
         let raw = unsafe {
-            ffi::trtNetworkAddScatter(self.raw, data.raw, indices.raw, updates.raw, mode as i32)
+            ffi::trtNetworkAddScatter(
+                self.raw,
+                self.own(data)?,
+                self.own(indices)?,
+                self.own(updates)?,
+                mode as i32,
+            )
         };
         self.layer(raw, "addScatter")
     }
@@ -740,7 +794,14 @@ impl Network<'_> {
     ) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and the three tensor handles are live handles of this network.
         let raw = unsafe {
-            ffi::trtNetworkAddNormalization(self.raw, input.raw, scale.raw, bias.raw, axes, epsilon)
+            ffi::trtNetworkAddNormalization(
+                self.raw,
+                self.own(input)?,
+                self.own(scale)?,
+                self.own(bias)?,
+                axes,
+                epsilon,
+            )
         };
         self.layer(raw, "addNormalization")
     }
@@ -748,7 +809,7 @@ impl Network<'_> {
     /// Softmax over the axes whose bits are set in `axes`.
     pub fn add_softmax<'a>(&'a self, input: &Tensor<'a>, axes: u32) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
-        let raw = unsafe { ffi::trtNetworkAddSoftMax(self.raw, input.raw) };
+        let raw = unsafe { ffi::trtNetworkAddSoftMax(self.raw, self.own(input)?) };
         let layer = self.layer(raw, "addSoftMax")?;
         unsafe { ffi::trtSoftMaxSetAxes(layer.raw, axes) };
         Ok(layer)
@@ -762,7 +823,10 @@ impl Network<'_> {
                 op: "addConcatenation: need 1..=64 inputs",
             });
         }
-        let raws: Vec<sys::trtITensor_t> = inputs.iter().map(|t| t.raw).collect();
+        let raws = inputs
+            .iter()
+            .map(|t| self.own(t))
+            .collect::<Result<Vec<sys::trtITensor_t>>>()?;
         let raw =
             // SAFETY: `raws` holds `raws.len()` live tensor handles of this network and is valid for the call.
             unsafe { ffi::trtNetworkAddConcatenation(self.raw, raws.as_ptr(), raws.len() as i32) };
@@ -772,14 +836,14 @@ impl Network<'_> {
     /// Convert to `dtype`.
     pub fn add_cast<'a>(&'a self, input: &Tensor<'a>, dtype: DataType) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
-        let raw = unsafe { ffi::trtNetworkAddCast(self.raw, input.raw, dtype as i32) };
+        let raw = unsafe { ffi::trtNetworkAddCast(self.raw, self.own(input)?, dtype as i32) };
         self.layer(raw, "addCast")
     }
 
     /// An identity layer.
     pub fn add_identity<'a>(&'a self, input: &Tensor<'a>) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
-        let raw = unsafe { ffi::trtNetworkAddIdentity(self.raw, input.raw) };
+        let raw = unsafe { ffi::trtNetworkAddIdentity(self.raw, self.own(input)?) };
         self.layer(raw, "addIdentity")
     }
 
@@ -806,7 +870,7 @@ impl Network<'_> {
             unsafe {
                 ffi::trtNetworkAddConvolutionNd(
                     self.raw,
-                    input.raw,
+                    self.own(input)?,
                     num_output_maps,
                     &size,
                     kernel_ptr,
@@ -842,7 +906,7 @@ impl Network<'_> {
             unsafe {
                 ffi::trtNetworkAddDeconvolutionNd(
                     self.raw,
-                    input.raw,
+                    self.own(input)?,
                     num_output_maps,
                     &size,
                     kernel_ptr,
@@ -864,7 +928,9 @@ impl Network<'_> {
         axis: i32,
     ) -> Result<Layer<'a>> {
         // SAFETY: `self.raw`, `data.raw` and `indices.raw` are live handles of this network.
-        let raw = unsafe { ffi::trtNetworkAddGather(self.raw, data.raw, indices.raw, axis) };
+        let raw = unsafe {
+            ffi::trtNetworkAddGather(self.raw, self.own(data)?, self.own(indices)?, axis)
+        };
         self.layer(raw, "addGather")
     }
 
@@ -878,7 +944,12 @@ impl Network<'_> {
     ) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and the three tensor handles are live handles of this network.
         let raw = unsafe {
-            ffi::trtNetworkAddSelect(self.raw, condition.raw, then_input.raw, else_input.raw)
+            ffi::trtNetworkAddSelect(
+                self.raw,
+                self.own(condition)?,
+                self.own(then_input)?,
+                self.own(else_input)?,
+            )
         };
         self.layer(raw, "addSelect")
     }
@@ -887,7 +958,7 @@ impl Network<'_> {
     /// and the interpolation with [`Layer::set_resize_mode`] (default nearest).
     pub fn add_resize<'a>(&'a self, input: &Tensor<'a>) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and `input.raw` are live handles of this network.
-        let raw = unsafe { ffi::trtNetworkAddResize(self.raw, input.raw) };
+        let raw = unsafe { ffi::trtNetworkAddResize(self.raw, self.own(input)?) };
         self.layer(raw, "addResize")
     }
 
@@ -904,7 +975,7 @@ impl Network<'_> {
         let (start, size, stride) = (start.to_raw(), size.to_raw(), stride.to_raw());
         let raw =
             // SAFETY: `self.raw` and `input.raw` are live handles of this network; the three dims are locals that outlive the call.
-            unsafe { ffi::trtNetworkAddSlice(self.raw, input.raw, &start, &size, &stride) };
+            unsafe { ffi::trtNetworkAddSlice(self.raw, self.own(input)?, &start, &size, &stride) };
         self.layer(raw, "addSlice")
     }
 
@@ -919,7 +990,7 @@ impl Network<'_> {
         let size = window_size.to_raw();
         let raw =
             // SAFETY: `self.raw` and `input.raw` are live handles of this network; `size` is a local that outlives the call.
-            unsafe { ffi::trtNetworkAddPoolingNd(self.raw, input.raw, kind as i32, &size) };
+            unsafe { ffi::trtNetworkAddPoolingNd(self.raw, self.own(input)?, kind as i32, &size) };
         self.layer(raw, "addPoolingNd")
     }
 
@@ -948,6 +1019,7 @@ impl Drop for Network<'_> {
 /// A tensor inside a [`Network`].
 #[derive(Debug, Copy, Clone)]
 pub struct Tensor<'n> {
+    network: sys::trtINetworkDefinition_t,
     raw: sys::trtITensor_t,
     _net: PhantomData<&'n ()>,
 }
@@ -1023,6 +1095,7 @@ enum LayerKind {
 /// The `set_*` methods return [`Error::Call`] when the layer is of another kind.
 #[derive(Debug, Copy, Clone)]
 pub struct Layer<'n> {
+    network: sys::trtINetworkDefinition_t,
     raw: sys::trtILayer_t,
     _net: PhantomData<&'n ()>,
 }
@@ -1040,6 +1113,7 @@ impl<'n> Layer<'n> {
         let raw = unsafe { ffi::trtLayerGetOutput(self.raw, index) };
         Ok(Tensor {
             raw: non_null(raw, "ILayer::getOutput")?,
+            network: self.network,
             _net: PhantomData,
         })
     }

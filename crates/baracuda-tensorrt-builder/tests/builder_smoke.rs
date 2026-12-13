@@ -248,6 +248,34 @@ fn setters_reject_a_layer_of_another_kind() {
 }
 
 #[test]
+fn objects_from_another_network_or_builder_are_rejected() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let a = require_optional!(
+        Builder::new(Arc::clone(&logger)).ok(),
+        "libnvinfer (Builder::new)"
+    );
+    let b = Builder::new(logger).expect("second builder");
+    let (net_a, net_b) = (
+        a.create_network(Default::default()).unwrap(),
+        b.create_network(Default::default()).unwrap(),
+    );
+    let dims = Dims::new(&[2]);
+    let x = net_a.add_input("x", DataType::Float, &dims).unwrap();
+    let y = net_b.add_input("y", DataType::Float, &dims).unwrap();
+    assert!(net_a.add_element_wise(&x, &y, ElementWiseOp::Sum).is_err());
+    assert!(net_a.add_concatenation(&[&x, &y]).is_err());
+    assert!(net_a.mark_output(&y).is_err());
+    let out_b = net_b.add_identity(&y).unwrap().output(0).unwrap();
+    assert!(net_a.add_identity(&out_b).is_err());
+    let config_a = a.create_config().unwrap();
+    let config_b = b.create_config().unwrap();
+    assert!(a.build_serialized(&net_b, &config_a).is_err());
+    assert!(a.build_serialized(&net_a, &config_b).is_err());
+    let profile_b = b.create_optimization_profile().unwrap();
+    assert!(config_a.add_optimization_profile(&profile_b).is_err());
+}
+
+#[test]
 fn concatenation_joins_along_the_chosen_axis() {
     let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
     let a = [1.0f32, 2.0];
