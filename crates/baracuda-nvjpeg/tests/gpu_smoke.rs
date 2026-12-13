@@ -3,7 +3,10 @@
 #![cfg(feature = "device-tests")]
 
 use baracuda_driver::{Context, Device, DeviceBuffer};
-use baracuda_nvjpeg::{Handle, PixelFormat, State, decode_interleaved};
+use baracuda_nvjpeg::{
+    Handle, PixelFormat, State, decode_batched, decode_batched_initialize, decode_interleaved,
+};
+use baracuda_nvjpeg_sys::nvjpegImage_t;
 
 /// A minimal valid baseline JPEG encoding a 1×1 grayscale image.
 /// Standard Huffman tables, 8×8 quantization block, single MCU. ≈200 bytes.
@@ -82,5 +85,87 @@ fn decode_tiny_jpeg() {
     // depends on the backend.
     for &b in &host {
         assert!(b > 0, "decoded byte was 0, expected non-zero luminance");
+    }
+}
+
+/// Probe for the primary-context ordering bug: many decodes from a `Context::new`
+/// context, each into a fresh zeroed buffer, read back at once.
+#[test]
+fn repeated_decode_from_a_new_context_never_reads_zeros() {
+    baracuda_driver::init().unwrap();
+    let device = Device::get(0).unwrap();
+    let ctx = Context::new(&device).unwrap();
+    let handle = Handle::new().expect("nvjpegCreateSimple");
+    let state = State::new(&handle).expect("state create");
+
+    let mut first = [0u8; 3];
+    for i in 0..500 {
+        let mut out: DeviceBuffer<u8> = DeviceBuffer::zeros(&ctx, 3).unwrap();
+        decode_interleaved(
+            &handle,
+            &state,
+            MIN_JPEG,
+            PixelFormat::Rgbi,
+            &mut out,
+            1,
+            None,
+        )
+        .expect("nvjpegDecode");
+        let mut host = [0u8; 3];
+        out.copy_to_host(&mut host).unwrap();
+        if i == 0 {
+            first = host;
+            assert!(host.iter().all(|&b| b > 0), "first decode read {host:?}");
+        }
+        assert_eq!(host, first, "decode {i} differs from the first");
+    }
+}
+
+/// The same probe for batched decode, which prepares on nvJPEG's own CPU threads.
+#[test]
+fn repeated_batched_decode_from_a_new_context_never_reads_zeros() {
+    const N: usize = 8;
+    baracuda_driver::init().unwrap();
+    let device = Device::get(0).unwrap();
+    let ctx = Context::new(&device).unwrap();
+    let handle = Handle::new().expect("nvjpegCreateSimple");
+    let state = State::new(&handle).expect("state create");
+    decode_batched_initialize(&handle, &state, N as i32, 4, PixelFormat::Rgbi).expect("init");
+
+    for round in 0..100 {
+        let mut outs: Vec<DeviceBuffer<u8>> = (0..N)
+            .map(|_| DeviceBuffer::zeros(&ctx, 3).unwrap())
+            .collect();
+        let mut images: Vec<nvjpegImage_t> = outs
+            .iter_mut()
+            .map(|out| {
+                let mut image = nvjpegImage_t::default();
+                image.channel[0] = out.as_raw().0 as *mut u8;
+                image.pitch[0] = 3;
+                image
+            })
+            .collect();
+        let mut data = [MIN_JPEG.as_ptr(); N];
+        let mut lengths = [MIN_JPEG.len(); N];
+        // SAFETY: N images, each with a live 3-byte interleaved destination.
+        unsafe {
+            decode_batched(
+                &handle,
+                &state,
+                &mut data,
+                &mut lengths,
+                images.as_mut_ptr(),
+                None,
+            )
+        }
+        .expect("nvjpegDecodeBatched");
+        for (i, out) in outs.iter().enumerate() {
+            let mut host = [0u8; 3];
+            out.copy_to_host(&mut host).unwrap();
+            assert!(
+                host.iter().all(|&b| b > 0),
+                "round {round} image {i} read {host:?}"
+            );
+        }
     }
 }

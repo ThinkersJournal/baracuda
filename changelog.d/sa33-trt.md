@@ -46,3 +46,7 @@ Device-verified on sm_89 (RTX 4070 Laptop, driver 621.47), nvImageCodec 0.10.1 (
 runs; `cargo gpu-test -p baracuda-driver --features device-tests --test interop_from_raw`, 8 passed, 0 failed. The
 library printed `[ERROR] [nvimgcodec] no state` several times during passing runs; the cause is not established. Not
 covered: Linux, TIFF, nvImageCodec older than 0.10, a second GPU.
+
+`baracuda-nvjpeg`: device tests probing for the same context-ordering fault. 500 single decodes and 100 batched
+decodes of 8 from a `Context::new` context, with a 1x1 JPEG and the default backend, read back no zeros (sm_89,
+driver 621.47, nvJPEG from CUDA 13.3). Not covered: larger images, the hardware backend.
