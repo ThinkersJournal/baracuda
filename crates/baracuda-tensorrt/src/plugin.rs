@@ -39,7 +39,8 @@ pub struct PluginCreatorInfo {
 }
 
 /// An opaque handle for a plugin library loaded through [`PluginRegistry::load_library`].
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+/// Not `Copy`: [`PluginRegistry::deregister_library`] consumes it, so a library is released once.
+#[derive(Debug, Eq, PartialEq)]
 pub struct PluginLibraryHandle(*mut core::ffi::c_void);
 
 // SAFETY: the handle is an opaque token that TensorRT only reads inside
