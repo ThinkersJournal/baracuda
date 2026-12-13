@@ -1,4 +1,4 @@
-kind: **BREAKING**: TensorRT `Layer` setters return `Result`, `PluginLibraryHandle` is no longer `Copy`; new builder layers; `baracuda-nvimagecodec` decode `Future` borrows its inputs and the `-sys` value enums are now integer newtypes
+kind: **BREAKING**: TensorRT `Layer` setters return `Result`, `PluginLibraryHandle` is no longer `Copy`; new builder layers; `baracuda-nvimagecodec` decode `Future` borrows its inputs, its buffers must come from the primary context, and the `-sys` value enums are now integer newtypes
 ---
 `baracuda-tensorrt-builder`: cumulative-sum, scatter and normalization layers (ROADMAP SA-33):
 `Network::add_cumulative_sum`, `add_scatter` (with `ScatterMode`) and `add_normalization`; the `baracuda-tensorrt-sys`
@@ -30,7 +30,19 @@ using; it is now `Future<'a>`, borrows them and waits when dropped. `ChromaSubsa
 and the `-sys` sample-type and buffer-kind values are integer newtypes, because the library writes them and an unlisted
 value in a Rust enum is undefined behaviour. `nvimgcodecExecutionParams_t` gains the two fields added in 0.10.
 
-Device-verified on sm_89 (RTX 4070 Laptop, driver 621.47), nvImageCodec 0.10.1 (cu13 wheel, Windows): `cargo gpu-test
--p baracuda-nvimagecodec --features device-tests --test gpu_smoke`, 4 passed, 0 failed. The library printed
-`[ERROR] [nvimgcodec] no state` several times during the passing run; the cause is not established. Not covered:
-Linux, JPEG2000, nvImageCodec older than 0.10.
+`baracuda-nvimagecodec`: batch decode (`Decoder::decode_batch`) and batch encode
+(`Encoder::encode_batch_interleaved_rgb8`), and JPEG2000, WebP and BMP output (ROADMAP SA-34). `-sys` gains
+`nvimgcodecJpeg2kEncodeParams_t`.
+
+Fixed, `baracuda-nvimagecodec` (breaking): a decode into a buffer from a `Context::new` context reported success while
+the buffer read back as zeros, intermittently, because nvImageCodec works in the device's primary context. Buffers must
+now come from the primary context; `Image::new_interleaved_rgb8` and encode panic otherwise. A second status query on
+one `Future` no longer fails with `INTERNAL_ERROR`.
+
+`baracuda-driver`: `Context::primary`, the device's primary context as a `Context`.
+
+Device-verified on sm_89 (RTX 4070 Laptop, driver 621.47), nvImageCodec 0.10.1 (cu13 wheel, Windows) with nvJPEG2000
+0.12.0: `cargo gpu-test -p baracuda-nvimagecodec --features device-tests --test gpu_smoke`, 7 passed, 0 failed, three
+runs; `cargo gpu-test -p baracuda-driver --features device-tests --test interop_from_raw`, 8 passed, 0 failed. The
+library printed `[ERROR] [nvimgcodec] no state` several times during passing runs; the cause is not established. Not
+covered: Linux, TIFF, nvImageCodec older than 0.10, a second GPU.

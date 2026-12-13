@@ -887,6 +887,82 @@ impl Default for nvimgcodecJpegEncodeParams_t {
     }
 }
 
+c_enum! {
+/// `nvimgcodecJpeg2kProgOrder_t`: JPEG2000 progression order.
+nvimgcodecJpeg2kProgOrder_t {
+    /// Layer, resolution, component, position.
+    Lrcp = 0,
+    /// Resolution, layer, component, position.
+    Rlcp = 1,
+    /// Resolution, position, component, layer.
+    Rpcl = 2,
+    /// Position, component, resolution, layer.
+    Pcrl = 3,
+    /// Component, position, resolution, layer.
+    Cprl = 4,
+}
+}
+
+c_enum! {
+/// `nvimgcodecJpeg2kBitstreamType_t`: JPEG2000 output container.
+nvimgcodecJpeg2kBitstreamType_t {
+    /// Bare code stream.
+    J2k = 0,
+    /// `.jp2` file.
+    Jp2 = 1,
+}
+}
+
+/// JPEG2000-specific encode parameters, chained from `struct_next`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct nvimgcodecJpeg2kEncodeParams_t {
+    /// Struct type field.
+    pub struct_type: nvimgcodecStructureType_t,
+    /// Size of `struct_` in bytes.
+    pub struct_size: usize,
+    /// Struct next field.
+    pub struct_next: *mut c_void,
+    /// Output container.
+    pub stream_type: nvimgcodecJpeg2kBitstreamType_t,
+    /// Progression order.
+    pub prog_order: nvimgcodecJpeg2kProgOrder_t,
+    /// Number of resolution levels.
+    pub num_resolutions: u32,
+    /// Code block width: 32 or 64.
+    pub code_block_w: u32,
+    /// Code block height: 32 or 64.
+    pub code_block_h: u32,
+    /// Non-zero: multiple component transform.
+    pub mct_mode: c_int,
+    /// Non-zero: high-throughput (HTJ2K) encoding.
+    pub ht: c_int,
+}
+
+impl nvimgcodecJpeg2kEncodeParams_t {
+    /// A `.jp2` file, RPCL order, 6 resolutions, 64 x 64 code blocks.
+    pub fn new() -> Self {
+        Self {
+            struct_type: nvimgcodecStructureType_t::Jpeg2kEncodeParams,
+            struct_size: core::mem::size_of::<Self>(),
+            struct_next: core::ptr::null_mut(),
+            stream_type: nvimgcodecJpeg2kBitstreamType_t::Jp2,
+            prog_order: nvimgcodecJpeg2kProgOrder_t::Rpcl,
+            num_resolutions: 6,
+            code_block_w: 64,
+            code_block_h: 64,
+            mct_mode: 0,
+            ht: 0,
+        }
+    }
+}
+
+impl Default for nvimgcodecJpeg2kEncodeParams_t {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Grows (or shrinks) the host buffer an output code stream writes into.
 pub type nvimgcodecResizeBufferFunc_t =
     unsafe extern "C" fn(ctx: *mut c_void, req_size: usize) -> *mut c_uchar;

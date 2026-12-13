@@ -12,29 +12,40 @@ loading.
 
 ## Coverage
 
-- **Single-image decode** of JPEG / PNG / TIFF (and any other codec the
-  installed library supports) into a caller-provided `DeviceBuffer<u8>`.
+- **Decode** of JPEG / PNG / JPEG2000 / TIFF (and any other codec the
+  installed library supports) into caller-provided `DeviceBuffer<u8>`s, one
+  image (`Decoder::decode`) or a batch (`Decoder::decode_batch`).
 - **Async**: decode runs on a CUDA stream and returns a [`Future`]; the host
-  blocks via `Future::wait()` (or by synchronizing the stream).
+  blocks via `Future::wait()`.
 - **Metadata probe**: `CodeStream::image_info()` reports dimensions, codec
   name, sample format, and color spec without decoding.
 - Interleaved 8-bit RGB output via `Image::new_interleaved_rgb8`.
-- **Encode** (`Encoder::encode_interleaved_rgb8`): a device RGB8 buffer to JPEG
-  (quality, optional optimized Huffman, 4:2:0) or PNG bytes. It blocks until
-  done. JPEG needs nvJPEG; PNG does not use the GPU for compression.
+- **Encode** (`Encoder::encode_interleaved_rgb8`, or `..._batch_...`): device
+  RGB8 buffers to JPEG (quality, optional optimized Huffman, 4:2:0), PNG,
+  JPEG2000 (`.jp2` or `.j2k`, lossless or a PSNR target), WebP (lossless or
+  quality) or BMP bytes. It blocks until done.
+
+Which formats work depends on the extension libraries installed: JPEG needs
+nvJPEG and JPEG2000 needs nvJPEG2000 (`pip install nvidia-nvjpeg2k-cu13`).
+
+## Use the primary context
+
+nvImageCodec does its GPU work in the device's **primary** CUDA context, so
+allocate the buffers with `Context::primary`. From a `Context::new` context a
+decode reported success while the buffer read back as zeros (nvImageCodec
+0.10.1), so this crate panics on such a buffer.
 
 ### Deferred (Tier-2)
 
-Batch / GPU-resident batch decode, batch encode, JPEG2000 / WebP / BMP /
-DICOM specifics, and augmentation pipelines are follow-ups. Augmentation
-belongs in a separate crate (`baracuda-cvcuda` / DALI), not here.
+TIFF and DICOM-specific settings and augmentation pipelines are follow-ups.
+Augmentation belongs in a separate crate (`baracuda-cvcuda` / DALI), not here.
 
 ```rust,no_run
 use baracuda_nvimagecodec::{CodeStream, Decoder, DecodeParams, Image, Instance};
 use baracuda_driver::{Context, Device, DeviceBuffer};
 
 # fn demo(jpeg: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
-let ctx = Context::new(&Device::get(0)?)?;
+let ctx = Context::primary(&Device::get(0)?)?;
 
 let instance = Instance::new()?;
 let decoder = Decoder::new(&instance)?;

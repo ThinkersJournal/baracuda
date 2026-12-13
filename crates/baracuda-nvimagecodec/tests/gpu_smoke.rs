@@ -8,7 +8,7 @@
 
 use baracuda_driver::{Context, Device, DeviceBuffer, require_optional};
 use baracuda_nvimagecodec::{
-    CodeStream, DecodeParams, Decoder, EncodeFormat, Encoder, Image, Instance,
+    CodeStream, DecodeParams, Decoder, EncodeFormat, Encoder, Image, Instance, Rgb8Pixels,
 };
 
 /// A minimal valid baseline JPEG encoding a 1×1 grayscale image (≈200 bytes).
@@ -63,7 +63,7 @@ const MIN_PNG: &[u8] = &[
 fn decode_one(bytes: &[u8], label: &str) {
     baracuda_driver::init().unwrap();
     let device = Device::get(0).unwrap();
-    let ctx = Context::new(&device).unwrap();
+    let ctx = Context::primary(&device).unwrap();
 
     let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
     let decoder = Decoder::new(&instance).expect("nvimgcodecDecoderCreate");
@@ -164,7 +164,7 @@ fn mean_abs_diff(a: &[u8], b: &[u8]) -> f64 {
 #[test]
 fn encode_png_and_jpeg_round_trip() {
     baracuda_driver::init().unwrap();
-    let ctx = Context::new(&Device::get(0).unwrap()).unwrap();
+    let ctx = Context::primary(&Device::get(0).unwrap()).unwrap();
     let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
     let encoder = Encoder::new(&instance).expect("nvimgcodecEncoderCreate");
 
@@ -214,4 +214,180 @@ fn encode_png_and_jpeg_round_trip() {
     );
     assert!(high_err < 3.0, "{high_err}");
     assert!(low_err > high_err, "{low_err} !> {high_err}");
+}
+
+#[test]
+fn batch_encode_and_decode_round_trip() {
+    baracuda_driver::init().unwrap();
+    let ctx = Context::primary(&Device::get(0).unwrap()).unwrap();
+    let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
+    let encoder = Encoder::new(&instance).expect("nvimgcodecEncoderCreate");
+    let decoder = Decoder::new(&instance).expect("nvimgcodecDecoderCreate");
+
+    // Different sizes, so that swapped or repeated outputs cannot pass.
+    let sizes = [(96u32, 64u32), (33, 17), (64, 80)];
+    let sources: Vec<Vec<u8>> = sizes.iter().map(|&(w, h)| gradient(w, h)).collect();
+    let buffers: Vec<DeviceBuffer<u8>> = sources
+        .iter()
+        .map(|s| DeviceBuffer::from_slice(&ctx, s).unwrap())
+        .collect();
+    let batch: Vec<Rgb8Pixels> = buffers
+        .iter()
+        .zip(sizes)
+        .map(|(pixels, (width, height))| Rgb8Pixels {
+            pixels,
+            width,
+            height,
+        })
+        .collect();
+
+    assert!(
+        encoder
+            .encode_batch_interleaved_rgb8(&[], EncodeFormat::Png, None)
+            .is_err()
+    );
+
+    let encoded = encoder
+        .encode_batch_interleaved_rgb8(&batch, EncodeFormat::Png, None)
+        .expect("batch encode");
+    assert_eq!(encoded.len(), sizes.len());
+
+    let streams: Vec<CodeStream> = encoded
+        .iter()
+        .map(|b| CodeStream::from_host_mem(&instance, b).expect("code stream"))
+        .collect();
+    let mut decoded: Vec<DeviceBuffer<u8>> = sources
+        .iter()
+        .map(|s| DeviceBuffer::zeros(&ctx, s.len()).unwrap())
+        .collect();
+    {
+        let images: Vec<Image> = decoded
+            .iter_mut()
+            .zip(sizes)
+            .map(|(buf, (w, h))| {
+                Image::new_interleaved_rgb8(&instance, buf, w, h, None).expect("image")
+            })
+            .collect();
+        let pairs: Vec<_> = streams.iter().zip(&images).collect();
+        let future = decoder
+            .decode_batch(&pairs, &DecodeParams::default())
+            .expect("batch decode");
+        future.wait().expect("future wait");
+        assert_eq!(future.processing_statuses().expect("status").len(), 3);
+        // Asked again on purpose: the library itself answers only once.
+        assert!(future.all_succeeded().expect("status"), "decode failed");
+    }
+    for (buf, src) in decoded.iter().zip(&sources) {
+        let mut host = vec![0u8; src.len()];
+        buf.copy_to_host(&mut host).unwrap();
+        assert_eq!(&host, src);
+    }
+
+    // The smallest image (17 rows) limits the resolution levels of the batch.
+    for raw_codestream in [false, true] {
+        let format = EncodeFormat::Jpeg2k {
+            psnr: None,
+            raw_codestream,
+        };
+        let encoded = encoder
+            .encode_batch_interleaved_rgb8(&batch, format, None)
+            .expect("batch encode jpeg2000");
+        for ((bytes, src), size) in encoded.iter().zip(&sources).zip(sizes) {
+            let (w, h, back) = decode_rgb8(&instance, &ctx, bytes);
+            assert_eq!((w, h), size);
+            assert!(&back == src, "raw_codestream={raw_codestream} {size:?}");
+        }
+    }
+}
+
+#[test]
+fn encode_jpeg2000_webp_and_bmp() {
+    baracuda_driver::init().unwrap();
+    let ctx = Context::primary(&Device::get(0).unwrap()).unwrap();
+    let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
+    let encoder = Encoder::new(&instance).expect("nvimgcodecEncoderCreate");
+
+    let (w, h) = (96u32, 64u32);
+    let src = gradient(w, h);
+    let pixels = DeviceBuffer::from_slice(&ctx, &src).unwrap();
+    let cases = [
+        (
+            "jp2 lossless",
+            EncodeFormat::Jpeg2k {
+                psnr: None,
+                raw_codestream: false,
+            },
+            &b"\0\0\0\x0cjP  "[..],
+            true,
+        ),
+        (
+            "j2k lossless",
+            EncodeFormat::Jpeg2k {
+                psnr: None,
+                raw_codestream: true,
+            },
+            &b"\xff\x4f\xff\x51"[..],
+            true,
+        ),
+        (
+            "jp2 30 dB",
+            EncodeFormat::Jpeg2k {
+                psnr: Some(30.0),
+                raw_codestream: false,
+            },
+            &b"\0\0\0\x0cjP  "[..],
+            false,
+        ),
+        (
+            "webp lossless",
+            EncodeFormat::Webp { quality: None },
+            &b"RIFF"[..],
+            true,
+        ),
+        (
+            "webp 20",
+            EncodeFormat::Webp { quality: Some(20) },
+            &b"RIFF"[..],
+            false,
+        ),
+        ("bmp", EncodeFormat::Bmp, &b"BM"[..], true),
+    ];
+    let mut failures = Vec::new();
+    for (label, format, magic, lossless) in cases {
+        let bytes = match encoder.encode_interleaved_rgb8(&pixels, w, h, format, None) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                failures.push(format!("{label}: {e}"));
+                continue;
+            }
+        };
+        assert!(bytes.starts_with(magic), "{label}: {:?}", &bytes[..8]);
+        let (dw, dh, back) = decode_rgb8(&instance, &ctx, &bytes);
+        assert_eq!((dw, dh), (w, h), "{label}");
+        let err = mean_abs_diff(&src, &back);
+        eprintln!("{label}: {} bytes, mean error {err:.2}", bytes.len());
+        let ok = if lossless {
+            back == src
+        } else {
+            err > 0.0 && err < 12.0
+        };
+        if !ok {
+            failures.push(format!("{label}: mean error {err:.2}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+/// A buffer outside the primary context is refused: decoding into one read back
+/// as zeros while reporting success.
+#[test]
+#[should_panic(expected = "primary context")]
+fn a_buffer_outside_the_primary_context_is_refused() {
+    baracuda_driver::init().unwrap();
+    let ctx = Context::new(&Device::get(0).unwrap()).unwrap();
+    // `require_optional!` returns from the test, which `should_panic` would
+    // report as a failure, so a missing library panics with the same words.
+    let instance = Instance::new().expect("primary context test needs libnvimgcodec");
+    let mut buf: DeviceBuffer<u8> = DeviceBuffer::zeros(&ctx, 3).unwrap();
+    let _ = Image::new_interleaved_rgb8(&instance, &mut buf, 1, 1, None);
 }

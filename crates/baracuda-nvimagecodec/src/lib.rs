@@ -4,8 +4,8 @@
 //!
 //! nvImageCodec supersedes the standalone nvJPEG (also wrapped by baracuda,
 //! see [`baracuda-nvjpeg`](https://docs.rs/baracuda-nvjpeg)) and unifies
-//! decode of many container formats behind one batched pipeline. This v0.1
-//! covers **single-image decode** to a caller-provided device buffer:
+//! decode of many container formats behind one batched pipeline. Decode goes
+//! to caller-provided device buffers, one image or a batch at a time:
 //!
 //! ```text
 //! Instance::new()
@@ -16,6 +16,16 @@
 //!        └─ decoder.decode(&stream, &image, &params)        // -> Future
 //!             └─ future.wait()                              // block for completion
 //! ```
+//!
+//! # The primary context
+//!
+//! nvImageCodec does its GPU work in the device's **primary** CUDA context.
+//! Buffers handed to this crate must be allocated there, with
+//! [`Context::primary`](baracuda_driver::Context::primary). Work from a context
+//! made by `Context::new` is not ordered with the library's: with nvImageCodec
+//! 0.10.1 a decode then reports success while the buffer reads back as zeros.
+//! [`Image::new_interleaved_rgb8`] and [`Encoder`] therefore panic on such a
+//! buffer.
 //!
 //! # Lifetimes
 //!
@@ -31,25 +41,27 @@
 //! must not be read until [`Future::wait`] returns (or the stream is
 //! synchronized).
 //!
-//! [`Encoder`] turns a device RGB8 buffer into JPEG or PNG bytes. Batch decode,
-//! batch encode and JPEG2000 / WebP settings are Tier-2 follow-ups.
+//! [`Encoder`] turns device RGB8 buffers into JPEG, PNG, JPEG2000, WebP or BMP
+//! bytes. Which formats work depends on the extension modules installed with
+//! the library.
 
 #![warn(missing_debug_implementations)]
 
+use core::cell::OnceCell;
 use core::ffi::{c_char, c_int, c_uchar};
 use core::marker::PhantomData;
 use std::ffi::CString;
 use std::path::Path;
 
 use baracuda_cuda_sys::runtime::cudaStream_t;
-use baracuda_driver::{DeviceBuffer, Stream};
+use baracuda_driver::{DeviceBuffer, PrimaryContext, Stream};
 use baracuda_nvimagecodec_sys::{
     NVIMGCODEC_PROCESSING_STATUS_SUCCESS, nvimgcodec, nvimgcodecCodeStream_t,
     nvimgcodecDecodeParams_t, nvimgcodecDecoder_t, nvimgcodecEncodeParams_t, nvimgcodecEncoder_t,
     nvimgcodecFuture_t, nvimgcodecImage_t, nvimgcodecImageBufferKind_t, nvimgcodecImageInfo_t,
-    nvimgcodecInstance_t, nvimgcodecInstanceCreateInfo_t, nvimgcodecJpegEncodeParams_t,
-    nvimgcodecProcessingStatus_t, nvimgcodecQualityType_t, nvimgcodecSampleDataType_t,
-    nvimgcodecStatus_t,
+    nvimgcodecInstance_t, nvimgcodecInstanceCreateInfo_t, nvimgcodecJpeg2kBitstreamType_t,
+    nvimgcodecJpeg2kEncodeParams_t, nvimgcodecJpegEncodeParams_t, nvimgcodecProcessingStatus_t,
+    nvimgcodecQualityType_t, nvimgcodecSampleDataType_t, nvimgcodecStatus_t,
 };
 
 /// Re-exported chroma-subsampling enum.
@@ -300,6 +312,20 @@ fn check_rgb8_len(len: usize, width: u32, height: u32) {
     );
 }
 
+/// Panic unless `buffer` lives in its device's primary context (see the
+/// crate-level notes).
+fn check_primary_context(buffer: &DeviceBuffer<u8>) -> Result<()> {
+    let context = buffer.context();
+    let primary = PrimaryContext::retain(&context.device()).map_err(|_| Error::Status {
+        status: nvimgcodecStatus_t::INVALID_PARAMETER,
+    })?;
+    assert!(
+        context.as_raw() == primary.as_raw(),
+        "nvImageCodec needs buffers from the device's primary context: use Context::primary",
+    );
+    Ok(())
+}
+
 /// Description of tightly packed interleaved 8-bit sRGB pixels.
 fn rgb8_info(width: u32, height: u32) -> RawImageInfo {
     let mut info = nvimgcodecImageInfo_t::new();
@@ -359,6 +385,11 @@ impl<'buf> Image<'buf> {
     ///
     /// The buffer is borrowed mutably for the lifetime of the image; the
     /// decoded pixels are written there once the decode [`Future`] completes.
+    ///
+    /// # Panics
+    ///
+    /// If `buffer` is too small, or was not allocated in the device's primary
+    /// context (see the crate-level notes).
     pub fn new_interleaved_rgb8(
         instance: &Instance,
         buffer: &'buf mut DeviceBuffer<u8>,
@@ -367,6 +398,7 @@ impl<'buf> Image<'buf> {
         stream: Option<&Stream>,
     ) -> Result<Self> {
         check_rgb8_len(buffer.len(), width, height);
+        check_primary_context(buffer)?;
         let ptr = buffer.as_raw().0 as *mut core::ffi::c_void;
         let raw = create_rgb8_image(instance, ptr, width, height, stream)?;
         Ok(Self {
@@ -419,8 +451,7 @@ impl DecodeParams {
 
 // ---- decoder --------------------------------------------------------------
 
-/// A decoder bound to an [`Instance`]. Drives the batched decode entry point
-/// (this v0.1 exposes the single-image case via [`Decoder::decode`]).
+/// A decoder bound to an [`Instance`].
 pub struct Decoder {
     raw: nvimgcodecDecoder_t,
 }
@@ -458,18 +489,33 @@ impl Decoder {
         image: &'a Image<'_>,
         params: &DecodeParams,
     ) -> Result<Future<'a>> {
+        self.decode_batch(&[(code_stream, image)], params)
+    }
+
+    /// Decode every `(code_stream, image)` pair of `batch` in one submission.
+    /// Image sizes may differ. [`Future::processing_statuses`] reports one
+    /// status per pair, in order.
+    ///
+    /// An empty batch is refused with
+    /// [`nvimgcodecStatus_t::INVALID_PARAMETER`].
+    pub fn decode_batch<'a>(
+        &'a self,
+        batch: &[(&'a CodeStream<'_>, &'a Image<'_>)],
+        params: &DecodeParams,
+    ) -> Result<Future<'a>> {
+        let count = batch_len(batch.len())?;
         let n = nvimgcodec()?;
         let decode = n.nvimgcodec_decoder_decode()?;
         let raw_params = params.to_raw();
-        let streams = [code_stream.raw];
-        let images = [image.raw];
+        let streams: Vec<_> = batch.iter().map(|(s, _)| s.raw).collect();
+        let images: Vec<_> = batch.iter().map(|(_, i)| i.raw).collect();
         let mut future: nvimgcodecFuture_t = core::ptr::null_mut();
         check(unsafe {
             decode(
                 self.raw,
                 streams.as_ptr(),
                 images.as_ptr(),
-                1,
+                count,
                 &raw_params,
                 &mut future,
             )
@@ -477,6 +523,7 @@ impl Decoder {
         Ok(Future {
             raw: future,
             batch: images.len(),
+            statuses: OnceCell::new(),
             _inputs: PhantomData,
         })
     }
@@ -507,6 +554,8 @@ pub struct Future<'a> {
     raw: nvimgcodecFuture_t,
     /// Number of images submitted.
     batch: usize,
+    /// The library answers the status query once per future; this keeps the answer.
+    statuses: OnceCell<Vec<nvimgcodecProcessingStatus_t>>,
     _inputs: PhantomData<&'a ()>,
 }
 
@@ -531,6 +580,9 @@ impl Future<'_> {
     /// Per-image processing-status bitfields (one entry per batch image).
     /// `0x1` (`NVIMGCODEC_PROCESSING_STATUS_SUCCESS`) means success.
     pub fn processing_statuses(&self) -> Result<Vec<nvimgcodecProcessingStatus_t>> {
+        if let Some(statuses) = self.statuses.get() {
+            return Ok(statuses.clone());
+        }
         let n = nvimgcodec()?;
         let getstatus = n.nvimgcodec_future_get_processing_status()?;
         // The library wants room for one entry per submitted image; it rejects a
@@ -539,7 +591,7 @@ impl Future<'_> {
         let mut size: usize = statuses.len();
         check(unsafe { getstatus(self.raw, statuses.as_mut_ptr(), &mut size) })?;
         statuses.truncate(size);
-        Ok(statuses)
+        Ok(self.statuses.get_or_init(|| statuses).clone())
     }
 
     /// Convenience: `true` iff every image decoded with `SUCCESS`.
@@ -571,7 +623,17 @@ impl Drop for Future<'_> {
 
 // ---- encoder --------------------------------------------------------------
 
-/// Output format and its settings for [`Encoder::encode_interleaved_rgb8`].
+/// The batch size as the C API takes it; an empty or oversized batch is refused.
+fn batch_len(len: usize) -> Result<c_int> {
+    c_int::try_from(len)
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or(Error::Status {
+            status: nvimgcodecStatus_t::INVALID_PARAMETER,
+        })
+}
+
+/// Output format and its settings for [`Encoder`].
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum EncodeFormat {
     /// Baseline JPEG with 4:2:0 chroma.
@@ -583,6 +645,31 @@ pub enum EncodeFormat {
     },
     /// Lossless PNG.
     Png,
+    /// JPEG2000.
+    Jpeg2k {
+        /// Target peak signal-to-noise ratio in dB; `None` is lossless.
+        psnr: Option<f32>,
+        /// Write a bare code stream (`.j2k`) instead of a `.jp2` file.
+        raw_codestream: bool,
+    },
+    /// WebP.
+    Webp {
+        /// Quality factor, 1 to 100; `None` is lossless.
+        quality: Option<u8>,
+    },
+    /// Uncompressed BMP.
+    Bmp,
+}
+
+/// One image of an [`Encoder::encode_batch_interleaved_rgb8`] call.
+#[derive(Copy, Clone, Debug)]
+pub struct Rgb8Pixels<'a> {
+    /// Tightly packed interleaved RGB8, at least `width * height * 3` bytes.
+    pub pixels: &'a DeviceBuffer<u8>,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
 }
 
 /// Host buffer an output code stream grows while the library writes it.
@@ -636,7 +723,8 @@ impl<'i> Encoder<'i> {
     ///
     /// # Panics
     ///
-    /// If `pixels` is shorter than `width * height * 3`.
+    /// If `pixels` is shorter than `width * height * 3`, or was not allocated
+    /// in the device's primary context.
     pub fn encode_interleaved_rgb8(
         &self,
         pixels: &DeviceBuffer<u8>,
@@ -645,69 +733,151 @@ impl<'i> Encoder<'i> {
         format: EncodeFormat,
         stream: Option<&Stream>,
     ) -> Result<Vec<u8>> {
-        check_rgb8_len(pixels.len(), width, height);
+        let image = Rgb8Pixels {
+            pixels,
+            width,
+            height,
+        };
+        let mut out = self.encode_batch_interleaved_rgb8(&[image], format, stream)?;
+        Ok(out.swap_remove(0))
+    }
+
+    /// Encode every image of `batch` to `format` in one submission and return
+    /// the compressed bytes in the same order. Image sizes may differ. Blocks
+    /// until encoding is done. `stream` is the CUDA stream the pixels were last
+    /// written on.
+    ///
+    /// The call fails as a whole if any image is not encoded. An empty batch is
+    /// refused with [`nvimgcodecStatus_t::INVALID_PARAMETER`].
+    ///
+    /// # Panics
+    ///
+    /// If an image's `pixels` is shorter than `width * height * 3`, or was not
+    /// allocated in the device's primary context.
+    pub fn encode_batch_interleaved_rgb8(
+        &self,
+        batch: &[Rgb8Pixels<'_>],
+        format: EncodeFormat,
+        stream: Option<&Stream>,
+    ) -> Result<Vec<Vec<u8>>> {
+        for image in batch {
+            check_rgb8_len(image.pixels.len(), image.width, image.height);
+            check_primary_context(image.pixels)?;
+        }
+        let count = batch_len(batch.len())?;
         let n = nvimgcodec()?;
 
-        let mut out_info = rgb8_info(width, height);
         let mut params = nvimgcodecEncodeParams_t::new();
         let mut jpeg = nvimgcodecJpegEncodeParams_t::new();
+        let mut jpeg2k = nvimgcodecJpeg2kEncodeParams_t::new();
+        let mut chroma = None;
         let codec: &[u8] = match format {
             EncodeFormat::Jpeg {
                 quality,
                 optimized_huffman,
             } => {
-                out_info.chroma_subsampling = ChromaSubsampling::Css420;
+                chroma = Some(ChromaSubsampling::Css420);
                 params.quality_type = nvimgcodecQualityType_t::Quality;
                 params.quality_value = f32::from(quality.clamp(1, 100));
                 jpeg.optimized_huffman = c_int::from(optimized_huffman);
                 params.struct_next = (&raw mut jpeg).cast();
                 b"jpeg"
             }
-            EncodeFormat::Png => {
-                params.quality_type = nvimgcodecQualityType_t::Default;
-                b"png"
+            EncodeFormat::Png => b"png",
+            EncodeFormat::Jpeg2k {
+                psnr,
+                raw_codestream,
+            } => {
+                match psnr {
+                    Some(db) => {
+                        params.quality_type = nvimgcodecQualityType_t::Psnr;
+                        params.quality_value = db;
+                    }
+                    None => params.quality_type = nvimgcodecQualityType_t::Lossless,
+                }
+                if raw_codestream {
+                    jpeg2k.stream_type = nvimgcodecJpeg2kBitstreamType_t::J2k;
+                }
+                // Each level halves the image, so small images allow fewer. The
+                // settings are shared, so the smallest image in the batch decides.
+                let side = batch.iter().map(|i| i.width.min(i.height)).min();
+                jpeg2k.num_resolutions = side
+                    .and_then(u32::checked_ilog2)
+                    .map_or(1, |l| l.clamp(1, 6));
+                jpeg2k.mct_mode = 1;
+                params.struct_next = (&raw mut jpeg2k).cast();
+                b"jpeg2k"
             }
+            EncodeFormat::Webp { quality } => {
+                match quality {
+                    Some(q) => {
+                        params.quality_type = nvimgcodecQualityType_t::Quality;
+                        params.quality_value = f32::from(q.clamp(1, 100));
+                    }
+                    None => params.quality_type = nvimgcodecQualityType_t::Lossless,
+                }
+                b"webp"
+            }
+            EncodeFormat::Bmp => b"bmp",
         };
-        for (dst, &src) in out_info.codec_name.iter_mut().zip(codec) {
-            *dst = src as c_char;
+
+        // Declared first: the output streams write into these until destroyed.
+        let mut outputs: Vec<Vec<u8>> = vec![Vec::new(); batch.len()];
+        let output_base = outputs.as_mut_ptr();
+        let infos: Vec<RawImageInfo> = batch
+            .iter()
+            .map(|image| {
+                let mut info = rgb8_info(image.width, image.height);
+                if let Some(chroma) = chroma {
+                    info.chroma_subsampling = chroma;
+                }
+                for (dst, &src) in info.codec_name.iter_mut().zip(codec) {
+                    *dst = src as c_char;
+                }
+                info
+            })
+            .collect();
+
+        let create_stream = n.nvimgcodec_code_stream_create_to_host_mem()?;
+        let mut images: Vec<Image<'_>> = Vec::with_capacity(batch.len());
+        let mut code_streams: Vec<CodeStream<'_>> = Vec::with_capacity(batch.len());
+        for (index, (image, info)) in batch.iter().zip(&infos).enumerate() {
+            // The encoder only reads the image, so a shared borrow of the pixels
+            // suffices. The image is private to this call: `decode` can never be
+            // handed it.
+            let ptr = image.pixels.as_raw().0 as *mut core::ffi::c_void;
+            images.push(Image {
+                raw: create_rgb8_image(self.instance, ptr, image.width, image.height, stream)?,
+                _buf: PhantomData,
+            });
+            let mut raw_stream: nvimgcodecCodeStream_t = core::ptr::null_mut();
+            check(unsafe {
+                create_stream(
+                    self.instance.raw,
+                    &mut raw_stream,
+                    // SAFETY: `index < outputs.len()`, and `outputs` is not resized
+                    // or otherwise touched while the streams exist.
+                    output_base.add(index).cast(),
+                    resize_vec,
+                    info,
+                )
+            })?;
+            code_streams.push(CodeStream {
+                raw: raw_stream,
+                _data: PhantomData,
+            });
         }
 
-        // The encoder only reads the image, so a shared borrow of `pixels` suffices.
-        // The image is private to this call: `decode` can never be handed it.
-        let ptr = pixels.as_raw().0 as *mut core::ffi::c_void;
-        let image: Image<'_> = Image {
-            raw: create_rgb8_image(self.instance, ptr, width, height, stream)?,
-            _buf: PhantomData,
-        };
-
-        let mut out: Box<Vec<u8>> = Box::default();
-        let create_stream = n.nvimgcodec_code_stream_create_to_host_mem()?;
-        let mut raw_stream: nvimgcodecCodeStream_t = core::ptr::null_mut();
-        check(unsafe {
-            create_stream(
-                self.instance.raw,
-                &mut raw_stream,
-                (&raw mut *out).cast(),
-                resize_vec,
-                &out_info,
-            )
-        })?;
-        // Declared after `out`, so it is destroyed before the buffer it writes into.
-        let code_stream: CodeStream<'_> = CodeStream {
-            raw: raw_stream,
-            _data: PhantomData,
-        };
-
         let encode = n.nvimgcodec_encoder_encode()?;
-        let images = [image.raw];
-        let streams = [code_stream.raw];
+        let raw_images: Vec<_> = images.iter().map(|i| i.raw).collect();
+        let raw_streams: Vec<_> = code_streams.iter().map(|s| s.raw).collect();
         let mut future: nvimgcodecFuture_t = core::ptr::null_mut();
         check(unsafe {
             encode(
                 self.raw,
-                images.as_ptr(),
-                streams.as_ptr(),
-                1,
+                raw_images.as_ptr(),
+                raw_streams.as_ptr(),
+                count,
                 &params,
                 &mut future,
             )
@@ -715,19 +885,20 @@ impl<'i> Encoder<'i> {
         // Declared last, so dropped (and waited on) first.
         let future: Future<'_> = Future {
             raw: future,
-            batch: images.len(),
+            batch: batch.len(),
+            statuses: OnceCell::new(),
             _inputs: PhantomData,
         };
         future.wait()?;
         let ok = future.all_succeeded()?;
         drop(future);
-        drop(code_stream);
+        drop(code_streams);
         if !ok {
             return Err(Error::Status {
                 status: nvimgcodecStatus_t::EXECUTION_FAILED,
             });
         }
-        Ok(*out)
+        Ok(outputs)
     }
 }
 

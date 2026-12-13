@@ -167,3 +167,29 @@ fn device_from_raw_round_trips() {
     assert_eq!(Device::from_raw(raw).as_raw(), raw);
     assert_eq!(Device::from_raw(raw), dev);
 }
+
+/// `Context::primary` is the handle `PrimaryContext` gives, is made current,
+/// and dropping it releases only its own retain.
+#[test]
+fn context_primary_shares_the_primary_context() {
+    baracuda_driver::init().unwrap();
+    let device = baracuda_driver::Device::get(0).unwrap();
+    let held = baracuda_driver::PrimaryContext::retain(&device).unwrap();
+    let context = baracuda_driver::Context::primary(&device).unwrap();
+    assert_eq!(context.as_raw(), held.as_raw());
+    assert_eq!(
+        baracuda_driver::Context::current().unwrap(),
+        Some(held.as_raw())
+    );
+    let buffer = baracuda_driver::DeviceBuffer::from_slice(&context, &[1u32, 2, 3]).unwrap();
+    let mut back = [0u32; 3];
+    buffer.copy_to_host(&mut back).unwrap();
+    assert_eq!(back, [1, 2, 3]);
+    drop(buffer);
+    drop(context);
+    // `held` still keeps the context alive.
+    baracuda_driver::Context::primary(&device)
+        .unwrap()
+        .synchronize()
+        .unwrap();
+}
