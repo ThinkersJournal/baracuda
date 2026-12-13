@@ -917,6 +917,13 @@ pub mod builder {
             then_input: trtITensor_t,
             else_input: trtITensor_t,
         ) -> trtILayer_t;
+        pub fn trtNetworkAddTopK(
+            network: trtINetworkDefinition_t,
+            input: trtITensor_t,
+            op: i32,
+            k: i32,
+            axes: u32,
+        ) -> trtILayer_t;
         pub fn trtNetworkAddResize(
             network: trtINetworkDefinition_t,
             input: trtITensor_t,

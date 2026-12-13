@@ -153,6 +153,16 @@ trt_enum! {
 }
 
 trt_enum! {
+    /// `nvinfer1::TopKOperation`.
+    TopKOp {
+        /// Keep the largest elements, largest first.
+        Max = 0,
+        /// Keep the smallest elements, smallest first.
+        Min = 1,
+    }
+}
+
+trt_enum! {
     /// `nvinfer1::MatrixOperation`.
     MatrixOp {
         /// Use the operand as given.
@@ -652,6 +662,22 @@ impl Network<'_> {
             // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
             unsafe { ffi::trtNetworkAddReduce(self.raw, input.raw, op as i32, axes, keep_dims) };
         self.layer(raw, "addReduce")
+    }
+
+    /// The `k` largest or smallest elements along the one axis whose bit is set
+    /// in `axes`. Output 0 holds the values in `op` order, output 1 their
+    /// `Int32` positions along that axis. TensorRT allows only one of the last
+    /// four dimensions, and `k` up to 3840.
+    pub fn add_top_k<'a>(
+        &'a self,
+        input: &Tensor<'a>,
+        op: TopKOp,
+        k: i32,
+        axes: u32,
+    ) -> Result<Layer<'a>> {
+        // SAFETY: `self.raw` and `input.raw` are live handles of this network.
+        let raw = unsafe { ffi::trtNetworkAddTopK(self.raw, input.raw, op as i32, k, axes) };
+        self.layer(raw, "addTopK")
     }
 
     /// Softmax over the axes whose bits are set in `axes`.
