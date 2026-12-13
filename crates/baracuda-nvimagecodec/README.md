@@ -19,7 +19,8 @@ loading.
   blocks via `Future::wait()`.
 - **Metadata probe**: `CodeStream::image_info()` reports dimensions, codec
   name, sample format, and color spec without decoding.
-- Interleaved 8-bit RGB output via `Image::new_interleaved_rgb8`.
+- 8-bit RGB output, interleaved (`Image::new_interleaved_rgb8`) or planar
+  (`Image::new_planar_rgb8`).
 - **Encode** (`Encoder::encode_interleaved_rgb8`, or `..._batch_...`): device
   RGB8 buffers to JPEG (quality, optional optimized Huffman, 4:2:0), PNG,
   JPEG2000 (`.jp2` or `.j2k`, lossless or a PSNR target), WebP (lossless or
@@ -39,7 +40,7 @@ decode reported success while the buffer read back as zeros (nvImageCodec
 
 ### Deferred (Tier-2)
 
-Planar output, DICOM-specific settings and augmentation pipelines are follow-ups.
+DICOM-specific settings and augmentation pipelines are follow-ups.
 Augmentation belongs in a separate crate (`baracuda-cvcuda` / DALI), not here.
 
 ```rust,no_run

@@ -408,6 +408,49 @@ fn encode_tiff_uncompressed_and_lzw() {
     }
 }
 
+#[test]
+fn decode_to_planar_rgb() {
+    baracuda_driver::init().unwrap();
+    let ctx = Context::primary(&Device::get(0).unwrap()).unwrap();
+    let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
+    let encoder = Encoder::new(&instance).expect("nvimgcodecEncoderCreate");
+    let decoder = Decoder::new(&instance).expect("nvimgcodecDecoderCreate");
+
+    // Width and height differ, and so do the three channels.
+    let (w, h) = (96u32, 64u32);
+    let src = gradient(w, h);
+    let planes: Vec<u8> = (0..3)
+        .flat_map(|c| src.iter().skip(c).step_by(3).copied())
+        .collect();
+    let pixels = DeviceBuffer::from_slice(&ctx, &src).unwrap();
+    let decode = |format| {
+        let bytes = encoder
+            .encode_interleaved_rgb8(&pixels, w, h, format, None)
+            .expect("encode");
+        let stream = CodeStream::from_host_mem(&instance, &bytes).expect("code stream");
+        let mut buf: DeviceBuffer<u8> = DeviceBuffer::zeros(&ctx, src.len()).unwrap();
+        {
+            let image = Image::new_planar_rgb8(&instance, &mut buf, w, h, None).expect("image");
+            let future = decoder
+                .decode(&stream, &image, &DecodeParams::default())
+                .expect("decode");
+            future.wait().expect("future wait");
+            assert!(future.all_succeeded().expect("status"), "decode failed");
+        }
+        let mut host = vec![0u8; src.len()];
+        buf.copy_to_host(&mut host).unwrap();
+        host
+    };
+
+    assert!(decode(EncodeFormat::Png) == planes, "png");
+    let jpeg = decode(EncodeFormat::Jpeg {
+        quality: 95,
+        optimized_huffman: false,
+    });
+    let err = mean_abs_diff(&planes, &jpeg);
+    assert!(err < 3.0, "jpeg mean error {err:.2}");
+}
+
 /// A buffer outside the primary context is refused: decoding into one read back
 /// as zeros while reporting success.
 #[test]

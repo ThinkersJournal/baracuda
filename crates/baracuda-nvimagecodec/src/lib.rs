@@ -341,14 +341,12 @@ fn rgb8_info(width: u32, height: u32) -> RawImageInfo {
     info
 }
 
-fn create_rgb8_image(
+fn create_device_image(
     instance: &Instance,
     device_ptr: *mut core::ffi::c_void,
-    width: u32,
-    height: u32,
+    mut info: RawImageInfo,
     stream: Option<&Stream>,
 ) -> Result<nvimgcodecImage_t> {
-    let mut info = rgb8_info(width, height);
     info.buffer = device_ptr;
     info.buffer_kind = nvimgcodecImageBufferKind_t::StridedDevice;
     info.cuda_stream = stream_raw(stream);
@@ -358,6 +356,21 @@ fn create_rgb8_image(
     let mut raw: nvimgcodecImage_t = core::ptr::null_mut();
     check(unsafe { create(instance.raw, &mut raw, &info) })?;
     Ok(raw)
+}
+
+/// Description of 8-bit sRGB pixels as three tightly packed planes, R then G
+/// then B, each directly after the one before.
+fn planar_rgb8_info(width: u32, height: u32) -> RawImageInfo {
+    let mut info = rgb8_info(width, height);
+    info.sample_format = SampleFormat::PRGB;
+    info.num_planes = 3;
+    let mut plane = info.plane_info[0];
+    plane.num_channels = 1;
+    plane.row_stride = width as usize;
+    for slot in &mut info.plane_info[..3] {
+        *slot = plane;
+    }
+    info
 }
 
 /// An output image descriptor wrapping a caller-provided device buffer.
@@ -398,9 +411,37 @@ impl<'buf> Image<'buf> {
         stream: Option<&Stream>,
     ) -> Result<Self> {
         check_rgb8_len(buffer.len(), width, height);
+        Self::new_output(instance, buffer, rgb8_info(width, height), stream)
+    }
+
+    /// Like [`new_interleaved_rgb8`](Self::new_interleaved_rgb8), for
+    /// **planar 8-bit RGB**: `buffer` receives the whole R plane, then G, then
+    /// B, each `width * height` bytes with no padding.
+    ///
+    /// # Panics
+    ///
+    /// As for [`new_interleaved_rgb8`](Self::new_interleaved_rgb8).
+    pub fn new_planar_rgb8(
+        instance: &Instance,
+        buffer: &'buf mut DeviceBuffer<u8>,
+        width: u32,
+        height: u32,
+        stream: Option<&Stream>,
+    ) -> Result<Self> {
+        check_rgb8_len(buffer.len(), width, height);
+        Self::new_output(instance, buffer, planar_rgb8_info(width, height), stream)
+    }
+
+    /// `buffer` must already have been checked to hold what `info` describes.
+    fn new_output(
+        instance: &Instance,
+        buffer: &'buf mut DeviceBuffer<u8>,
+        info: RawImageInfo,
+        stream: Option<&Stream>,
+    ) -> Result<Self> {
         check_primary_context(buffer)?;
         let ptr = buffer.as_raw().0 as *mut core::ffi::c_void;
-        let raw = create_rgb8_image(instance, ptr, width, height, stream)?;
+        let raw = create_device_image(instance, ptr, info, stream)?;
         Ok(Self {
             raw,
             _buf: PhantomData,
@@ -858,7 +899,12 @@ impl<'i> Encoder<'i> {
             // handed it.
             let ptr = image.pixels.as_raw().0 as *mut core::ffi::c_void;
             images.push(Image {
-                raw: create_rgb8_image(self.instance, ptr, image.width, image.height, stream)?,
+                raw: create_device_image(
+                    self.instance,
+                    ptr,
+                    rgb8_info(image.width, image.height),
+                    stream,
+                )?,
                 _buf: PhantomData,
             });
             let mut raw_stream: nvimgcodecCodeStream_t = core::ptr::null_mut();
