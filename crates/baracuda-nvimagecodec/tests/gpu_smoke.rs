@@ -60,7 +60,7 @@ const MIN_PNG: &[u8] = &[
     0xAE, 0x42, 0x60, 0x82,
 ];
 
-fn decode_one(bytes: &[u8], label: &str) {
+fn decode_one(bytes: &[u8], label: &str, expected: [u8; 3]) {
     baracuda_driver::init().unwrap();
     let device = Device::get(0).unwrap();
     let ctx = Context::primary(&device).unwrap();
@@ -98,17 +98,17 @@ fn decode_one(bytes: &[u8], label: &str) {
 
     let mut host = [0u8; 3];
     buf.copy_to_host(&mut host).unwrap();
-    eprintln!("{label}: decoded pixel {host:?}");
+    assert_eq!(host, expected, "{label}: decoded pixel");
 }
 
 #[test]
 fn decode_tiny_jpeg() {
-    decode_one(MIN_JPEG, "jpeg");
+    decode_one(MIN_JPEG, "jpeg", [128, 128, 128]);
 }
 
 #[test]
 fn decode_tiny_png() {
-    decode_one(MIN_PNG, "png");
+    decode_one(MIN_PNG, "png", [255, 0, 0]);
 }
 
 #[test]
