@@ -3,7 +3,7 @@
 //! and a typed `UnsupportedKernel` (never an approximation) for everything else, naming what it declined.
 //!
 //! Stage 3 lowers the four statements ruled by board 434 C (`AsyncWait`, `CopyAsync`, `AsyncCommit`, `Collective`) for NVIDIA
-//! with a patent risk note; `cp.async` says it needs sm_80 in the interface, and the collectives are subgroup-scope only.
+//! only, and the source says so; `cp.async` says it needs sm_80 in the interface, and the collectives are subgroup-scope only.
 
 use baracuda_cuda_emit::Cuda;
 use unpopped::backend::{Backend, DtypeSupport, LowerError};
@@ -326,7 +326,7 @@ fn the_async_statements_lower_to_cp_async_and_say_they_need_sm80() {
         "cp.async.wait_group %0;",
         "\"n\"(0)",
         "if (((unsigned long long)_g | (unsigned long long)_s) & 3) __trap();",
-        "patent risk note (board 434 C",
+        "for CUDA on NVIDIA only (board 434 C)",
     ] {
         // `_g` is parenthesised by the emitter; match the pieces rather than the exact spacing
         let alt = want.replace(

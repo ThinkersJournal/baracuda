@@ -12,3 +12,5 @@ The CUTLASS NOTICE files and the vendored FlashInfer `VENDOR.md` were brought up
 Device-verified on sm_89 (RTX 4070 Laptop, driver 621.47), TensorRT 10.16.1.11: `cargo gpu-test -p
 baracuda-tensorrt-builder --features shim,device-tests --test builder_smoke`, 18 passed, 0 failed. Not covered: dynamic k,
 `Int64` positions.
+
+Docs, comments and emitted kernel notes were tidied: notes now state only which targets a statement is lowered for.

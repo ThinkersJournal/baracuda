@@ -26,8 +26,8 @@ library is not an sm_61 library and this note does not propose making it one.
   store fp16 where the format needs it. Do not choose fp16 arithmetic for speed on this card.
 - Quantised decode (Q4_K_M etc.): `__dp4a` is the one useful int8 primitive on sm_61. The existing MMVQ
   dot is the candidate; making it build for sm_61 is a build-matrix change, not a new kernel.
-  sm_61 MMVQ via `__dp4a`: portable in principle, BLOCKED by board 307 (the Nvidia quantized-dot-product
-  patent; MMVQ is one of the two kernels it names). PM ruling 2026-10-30: no build-matrix change for MMVQ
+  sm_61 MMVQ via `__dp4a`: portable in principle, BLOCKED by board 307.
+  PM ruling 2026-10-30: no build-matrix change for MMVQ
   while 307 is unruled.
 - Unified memory / peer access over the PEX switch: out of scope here.
 
