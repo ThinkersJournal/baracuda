@@ -8,15 +8,16 @@ at build time by `baracuda-cutlass-sys`.
 
 `kernels/include/baracuda_simt_broadcast_epilogue.h` is derived from NVIDIA CUTLASS v4.2.0 `include/cutlass/gemm/kernel/default_gemm_with_broadcast.h` (BSD 3-Clause, Copyright (c) 2017 - 2025 NVIDIA CORPORATION & AFFILIATES): a partial specialisation modelled on that file, modified by baracuda. The NVIDIA notice is reproduced verbatim in the header.
 
-The crate's API shape, plan-based architecture, and v0 SKU set
-(`{f16, bf16} × RCR × {sm80, sm90a}` with Identity epilogue, grouped GEMM
-as a first-class op with `prepare`/`run` separation and caller-supplied
-workspace) were specified by the Fuel ML library team during baracuda's
-Phase 4 design review. The Bias epilogue was originally planned but
-removed during round-1 review (advertised but unimplemented); per the
-team's roadmap it returns "after grouped GEMM lands and a real caller
-asks for it." Grouped GEMM landed in 4d as the team's high-priority
-deliverable for MoE workloads.
+The crate's API shape and plan-based architecture, with grouped GEMM as a
+first-class op (`prepare`/`run` separation and caller-supplied workspace),
+were specified by the Fuel ML library team during baracuda's Phase 4 design
+review. Grouped GEMM landed in 4d as the team's high-priority deliverable for
+MoE workloads.
+
+The shipped set has grown past that first `{f16, bf16} x RCR` design: the
+sources under `kernels/` add RRR layouts, TF32, f32, f64, s8/u8 (RCR only),
+bias epilogues and batched GEMM. All are sm_80 instantiations; the `sm90a`
+feature is wired but no sm_90a kernel is shipped.
 
 The build-time kernel-compilation infrastructure is provided by
 `baracuda-forge`, which itself derives from `cudaforge` by Guoqing Bao.

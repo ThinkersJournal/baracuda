@@ -95,8 +95,8 @@ the 2026-10-14 audit: every **PM** row except the upstream-only licence gaps was
 | G-3428 | `LICENSE-thirdparty.md` cited llama.cpp commit `25805fff`, which does not resolve in a full clone | **FIXED** (PR number kept, commit id flagged) |
 | G-FQ-1 | `vendor/fuel-q8_1/README` "Vendored commit: see git log" — no pin; matching refs are Fuel `e1070acf9`, candle `fd8448d2`; the xinfer origin rests on an `@author` comment + candle#3196 co-author line | PM |
 | G-FORGE-2 | NOTICE marks `compute_cap/parallel/hash/dependency.rs` "verbatim": they differ from `aa77db3` by 33/43/41/104 lines after stripping comments; `builder.rs` by 378; `error/toolkit/lib.rs` also modified and unnamed; no origin headers | PM |
-| G-CUTLASS-1 | `baracuda-cutlass{,-kernels}-sys/NOTICE` and `baracuda-cutlass/NOTICE` SKU descriptions are stale (not a licence defect) | open (docs; separate) |
-| G-FI-3 | `vendor/flashinfer/VENDOR.md` places `fp16.h` under `attention/`; the file is `include/flashinfer/fp16.h`. `fastdiv.cuh` has dead code (`numer`, `q` computed twice) — correctness not assessed | open |
+| G-CUTLASS-1 | `baracuda-cutlass{,-kernels}-sys/NOTICE` and `baracuda-cutlass/NOTICE` SKU descriptions are stale (not a licence defect) | fixed 2026-12-12: the `cutlass-kernels-sys` and `cutlass` NOTICE text updated (the `-sys` NOTICE has no SKU text) |
+| G-FI-3 | `vendor/flashinfer/VENDOR.md` places `fp16.h` under `attention/`; the file is `include/flashinfer/fp16.h`. `fastdiv.cuh` has dead code (`numer`, `q` computed twice) — correctness not assessed | fixed 2026-12-12: `fp16.h` entry moved in `VENDOR.md`; the dead code went with the 2026-11-12 `fastdiv.cuh` rewrite (#357) |
 
 ## 3a. Licence-file bucket applied (#174 `29c86a496`, manifest `0.0.1-alpha.102`, 2026-10-14)
 
