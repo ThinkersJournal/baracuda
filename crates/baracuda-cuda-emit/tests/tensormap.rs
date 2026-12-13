@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! ROADMAP S4: the tensor-map copies. `CopyTensor` (the tile load) with the `mbarrier` transaction count (`MbarArrive` with `tx`)
-//! it completes against, and `CopyTensorStore` (store and reduce) with the bulk groups it completes in.
+//! it completes against, `CopyTensorStore` (store and reduce) with the bulk groups it completes in, and `PrefetchTensor`.
 //!
 //! RUNTIME UNVERIFIED on hardware (no sm_90 device on the lane's box): what is checked is the emitted text, and that NVRTC and
 //! `ptxas -arch=sm_90a` accept the source.
@@ -120,6 +120,56 @@ fn a_cache_policy_is_refused_by_name() {
     match Cuda.lower_kernel(&kernel(2, Some(L2Eviction::Last))) {
         Err(LowerError::UnsupportedKernel { detail }) => {
             assert!(detail.contains("CopyTensor"), "{detail}");
+        }
+        other => panic!("must be refused: {:?}", other.map(|g| g.source)),
+    }
+}
+
+/// Thread 0 prefetches the tile into L2.
+fn prefetch(dims: usize, l2: Option<L2Eviction>) -> KernelFn {
+    let mut k = store(dims, ElementKind::F32, None).with_allocs(vec![]);
+    k.body = Block(vec![Stmt::If {
+        cond: ScalarExpr::Binary(
+            BinaryOp::CmpEq,
+            Box::new(ScalarExpr::Exec(ExecId::ThreadIdx(0))),
+            Box::new(u(0)),
+        ),
+        then: Block(vec![Stmt::PrefetchTensor {
+            src: 0,
+            map: buffer(1),
+            coords: (0..dims).map(|d| u(d as i64)).collect(),
+            l2,
+        }]),
+        els: Block(vec![]),
+    }]);
+    k
+}
+
+#[test]
+fn a_tile_prefetch_lowers_for_every_rank_and_waits_on_nothing() {
+    for dims in 1..=5usize {
+        let k = prefetch(dims, None);
+        check_kernel(&k).expect("well-formed");
+        let src = Cuda.lower_kernel(&k).expect("lowers").source;
+        let coords = (0..dims)
+            .map(|d| format!("%{}", d + 1))
+            .collect::<Vec<_>>()
+            .join(", ");
+        for want in [
+            format!("cp.async.bulk.prefetch.tensor.{dims}d.L2.global [%0, {{{coords}}}];"),
+            "#error \"tensor-map copies and expect_tx need sm_90 or newer\"".to_string(),
+        ] {
+            assert!(src.contains(&want), "{dims}d: missing `{want}`:\n{src}");
+        }
+        assert!(!src.contains("wait_group"), "{dims}d:\n{src}");
+    }
+}
+
+#[test]
+fn a_prefetch_with_a_cache_policy_is_refused_by_name() {
+    match Cuda.lower_kernel(&prefetch(2, Some(L2Eviction::Last))) {
+        Err(LowerError::UnsupportedKernel { detail }) => {
+            assert!(detail.contains("PrefetchTensor"), "{detail}");
         }
         other => panic!("must be refused: {:?}", other.map(|g| g.source)),
     }
@@ -256,7 +306,8 @@ mod nvrtc {
                 .enumerate()
                 .map(move |(i, &(op, elem, _))| (format!("store{d}-{i}"), store(d, elem, op)))
         });
-        for (tag, k) in loads.chain(stores) {
+        let prefetches = (1..=5).map(|d| (format!("prefetch{d}"), prefetch(d, None)));
+        for (tag, k) in loads.chain(stores).chain(prefetches) {
             let g = Cuda.lower_kernel(&k).expect("lowers");
             let ptx = c
                 .compile(&g.source, &g.name, 10_000)

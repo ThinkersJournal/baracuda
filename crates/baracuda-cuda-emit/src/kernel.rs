@@ -49,7 +49,9 @@
 //! with the address of the host-built `CUtensorMap` in a global buffer; `MbarArrive` with a transaction count lowers to
 //! `mbarrier.arrive.expect_tx`. NVIDIA only (board 619 A). `CopyTensorStore` lowers to the `.bulk_group` forms of
 //! `cp.async.bulk.tensor` and `cp.reduce.async.bulk.tensor`, with `BulkCommit` and `BulkWait` as `commit_group` and
-//! `wait_group`; a float `Min` or `Max` reduction is refused. The im2col mode and cache policies are refused by name.
+//! `wait_group`; a float `Min` or `Max` reduction is refused. `PrefetchTensor` lowers to
+//! `cp.async.bulk.prefetch.tensor.{1d..5d}.L2.global`, which completes on nothing. The im2col mode and cache policies are
+//! refused by name.
 //!
 //! # Tensor memory (ROADMAP S12a-1; runtime unverified, ptxas for `sm_100a` only)
 //!
@@ -1284,6 +1286,10 @@ impl Cx<'_> {
                 !im2col_offsets.is_empty(),
                 l2.is_some(),
             )?,
+            // ROADMAP S4: the tile prefetch into L2 (NVIDIA only). It names the map and the coordinates and nothing to wait on.
+            Stmt::PrefetchTensor {
+                map, coords, l2, ..
+            } => self.prefetch_tensor(map, coords, l2.is_some())?,
             // ROADMAP S4: the tile store and the reducing store, which complete in this thread's bulk groups (NVIDIA only).
             Stmt::CopyTensorStore {
                 dst,
@@ -1989,6 +1995,51 @@ impl Cx<'_> {
         self.line("}");
         self.tile_allocs.push(*alloc);
         self.mbar_used = true;
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    /// `cp.async.bulk.prefetch.tensor.{1d..5d}.L2.global` (PTX ISA 9.5; sm_90 or newer): one tile brought into L2 through the
+    /// map in a global buffer. It has no destination and no completion. The `cache_policy` operand is not built.
+    fn prefetch_tensor(
+        &mut self,
+        map: &Place,
+        coords: &[ScalarExpr],
+        l2: bool,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        if l2 {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchTensor` with an L2 eviction priority is not lowered by the CUDA backend yet"
+            )));
+        }
+        let Place::Logical { .. } = map else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchTensor` needs a tensor map in a global buffer"
+            )));
+        };
+        let dims = coords.len();
+        if !(1..=5).contains(&dims) {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchTensor` with {dims} coordinates (1 to 5)"
+            )));
+        }
+        let map_lv = self.place(map)?;
+        self.line("{");
+        self.depth += 1;
+        self.tile_coords(coords)?;
+        // Operands: %0 the map, %1.. the coordinates.
+        let list = (0..dims)
+            .map(|d| format!("%{}", d + 1))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let inputs: String = (0..dims).map(|d| format!(", \"r\"((int)_c{d})")).collect();
+        self.line(&format!(
+            "asm volatile(\"cp.async.bulk.prefetch.tensor.{dims}d.L2.global [%0, {{{list}}}];\" :: \"l\"(&{map_lv}){inputs} : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
         self.bulk_used = true;
         self.flagged = true;
         Ok(())
