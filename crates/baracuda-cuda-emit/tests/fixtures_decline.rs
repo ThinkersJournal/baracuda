@@ -24,6 +24,7 @@ const ALLOC: &str = "has no CUDA spelling";
 /// A kernel local of an element type the emitter does not compute in (`Bool` since the fixtures of unpopped 0.112); refused before any statement.
 const LOCAL: &str = "is not lowered (no CUDA spelling";
 
+/// (ROADMAP S3: `WgmmaFence`, `WgmmaCommit` and `WgmmaWait` lower too; the `Wgmma` fixture is row-major, which stays refused.)
 /// Variants the CUDA backend refuses today (every statement added by unpopped 0.112 and 0.116 is refused by name; none lowers), with where it stops them (fixtures-list order). Since ROADMAP S12a: `Collective`,
 /// `MbarInit`, `MbarArrive`, `MbarWait`, `Tcgen05Commit`, `Tcgen05Alloc`, `Tcgen05Dealloc`, `Tcgen05RelinquishPermit` and `Tcgen05Ld`
 /// LOWER (a subgroup launch of 32 lanes, a `Private` array and a `U64` barrier are spelled now), `MbarCompleteTx` and `CopyBulk` are refused at
@@ -74,9 +75,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("MatVec", STATEMENT),
     ("OuterAccumulate", STATEMENT),
     ("Wgmma", STATEMENT),
-    ("WgmmaFence", STATEMENT),
-    ("WgmmaCommit", STATEMENT),
-    ("WgmmaWait", STATEMENT),
     ("Tcgen05Mma", STATEMENT),
     ("Tcgen05MmaPair", LAUNCH),
     ("Tcgen05Cp", STATEMENT),
