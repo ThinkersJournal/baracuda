@@ -17,7 +17,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuda-emit"
-version = "0.116.0"
+version = "0.128.0"
 dependencies = [
  "unpopped",
  "unpopped-vocab",
@@ -277,9 +277,9 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "unpopped"
-version = "0.116.8"
+version = "0.128.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "854740c04a5a330ee30506563230d65ff1dd40a4391bd2dd125ded4702cac48a"
+checksum = "3037ae06746fba25a1682f1ecdcf013636c29a9d224af1db403af15b2e51bc2e"
 dependencies = [
  "libm",
  "serde",
@@ -289,9 +289,9 @@ dependencies = [
 
 [[package]]
 name = "unpopped-vocab"
-version = "0.116.8"
+version = "0.128.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "deed38d179206e8dea628d6cf23abcd5c3347069361c914fef7a5fac4d9fbe39"
+checksum = "09d02ee44bfb9853903e041b9717cf7107b3324c9a989018a26af66576ea3944"
 dependencies = [
  "float8",
  "half",
