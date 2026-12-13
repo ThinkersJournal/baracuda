@@ -189,6 +189,16 @@ trt_enum! {
 }
 
 trt_enum! {
+    /// `nvinfer1::BoundingBoxFormat`.
+    BoxFormat {
+        /// `(x1, y1, x2, y2)`, any two diagonal corners.
+        CornerPairs = 0,
+        /// `(x_center, y_center, width, height)`.
+        CenterSizes = 1,
+    }
+}
+
+trt_enum! {
     /// `nvinfer1::MatrixOperation`.
     MatrixOp {
         /// Use the operand as given.
@@ -897,6 +907,57 @@ impl Network<'_> {
             )
         };
         self.layer(raw, "addGridSample")
+    }
+
+    /// Positions of the non-zero elements of `input`. Output 0 is `Int32`
+    /// `[rank, count]` and output 1 the count. `count` depends on the data: bind
+    /// output 0 with `ExecutionContext::set_bounded_output`.
+    pub fn add_non_zero<'a>(&'a self, input: &Tensor<'a>) -> Result<Layer<'a>> {
+        // SAFETY: `self.raw` and `input.raw` are live handles of this network.
+        let raw = unsafe { ffi::trtNetworkAddNonZero(self.raw, self.own(input)?) };
+        self.layer(raw, "addNonZero")
+    }
+
+    /// Non-maximum suppression per batch entry and class. `boxes` is
+    /// `[batch, n, 4]` or `[batch, n, classes, 4]`, `scores` `[batch, n,
+    /// classes]`. A box is kept if its score exceeds `score_threshold` and its
+    /// overlap with each better box of its class is at most `iou_threshold`, up
+    /// to `max_per_class`. Output 0 is `Int32` `[count, 3]` rows of `(batch,
+    /// class, box)` and output 1 the count: bind output 0 with
+    /// `ExecutionContext::set_bounded_output`.
+    pub fn add_nms<'a>(
+        &'a self,
+        boxes: &Tensor<'a>,
+        scores: &Tensor<'a>,
+        max_per_class: i32,
+        iou_threshold: f32,
+        score_threshold: f32,
+        format: BoxFormat,
+    ) -> Result<Layer<'a>> {
+        // TensorRT takes the three limits as constant scalar tensors.
+        let scalar = Dims::new(&[]);
+        let max = self
+            .add_constant_i32(&scalar, &[max_per_class])?
+            .output(0)?;
+        let iou = self
+            .add_constant_f32(&scalar, &[iou_threshold])?
+            .output(0)?;
+        let score = self
+            .add_constant_f32(&scalar, &[score_threshold])?
+            .output(0)?;
+        // SAFETY: `self.raw` and every tensor handle are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddNms(
+                self.raw,
+                self.own(boxes)?,
+                self.own(scores)?,
+                self.own(&max)?,
+                self.own(&iou)?,
+                self.own(&score)?,
+                format as i32,
+            )
+        };
+        self.layer(raw, "addNMS")
     }
 
     /// Softmax over the axes whose bits are set in `axes`.

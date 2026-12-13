@@ -470,6 +470,7 @@ impl Engine<'_> {
         Ok(ExecutionContext {
             raw,
             _owner: PhantomData,
+            bounded: Default::default(),
         })
     }
 
@@ -492,6 +493,7 @@ impl Engine<'_> {
         Ok(ExecutionContext {
             raw,
             _owner: PhantomData,
+            bounded: Default::default(),
         })
     }
 
@@ -600,6 +602,8 @@ impl Drop for Engine<'_> {
 pub struct ExecutionContext<'e> {
     raw: sys::trtIExecutionContext_t,
     _owner: PhantomData<&'e Engine<'e>>,
+    /// Allocators installed by [`Self::set_bounded_output`], by tensor name.
+    bounded: core::cell::RefCell<Vec<(CString, *mut c_void)>>,
 }
 
 impl ExecutionContext<'_> {
@@ -635,12 +639,92 @@ impl ExecutionContext<'_> {
     ///   stream completes.
     pub unsafe fn set_tensor_address(&self, name: &str, addr: *mut c_void) -> Result<()> {
         let c = CString::new(name)?;
+        // A bounded output of this name would keep writing to its old buffer.
+        self.unset_bounded_output(&c)?;
         let ok = unsafe { sys::trtExecutionContextSetTensorAddress(self.raw, c.as_ptr(), addr) };
         if !ok {
             return Err(Error::Call {
                 op: "setTensorAddress",
             });
         }
+        Ok(())
+    }
+
+    /// Bind `capacity` bytes at `addr` to the output `name` whose size depends
+    /// on the data (non-zero, NMS). After [`Self::enqueue_v3`],
+    /// [`Self::bounded_output_shape`] gives the shape actually written. An
+    /// enqueue that asks for more than `capacity` bytes fails. TensorRT asks for
+    /// more than the result needs (512 bytes for 24 on 10.16), so leave room.
+    ///
+    /// # Safety
+    ///
+    /// As [`Self::set_tensor_address`], with `capacity` bytes valid at `addr`.
+    pub unsafe fn set_bounded_output(
+        &self,
+        name: &str,
+        addr: *mut c_void,
+        capacity: usize,
+    ) -> Result<()> {
+        // SAFETY: the caller's contract; this also drops an earlier allocator.
+        unsafe { self.set_tensor_address(name, addr)? };
+        let name = CString::new(name)?;
+        // SAFETY: the allocator only stores the pointer and the capacity.
+        let output = unsafe { sys::trtBoundedOutputCreate(addr, capacity as u64) };
+        if output.is_null() {
+            return Err(Error::NullHandle {
+                op: "boundedOutputCreate",
+            });
+        }
+        // SAFETY: `self.raw` is live, `name` outlives the call, and `output` lives
+        // until it is unset or the context is destroyed.
+        let ok =
+            unsafe { sys::trtExecutionContextSetOutputAllocator(self.raw, name.as_ptr(), output) };
+        if !ok {
+            // SAFETY: TensorRT rejected it, so nothing else holds it.
+            unsafe { sys::trtBoundedOutputDestroy(output) };
+            return Err(Error::Call {
+                op: "setOutputAllocator",
+            });
+        }
+        self.bounded.borrow_mut().push((name, output));
+        Ok(())
+    }
+
+    /// The shape the last enqueue reported for a bounded output, or `None` if
+    /// `name` is not one or nothing was reported.
+    pub fn bounded_output_shape(&self, name: &str) -> Result<Option<Dims>> {
+        let name = CString::new(name)?;
+        let bounded = self.bounded.borrow();
+        let Some((_, output)) = bounded.iter().find(|(n, _)| *n == name) else {
+            return Ok(None);
+        };
+        let mut raw = Dims::new(&[]).to_raw();
+        // SAFETY: `output` is a live allocator owned by this context; `raw` is writable.
+        let reported = unsafe { sys::trtBoundedOutputShape(*output, &mut raw) };
+        Ok(reported.then(|| Dims::from_raw(raw)))
+    }
+
+    fn unset_bounded_output(&self, name: &CString) -> Result<()> {
+        let mut bounded = self.bounded.borrow_mut();
+        let Some(i) = bounded.iter().position(|(n, _)| n == name) else {
+            return Ok(());
+        };
+        // SAFETY: `self.raw` is live and `name` outlives the call.
+        let ok = unsafe {
+            sys::trtExecutionContextSetOutputAllocator(
+                self.raw,
+                name.as_ptr(),
+                core::ptr::null_mut(),
+            )
+        };
+        if !ok {
+            return Err(Error::Call {
+                op: "setOutputAllocator",
+            });
+        }
+        let (_, output) = bounded.swap_remove(i);
+        // SAFETY: just unset, so the context no longer holds it.
+        unsafe { sys::trtBoundedOutputDestroy(output) };
         Ok(())
     }
 
@@ -718,6 +802,10 @@ impl ExecutionContext<'_> {
     ///
     /// [`enqueue_v3`]: ExecutionContext::enqueue_v3
     pub unsafe fn enqueue_v3_raw(&self, stream: cudaStream_t) -> Result<()> {
+        for (_, output) in self.bounded.borrow().iter() {
+            // SAFETY: a live allocator owned by this context.
+            unsafe { sys::trtBoundedOutputReset(*output) };
+        }
         let ok = unsafe { sys::trtExecutionContextEnqueueV3(self.raw, stream) };
         if !ok {
             return Err(Error::Call { op: "enqueueV3" });
@@ -729,6 +817,10 @@ impl ExecutionContext<'_> {
 impl Drop for ExecutionContext<'_> {
     fn drop(&mut self) {
         unsafe { sys::trtExecutionContextDestroy(self.raw) };
+        for (_, output) in self.bounded.get_mut().drain(..) {
+            // SAFETY: the context that used it is gone.
+            unsafe { sys::trtBoundedOutputDestroy(output) };
+        }
     }
 }
 

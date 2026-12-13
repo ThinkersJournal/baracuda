@@ -40,6 +40,38 @@ using namespace nvinfer1;
 
 namespace {
 
+// An `IOutputAllocator` over one caller-owned buffer: it never allocates, it
+// refuses a request larger than the buffer, and it records the output's shape.
+class BoundedOutput final : public IOutputAllocator {
+public:
+    BoundedOutput(void* buffer, std::uint64_t capacity) noexcept
+        : buffer_(buffer), capacity_(capacity) {}
+
+#if NV_TENSORRT_VERSION >= 100000
+    void* reallocateOutputAsync(const char*, void*, std::uint64_t size, std::uint64_t,
+                                cudaStream_t) noexcept override {
+        return size <= capacity_ ? buffer_ : nullptr;
+    }
+#else
+    void* reallocateOutput(const char*, void*, std::uint64_t size, std::uint64_t) noexcept override {
+        return size <= capacity_ ? buffer_ : nullptr;
+    }
+#endif
+
+    void notifyShape(const char*, const Dims& shape) noexcept override {
+        dims = shape;
+        reported = true;
+    }
+
+    Dims dims{};
+    bool reported = false;
+
+private:
+    void* buffer_;
+    std::uint64_t capacity_;
+};
+
+
 // An `ILogger` that forwards every message to a Rust callback. TensorRT keeps
 // one logger per process and may keep the `ILogger*` it was first handed for as
 // long as any builder or runtime lives, so the Rust side creates exactly one of
@@ -170,6 +202,33 @@ void* trtExecutionContextGetTensorAddress(void* context, const char* name) noexc
 bool trtExecutionContextEnqueueV3(void* context, void* stream) noexcept {
     return static_cast<IExecutionContext*>(context)->enqueueV3(
         reinterpret_cast<cudaStream_t>(stream));
+}
+
+// ---- bounded outputs ----------------------------------------------------
+
+void* trtBoundedOutputCreate(void* buffer, std::uint64_t capacity) noexcept {
+    return new (std::nothrow) BoundedOutput(buffer, capacity);
+}
+
+void trtBoundedOutputDestroy(void* output) noexcept {
+    delete static_cast<BoundedOutput*>(output);
+}
+
+void trtBoundedOutputReset(void* output) noexcept {
+    static_cast<BoundedOutput*>(output)->reported = false;
+}
+
+bool trtBoundedOutputShape(void* output, Dims* dims) noexcept {
+    auto* bounded = static_cast<BoundedOutput*>(output);
+    if (bounded->reported) {
+        *dims = bounded->dims;
+    }
+    return bounded->reported;
+}
+
+bool trtExecutionContextSetOutputAllocator(void* context, const char* name, void* output) noexcept {
+    return static_cast<IExecutionContext*>(context)->setOutputAllocator(
+        name, static_cast<BoundedOutput*>(output));
 }
 
 // ---- IHostMemory --------------------------------------------------------
@@ -418,6 +477,31 @@ void* trtNetworkAddGridSample(void* network, void* in, void* grid, std::int32_t 
         if (!layer->setSampleMode(static_cast<SampleMode>(sampleMode))) {
             return nullptr;
         }
+    }
+    return Out(layer);
+}
+
+void* trtNetworkAddNonZero(void* network, void* in) noexcept {
+#if NV_TENSORRT_VERSION >= 101400
+    return Out(asNetwork(network)->addNonZero(*asTensor(in), DataType::kINT32));
+#else
+    return Out(asNetwork(network)->addNonZero(*asTensor(in)));
+#endif
+}
+
+void* trtNetworkAddNms(void* network, void* boxes, void* scores, void* maxPerClass, void* iou,
+                       void* score, std::int32_t format) noexcept {
+#if NV_TENSORRT_VERSION >= 101400
+    auto* layer = asNetwork(network)->addNMS(*asTensor(boxes), *asTensor(scores),
+                                             *asTensor(maxPerClass), DataType::kINT32);
+#else
+    auto* layer = asNetwork(network)->addNMS(*asTensor(boxes), *asTensor(scores),
+                                             *asTensor(maxPerClass));
+#endif
+    if (layer != nullptr) {
+        layer->setInput(3, *asTensor(iou));
+        layer->setInput(4, *asTensor(score));
+        layer->setBoundingBoxFormat(static_cast<BoundingBoxFormat>(format));
     }
     return Out(layer);
 }

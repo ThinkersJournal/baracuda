@@ -315,6 +315,20 @@ unsafe extern "C" {
         name: *const c_char,
         data: *mut c_void,
     ) -> bool;
+    /// An output allocator over `capacity` bytes at `buffer`; null on failure.
+    pub fn trtBoundedOutputCreate(buffer: *mut c_void, capacity: u64) -> *mut c_void;
+    /// Destroy an allocator that no context still uses.
+    pub fn trtBoundedOutputDestroy(output: *mut c_void);
+    /// Forget the reported shape.
+    pub fn trtBoundedOutputReset(output: *mut c_void);
+    /// Copy the reported shape into `dims`; `false` if none was reported.
+    pub fn trtBoundedOutputShape(output: *mut c_void, dims: *mut trtDims_t) -> bool;
+    /// `setOutputAllocator`; a null `output` unsets it.
+    pub fn trtExecutionContextSetOutputAllocator(
+        ctx: trtIExecutionContext_t,
+        name: *const c_char,
+        output: *mut c_void,
+    ) -> bool;
     /// TensorRT shim: Execution Context Get Tensor Address.
     pub fn trtExecutionContextGetTensorAddress(
         ctx: trtIExecutionContext_t,
@@ -567,6 +581,51 @@ mod shim_stubs {
         _ctx: trtIExecutionContext_t,
         _name: *const c_char,
         _data: *mut c_void,
+    ) -> bool {
+        false
+    }
+    /// Shim no-op; always null.
+    ///
+    /// # Safety
+    ///
+    /// `buffer` is only stored.
+    #[inline]
+    pub unsafe fn trtBoundedOutputCreate(_buffer: *mut c_void, _capacity: u64) -> *mut c_void {
+        core::ptr::null_mut()
+    }
+    /// Shim no-op.
+    ///
+    /// # Safety
+    ///
+    /// `output` must be live and unused by any context.
+    #[inline]
+    pub unsafe fn trtBoundedOutputDestroy(_output: *mut c_void) {}
+    /// Shim no-op.
+    ///
+    /// # Safety
+    ///
+    /// `output` must be live.
+    #[inline]
+    pub unsafe fn trtBoundedOutputReset(_output: *mut c_void) {}
+    /// Shim no-op; never reports a shape.
+    ///
+    /// # Safety
+    ///
+    /// `output` must be live and `dims` writable.
+    #[inline]
+    pub unsafe fn trtBoundedOutputShape(_output: *mut c_void, _dims: *mut trtDims_t) -> bool {
+        false
+    }
+    /// Shim no-op; always fails.
+    ///
+    /// # Safety
+    ///
+    /// `ctx` and `name` must be valid, `output` live or null.
+    #[inline]
+    pub unsafe fn trtExecutionContextSetOutputAllocator(
+        _ctx: trtIExecutionContext_t,
+        _name: *const c_char,
+        _output: *mut c_void,
     ) -> bool {
         false
     }
@@ -968,6 +1027,19 @@ pub mod builder {
             interpolation: i32,
             align_corners: bool,
             sample_mode: i32,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddNonZero(
+            network: trtINetworkDefinition_t,
+            input: trtITensor_t,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddNms(
+            network: trtINetworkDefinition_t,
+            boxes: trtITensor_t,
+            scores: trtITensor_t,
+            max_per_class: trtITensor_t,
+            iou_threshold: trtITensor_t,
+            score_threshold: trtITensor_t,
+            format: i32,
         ) -> trtILayer_t;
         pub fn trtNetworkAddResize(
             network: trtINetworkDefinition_t,
