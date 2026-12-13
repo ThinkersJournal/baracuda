@@ -8,7 +8,7 @@
 //! are refused by name.
 
 use baracuda_cuda_emit::Cuda;
-use unpopped::backend::{Backend, LowerError};
+use unpopped::backend::Backend;
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
