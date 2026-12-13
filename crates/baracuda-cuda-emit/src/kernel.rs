@@ -41,7 +41,13 @@
 //!
 //! `MbarInit`, `MbarArrive` (no transaction count) and `MbarWait` lower to the plain sm_80 spellings of `mbarrier.init`,
 //! `mbarrier.arrive` and a `mbarrier.test_wait.parity` loop on a `Shared` allocation of 64-bit elements (`U64`, as the published fixtures declare it, or `I64`); `#error` guard
-//! below sm_80. An `MbarArrive` with a transaction count and `MbarCompleteTx` are refused by name.
+//! below sm_80. `MbarCompleteTx` is refused by name.
+//!
+//! # Tensor-map copies (ROADMAP S4; runtime unverified, ptxas for `sm_90a` only)
+//!
+//! `CopyTensor` (the tile load) lowers to `cp.async.bulk.tensor.{1d..5d}.shared::cluster.global.mbarrier::complete_tx::bytes`,
+//! with the address of the host-built `CUtensorMap` in a global buffer; `MbarArrive` with a transaction count lowers to
+//! `mbarrier.arrive.expect_tx`. NVIDIA only (board 619 A). The im2col mode and cache policies are refused by name.
 //!
 //! # Tensor memory (ROADMAP S12a-1; runtime unverified, ptxas for `sm_100a` only)
 //!
@@ -376,6 +382,10 @@ struct Cx<'a> {
     mbar_used: bool,
     /// The kernel uses an `mma.sync` statement (needs sm_80 or newer).
     mma_used: bool,
+    /// The kernel uses a tensor-map copy or an `mbarrier` arrive with a transaction count (needs sm_90 or newer; ROADMAP S4).
+    bulk_used: bool,
+    /// The `Shared` allocations a tensor-map copy writes into: declared 128-byte aligned.
+    tile_dsts: Vec<u32>,
     /// The kernel lowers a statement restricted to NVIDIA targets (board 434 C).
     flagged: bool,
     /// The kernels a `LaunchGrid` may start: empty outside [`lower_launch_module`].
@@ -1215,24 +1225,45 @@ impl Cx<'_> {
                 ));
             }
             Stmt::MbarArrive { bar, tx } => {
-                if tx.is_some() {
-                    return Err(refuse(format!(
-                        "kernel `{}`: an `MbarArrive` with a transaction count (`mbarrier.arrive.expect_tx`) is not lowered (ROADMAP S12)",
-                        self.k.name
-                    )));
-                }
                 let addr = self.mbar_addr(bar, "MbarArrive")?;
+                let tx = tx.as_ref().map(|e| self.ex(e)).transpose()?;
                 self.mbar_used = true;
                 self.line("{");
                 self.depth += 1;
                 self.line("unsigned long long _st;");
-                self.line(&format!(
-                    "asm volatile(\"mbarrier.arrive.shared::cta.b64 %0, [%1];\" : \"=l\"(_st) : \"r\"({addr}) : \"memory\");"
-                ));
+                if let Some(tx) = tx {
+                    // The plain `expect_tx` (no multicast, no `ctaMask`): arrive once and add the bytes the phase must see complete.
+                    self.bulk_used = true;
+                    self.line(&format!(
+                        "asm volatile(\"mbarrier.arrive.expect_tx.shared::cta.b64 %0, [%1], %2;\" : \"=l\"(_st) : \"r\"({addr}), \"r\"((unsigned int)({tx})) : \"memory\");"
+                    ));
+                } else {
+                    self.line(&format!(
+                        "asm volatile(\"mbarrier.arrive.shared::cta.b64 %0, [%1];\" : \"=l\"(_st) : \"r\"({addr}) : \"memory\");"
+                    ));
+                }
                 self.line("(void)_st;");
                 self.depth -= 1;
                 self.line("}");
             }
+            // ROADMAP S4: the tile load through a host-built tensor map (NVIDIA only, board 619 A). One thread issues it, which the
+            // kernel arranges; the box, and so the byte count the barrier completes, is in the map.
+            Stmt::CopyTensor {
+                dst,
+                map,
+                coords,
+                bar,
+                im2col_offsets,
+                l2,
+                ..
+            } => self.copy_tensor(
+                dst,
+                map,
+                coords,
+                bar,
+                !im2col_offsets.is_empty(),
+                l2.is_some(),
+            )?,
             Stmt::MbarWait { bar, parity } => {
                 let addr = self.mbar_addr(bar, "MbarWait")?;
                 let q = self.ex(parity)?;
@@ -1832,6 +1863,66 @@ impl Cx<'_> {
         Ok(())
     }
 
+    /// `cp.async.bulk.tensor.{1d..5d}` from global memory into `Shared` (PTX ISA 9.5 5.5.4; sm_90 or newer). The map's address is
+    /// that of its first element in a global buffer. The `.im2col` mode and the `cache_policy` operand are not built.
+    fn copy_tensor(
+        &mut self,
+        dst: &Place,
+        map: &Place,
+        coords: &[ScalarExpr],
+        bar: &Place,
+        im2col: bool,
+        l2: bool,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        if im2col || l2 {
+            return Err(refuse(format!(
+                "kernel `{name}`: `CopyTensor` in the im2col mode or with an L2 eviction priority is not lowered by the CUDA backend yet"
+            )));
+        }
+        let (Place::Alloc { alloc, .. }, Place::Logical { .. }) = (dst, map) else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `CopyTensor` needs a `Shared` allocation destination and a tensor map in a global buffer"
+            )));
+        };
+        let dims = coords.len();
+        if !(1..=5).contains(&dims) {
+            return Err(refuse(format!(
+                "kernel `{name}`: `CopyTensor` with {dims} coordinates (1 to 5)"
+            )));
+        }
+        let bar_addr = self.mbar_addr(bar, "CopyTensor")?;
+        let lv = self.place(dst)?;
+        let dst_addr = format!("(unsigned int)__cvta_generic_to_shared(&{lv})");
+        let map_lv = self.place(map)?;
+        self.line("{");
+        self.depth += 1;
+        for (d, c) in coords.iter().enumerate() {
+            let v = self.ex(c)?;
+            self.line(&format!("long long _c{d} = (long long)({v});"));
+            self.line(&format!(
+                "if (_c{d} < -2147483648ll || _c{d} > 2147483647ll) __trap();"
+            ));
+        }
+        // Operands: %0 the destination, %1 the map, %2.. the coordinates, then the barrier.
+        let list = (0..dims)
+            .map(|d| format!("%{}", d + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let bar_op = dims + 2;
+        let inputs: String = (0..dims).map(|d| format!("\"r\"((int)_c{d}), ")).collect();
+        self.line(&format!(
+            "asm volatile(\"cp.async.bulk.tensor.{dims}d.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1, {{{list}}}], [%{bar_op}];\" :: \"r\"({dst_addr}), \"l\"(&{map_lv}), {inputs}\"r\"({bar_addr}) : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        self.tile_dsts.push(*alloc);
+        self.mbar_used = true;
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
     /// The shared-memory address of the `mbarrier` object at `bar`: a place of a `Shared` allocation of 64-bit elements.
     fn mbar_addr(&mut self, bar: &Place, what: &str) -> Result<String, LowerError> {
         let name = self.k.name.clone();
@@ -2216,12 +2307,14 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     let mut ptrs = Vec::new();
     for (i, p) in k.params.iter().enumerate() {
         if let ParamKind::Buffer { elem, role, .. } = &p.kind {
-            let t = value_ctype(*elem).ok_or_else(|| {
-                refuse(format!(
-                    "kernel `{}`: buffer `{}` of element type {elem:?} has no CUDA spelling",
-                    k.name, p.name
-                ))
-            })?;
+            let t = alloc_ctype(*elem)
+                .or_else(|| value_ctype(*elem))
+                .ok_or_else(|| {
+                    refuse(format!(
+                        "kernel `{}`: buffer `{}` of element type {elem:?} has no CUDA spelling",
+                        k.name, p.name
+                    ))
+                })?;
             let q = if matches!(role, BufferRole::Read) {
                 "const "
             } else {
@@ -2244,6 +2337,8 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         wgmma_d: Vec::new(),
         mbar_used: false,
         mma_used: false,
+        bulk_used: false,
+        tile_dsts: Vec::new(),
         flagged: false,
         children,
         launch_used: false,
@@ -2293,6 +2388,17 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         cx.out = cx.out.replace(WGMMA_REGISTER_BARRIER, barrier.trim_end());
     }
 
+    // A tensor-map copy's destination is declared 128-byte aligned (a half tile already is).
+    for &d in &cx.tile_dsts {
+        let decl = &k.allocs[d as usize];
+        if let Some(t) = alloc_ctype(decl.elem) {
+            cx.out = cx.out.replace(
+                &format!("__shared__ {t} sh{d}["),
+                &format!("__shared__ __align__(128) {t} sh{d}["),
+            );
+        }
+    }
+
     let (name, sname) = symbols(&ident(&k.name));
     let mut types = format!("struct {sname} {{\n");
     for f in &block.fields {
@@ -2315,6 +2421,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.mbar_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mbarrier needs sm_80 or newer\"\n#endif\n");
+    }
+    if cx.bulk_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \"tensor-map copies and expect_tx need sm_90 or newer\"\n#endif\n");
     }
     if cx.mma_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mma.sync needs sm_80 or newer\"\n#endif\n");
@@ -2356,6 +2465,10 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.mbar_used {
         iface = iface.with_requires("mbarrier (sm_80 or newer)");
+    }
+    if cx.bulk_used {
+        iface = iface
+            .with_requires("tensor-map copies and mbarrier transaction counts (sm_90 or newer)");
     }
     if cx.mma_used {
         iface = iface.with_requires("mma.sync (sm_80 or newer)");

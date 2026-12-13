@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! ROADMAP S4: `CopyTensor` (the tile load through a host-built tensor map) lowered to `cp.async.bulk.tensor.{1d..5d}`, with the
+//! `mbarrier` transaction count (`MbarArrive` with `tx`) the load completes against.
+//!
+//! RUNTIME UNVERIFIED on hardware (no sm_90 device on the lane's box): what is checked is the emitted text, and that NVRTC and
+//! `ptxas -arch=sm_90a` accept the source.
+
+use baracuda_cuda_emit::Cuda;
+use unpopped::backend::{Backend, LowerError};
+use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace};
+use unpopped::ir::{BinaryOp, ScalarExpr};
+use unpopped::kernel::{Block, BufferRole, KernelFn, L2Eviction, Param, Place, Stmt, check_kernel};
+use unpopped_vocab::ElementKind;
+
+fn u(v: i64) -> ScalarExpr {
+    ScalarExpr::ConstInt(v.into(), ElementKind::U32)
+}
+fn alloc(a: u32) -> Place {
+    Place::Alloc {
+        alloc: a,
+        index: u(0),
+    }
+}
+fn buffer(b: u32) -> Place {
+    Place::Logical {
+        buffer: b,
+        coords: vec![u(0)],
+    }
+}
+
+/// Buffers: 0 the tensor, 1 its map (16 `U64`). Allocations: 0 the tile, 1 the barrier. Thread 0 arrives with the byte count,
+/// loads the tile and waits.
+fn kernel(dims: usize, l2: Option<L2Eviction>) -> KernelFn {
+    KernelFn::new(
+        "tm",
+        ElementKind::F32,
+        vec![
+            Param::buffer("t", ElementKind::F32, BufferRole::Read, Some(1)),
+            Param::buffer("map", ElementKind::U64, BufferRole::Read, Some(1)),
+        ],
+        vec![],
+        Block(vec![Stmt::If {
+            cond: ScalarExpr::Binary(
+                BinaryOp::CmpEq,
+                Box::new(ScalarExpr::Exec(ExecId::ThreadIdx(0))),
+                Box::new(u(0)),
+            ),
+            then: Block(vec![
+                Stmt::MbarInit {
+                    bar: alloc(1),
+                    count: u(1),
+                },
+                Stmt::MbarArrive {
+                    bar: alloc(1),
+                    tx: Some(u(256)),
+                },
+                Stmt::CopyTensor {
+                    dst: alloc(0),
+                    src: 0,
+                    map: buffer(1),
+                    coords: (0..dims).map(|d| u(d as i64)).collect(),
+                    bar: alloc(1),
+                    im2col_offsets: vec![],
+                    l2,
+                },
+                Stmt::MbarWait {
+                    bar: alloc(1),
+                    parity: u(0),
+                },
+            ]),
+            els: Block(vec![]),
+        }]),
+    )
+    .with_allocs(vec![
+        AllocDecl::new(
+            "tile",
+            MemorySpace::Shared,
+            ElementKind::F32,
+            Extent::Static(64),
+        ),
+        AllocDecl::new(
+            "bar",
+            MemorySpace::Shared,
+            ElementKind::U64,
+            Extent::Static(1),
+        ),
+    ])
+    .with_launch(LaunchShape::new([32, 1, 1], [1, 1, 1]))
+}
+
+#[test]
+fn a_tile_load_lowers_for_every_rank_and_aligns_its_destination() {
+    for dims in 1..=5usize {
+        let k = kernel(dims, None);
+        check_kernel(&k).expect("well-formed");
+        let g = Cuda.lower_kernel(&k).expect("lowers");
+        let src = &g.source;
+        let coords = (0..dims)
+            .map(|d| format!("%{}", d + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        for want in [
+            format!(
+                "cp.async.bulk.tensor.{dims}d.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1, {{{coords}}}], [%{}];",
+                dims + 2
+            ),
+            "mbarrier.arrive.expect_tx.shared::cta.b64 %0, [%1], %2;".to_string(),
+            "__shared__ __align__(128) float sh0[64];".to_string(),
+            "#error \"tensor-map copies and expect_tx need sm_90 or newer\"".to_string(),
+        ] {
+            assert!(src.contains(&want), "{dims}d: missing `{want}`:\n{src}");
+        }
+    }
+}
+
+#[test]
+fn a_cache_policy_is_refused_by_name() {
+    match Cuda.lower_kernel(&kernel(2, Some(L2Eviction::Last))) {
+        Err(LowerError::UnsupportedKernel { detail }) => {
+            assert!(detail.contains("CopyTensor"), "{detail}");
+        }
+        other => panic!("must be refused: {:?}", other.map(|g| g.source)),
+    }
+}
+
+#[cfg(all(feature = "nvrtc", feature = "device-tests"))]
+mod nvrtc {
+    use super::*;
+    use baracuda_cuda_emit::NvrtcCompiler;
+    use baracuda_driver::require_optional;
+    use unpopped::jit::Compiler;
+    use unpopped_vocab::TargetId;
+
+    fn ptxas() -> Option<std::path::PathBuf> {
+        let exe = if cfg!(windows) { "ptxas.exe" } else { "ptxas" };
+        let mut cands: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(p) = std::env::var_os("CUDA_PATH") {
+            cands.push(std::path::PathBuf::from(p).join("bin").join(exe));
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            cands.extend(std::env::split_paths(&path).map(|d| d.join(exe)));
+        }
+        cands.into_iter().find(|c| c.is_file())
+    }
+
+    /// The kernels are accepted by NVRTC and `ptxas -arch=sm_90a`. Nothing runs.
+    #[test]
+    fn the_tile_loads_are_accepted_by_nvrtc_and_ptxas_for_sm_90a() {
+        let exe = require_optional!(ptxas(), "ptxas from the CUDA toolkit (CUDA_PATH or PATH)");
+        let c = NvrtcCompiler::new(TargetId::parse("cuda:sm90a").expect("token"))
+            .expect("nvrtc target sm_90a");
+        for dims in 1..=5usize {
+            let g = Cuda.lower_kernel(&kernel(dims, None)).expect("lowers");
+            let ptx = c
+                .compile(&g.source, &g.name, 10_000)
+                .unwrap_or_else(|e| panic!("{dims}d: nvrtc: {e:?}\n{}", g.source));
+            let dir =
+                std::env::temp_dir().join(format!("baracuda-tm-{}-{dims}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("temp dir");
+            let (src, out) = (dir.join("k.ptx"), dir.join("k.cubin"));
+            std::fs::write(&src, &ptx).expect("write ptx");
+            let r = std::process::Command::new(&exe)
+                .args(["-arch=sm_90a", "-o"])
+                .arg(&out)
+                .arg(&src)
+                .output()
+                .expect("ptxas runs");
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(
+                r.status.success(),
+                "{dims}d: ptxas: {}{}",
+                String::from_utf8_lossy(&r.stdout),
+                String::from_utf8_lossy(&r.stderr)
+            );
+        }
+    }
+}
