@@ -126,12 +126,21 @@ cp src/csrc/kernels/{mhc_layer,fused_rmsnorm_matmul,rmsnorm,sinkhorn_knopp,strea
 cp LICENSE <baracuda>/vendor/mhc/
 ```
 
+## Local modification: `src/stream_ops.cuh` (2026-12-13)
+
+Five kernels loaded the `n x n` mixing matrix (or wrote its partial sums) with `if (threadIdx.x < n * n)` in a
+256-thread block, so for `n > 16` the entries past 256 were never loaded or written: the forward output, `d_x` and
+`d_H_res` were wrong, with no error. The affected kernels are the two forward mix kernels, the two `dx_dy` backward
+kernels and the `d_M` partials kernel. Each load now loops in steps of `BLOCK_SIZE`; the changed lines are marked
+`baracuda:`. Verified against an f64 reference and central differences at `n` = 1, 2, 3, 8, 16, 17 and 31
+(`tests/hyper_connection_smoke.rs`). Re-apply after re-vendoring.
+
 ## Known defect in the vendored Sinkhorn-Knopp backward (found 2026-10-31)
 
 `src/sinkhorn_knopp.cuh` `sinkhorn_knopp_backward` (both the checkpointed and the generic kernel) applies
 `d = d - y * sum(d * y)` per normalisation step and omits the `1/sum` factor. The adjoint of `y = x / sum(x)` is
 `dx = (dy - sum(dy * y)) / sum(x)`, so the upstream result is wrong (about `n` times too large for
-`K = exp(H)` near uniform). The vendored files stay byte-identical; baracuda's launcher
+`K = exp(H)` near uniform). This file stays byte-identical; baracuda's launcher
 (`kernels/attention/mhc_launcher.cu`, `mhc_sinkhorn_backward_exact_kernel`) uses its own adjoint, verified
 against central differences (`tests/hyper_connection_smoke.rs`). Reported upstream:
 AndreSlavescu/mHC.cu#11 (2026-11-06); details, repro and patch in `docs/mhc-upstream-backward-defects.md`. The C++

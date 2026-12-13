@@ -2,7 +2,8 @@
 // Vendored from AndreSlavescu/mHC.cu (commit a426939c2dbc11c443db041bcff12b65d1b6482a)
 // upstream: https://github.com/AndreSlavescu/mHC.cu
 // Copyright (c) 2026 Andre Slavescu — MIT License (see LICENSE next to this dir)
-// Brought into baracuda by Phase 43; vendored verbatim.
+// Brought into baracuda by Phase 43. MODIFIED by baracuda (five loads of the n x n matrix,
+// marked `baracuda:` below; see ../VENDOR.md). The rest is verbatim.
 //
 #pragma once
 
@@ -125,8 +126,8 @@ __global__ __launch_bounds__(BLOCK_SIZE, 2) void stream_distribute_mix_add_fused
     __shared__ float s_M[MAX_N * MAX_N];
     __shared__ float s_H_post[MAX_N];
 
-    if (threadIdx.x < n * n)
-        s_M[threadIdx.x] = M[threadIdx.x];
+    for (int k = threadIdx.x; k < n * n; k += BLOCK_SIZE)  // baracuda: n * n > BLOCK_SIZE
+        s_M[k] = M[k];
     if (threadIdx.x < n) {
         float activated = 2.0f * fast_sigmoid(H_post_raw[threadIdx.x]);
         s_H_post[threadIdx.x] = activated;
@@ -161,8 +162,8 @@ __global__ __launch_bounds__(BLOCK_SIZE, 2) void stream_distribute_mix_add_fused
     __shared__ float s_H_post[MAX_N];
     __shared__ float s_x_buf[2][MAX_N * 256];
 
-    if (threadIdx.x < n * n)
-        s_M[threadIdx.x] = M[threadIdx.x];
+    for (int k = threadIdx.x; k < n * n; k += BLOCK_SIZE)  // baracuda: n * n > BLOCK_SIZE
+        s_M[k] = M[k];
     if (threadIdx.x < n) {
         float activated = 2.0f * fast_sigmoid(H_post_raw[threadIdx.x]);
         s_H_post[threadIdx.x] = activated;
@@ -980,8 +981,8 @@ __global__ __launch_bounds__(BLOCK_SIZE, 2) void stream_distribute_mix_backward_
     __shared__ float s_M[MAX_N * MAX_N];
     __shared__ float s_H[MAX_N];
 
-    if (threadIdx.x < n * n)
-        s_M[threadIdx.x] = M[threadIdx.x];
+    for (int k = threadIdx.x; k < n * n; k += BLOCK_SIZE)  // baracuda: n * n > BLOCK_SIZE
+        s_M[k] = M[k];
     if (threadIdx.x < n)
         s_H[threadIdx.x] = H_post[threadIdx.x];
     __syncthreads();
@@ -1021,8 +1022,8 @@ __global__ __launch_bounds__(BLOCK_SIZE, 2) void stream_distribute_mix_backward_
     __shared__ float s_M[MAX_N * MAX_N];
     __shared__ float s_H[MAX_N];
 
-    if (threadIdx.x < n * n)
-        s_M[threadIdx.x] = M[threadIdx.x];
+    for (int k = threadIdx.x; k < n * n; k += BLOCK_SIZE)  // baracuda: n * n > BLOCK_SIZE
+        s_M[k] = M[k];
     if (threadIdx.x < n)
         s_H[threadIdx.x] = H_post[threadIdx.x];
     __syncthreads();
@@ -1126,12 +1127,12 @@ __global__ __launch_bounds__(BLOCK_SIZE, 2) void stream_distribute_mix_backward_
     }
     block.sync();
 
-    if (threadIdx.x < n * n) {
-        int i = threadIdx.x / n, j = threadIdx.x % n;
+    for (int k = threadIdx.x; k < n * n; k += BLOCK_SIZE) {  // baracuda: n * n > BLOCK_SIZE
+        int i = k / n, j = k % n;
         float bs = 0.0f;
         for (int w = 0; w < NUM_WARPS; w++)
             bs += s_warp_M[i][j][w];
-        partials_M[blockIdx.x * n * n + threadIdx.x] = bs;
+        partials_M[blockIdx.x * n * n + k] = bs;
     }
     if (threadIdx.x < n) {
         float bs = 0.0f;

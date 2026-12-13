@@ -42,6 +42,21 @@ const C: i32 = 16;
 const SINKHORN_ITERS: i32 = 20;
 const EPS: f32 = 1e-5;
 
+/// Stream count and hidden width of one case (`batch` is always `B`).
+#[derive(Clone, Copy, Debug)]
+struct Dims {
+    n: i32,
+    c: i32,
+}
+
+impl Dims {
+    fn elems(self) -> usize {
+        (B * self.n * self.c) as usize
+    }
+}
+
+const BASE: Dims = Dims { n: N, c: C };
+
 fn gen_x() -> Vec<f32> {
     // Modestly varied inputs in (-0.5, 0.5).
     let len = (B * N * C) as usize;
@@ -89,6 +104,7 @@ fn run_once(
     ctx: &Context,
     stream: &Stream,
     plan: &HyperConnectionPlan<f32>,
+    dims: Dims,
     x: &[f32],
     gamma: &[bf16],
     h_pre: &[f32],
@@ -100,13 +116,13 @@ fn run_once(
     let dh_pre = DeviceBuffer::from_slice(ctx, h_pre).expect("up h_pre");
     let dh_post = DeviceBuffer::from_slice(ctx, h_post).expect("up h_post");
     let dh_res = DeviceBuffer::from_slice(ctx, h_res).expect("up h_res");
-    let mut dout: DeviceBuffer<f32> =
-        DeviceBuffer::zeros(ctx, (B * N * C) as usize).expect("alloc out");
+    let mut dout: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, dims.elems()).expect("alloc out");
 
-    let sx = [B, N, C];
-    let sg = [C];
-    let sh = [N];
-    let sr = [N, N];
+    let Dims { n, c } = dims;
+    let sx = [B, n, c];
+    let sg = [c];
+    let sh = [n];
+    let sr = [n, n];
 
     plan.run(
         stream,
@@ -123,7 +139,7 @@ fn run_once(
     .expect("plan run");
     stream.synchronize().expect("sync");
 
-    let mut got = vec![0f32; (B * N * C) as usize];
+    let mut got = vec![0f32; dims.elems()];
     dout.copy_to_host(&mut got).expect("dl");
     got
 }
@@ -141,7 +157,9 @@ fn hyper_connection_f32_static_h_basic() {
     let plan = HyperConnectionPlan::<f32>::select(&stream, &desc, PlanPreference::default())
         .expect("plan select");
 
-    let got = run_once(&ctx, &stream, &plan, &x, &gamma, &h_pre, &h_post, &h_res);
+    let got = run_once(
+        &ctx, &stream, &plan, BASE, &x, &gamma, &h_pre, &h_post, &h_res,
+    );
 
     // (1) Output is finite and non-NaN.
     let mut max_abs = 0f32;
@@ -160,7 +178,9 @@ fn hyper_connection_f32_static_h_basic() {
 
     // (4) Bit-stable: two back-to-back runs must produce identical
     // bytes (the `bit_stable_on_same_hardware = true` claim).
-    let got2 = run_once(&ctx, &stream, &plan, &x, &gamma, &h_pre, &h_post, &h_res);
+    let got2 = run_once(
+        &ctx, &stream, &plan, BASE, &x, &gamma, &h_pre, &h_post, &h_res,
+    );
     for i in 0..got.len() {
         assert_eq!(
             got[i].to_bits(),
@@ -193,6 +213,7 @@ fn hyper_connection_f32_static_h_h_post_changes_output() {
         &ctx,
         &stream,
         &plan,
+        BASE,
         &x,
         &gamma,
         &h_pre,
@@ -203,6 +224,7 @@ fn hyper_connection_f32_static_h_h_post_changes_output() {
         &ctx,
         &stream,
         &plan,
+        BASE,
         &x,
         &gamma,
         &h_pre,
@@ -230,6 +252,7 @@ fn hyper_connection_f32_static_h_h_post_changes_output() {
 /// `y_norm = y_agg / sqrt(mean(y_agg^2) + eps) * gamma`,
 /// `out[b, i] = sum_j M[i, j] x[b, j] + 2 * sigmoid(h_post[i]) * y_norm[b]`.
 struct HcRef {
+    dims: Dims,
     x: Vec<f64>,
     gamma: Vec<f64>,
     h_pre: Vec<f64>,
@@ -262,7 +285,7 @@ fn sinkhorn_ref(h_res: &[f64], n: usize, iters: i32, eps: f64) -> Vec<f64> {
 
 impl HcRef {
     fn forward(&self) -> Vec<f64> {
-        let (b_n, n, c_n) = (B as usize, N as usize, C as usize);
+        let (b_n, n, c_n) = (B as usize, self.dims.n as usize, self.dims.c as usize);
         let m = sinkhorn_ref(&self.h_res, n, SINKHORN_ITERS, f64::from(EPS));
         let mut out = vec![0.0; b_n * n * c_n];
         for b in 0..b_n {
@@ -298,6 +321,7 @@ fn hyper_connection_f32_static_h_matches_f64_reference() {
     let (ctx, stream) = setup();
     let gamma_bf = gen_gamma_bf16();
     let r = HcRef {
+        dims: BASE,
         x: widen(&gen_x()),
         gamma: gamma_bf.iter().map(|g| f64::from(g.to_f32())).collect(),
         h_pre: widen(&gen_h_pre()),
@@ -311,6 +335,7 @@ fn hyper_connection_f32_static_h_matches_f64_reference() {
         &ctx,
         &stream,
         &plan,
+        BASE,
         &gen_x(),
         &gamma_bf,
         &gen_h_pre(),
@@ -365,25 +390,31 @@ impl HcRef {
 }
 
 fn descriptor() -> HyperConnectionDescriptor {
+    descriptor_for(BASE)
+}
+
+fn descriptor_for(dims: Dims) -> HyperConnectionDescriptor {
     HyperConnectionDescriptor {
         batch: B,
-        hidden_dim: C,
-        n_streams: N,
+        hidden_dim: dims.c,
+        n_streams: dims.n,
         sinkhorn_iters: SINKHORN_ITERS,
         eps: EPS,
         element: ElementKind::F32,
     }
 }
 
-fn gen_d_out() -> Vec<f32> {
-    (0..(B * N * C) as usize)
+fn gen_d_out(dims: Dims) -> Vec<f32> {
+    (0..dims.elems())
         .map(|i| ((i as f32) * 0.021 + 0.3).cos() * 0.5)
         .collect()
 }
 
 /// Runs forward then backward on a training plan; returns the five gradients in `GROUPS` order.
 fn run_backward_once(ctx: &Context, stream: &Stream, r: &HcRef) -> Vec<Vec<f32>> {
-    let desc = descriptor();
+    let dims = r.dims;
+    let Dims { n, c } = dims;
+    let desc = descriptor_for(dims);
     let plan =
         HyperConnectionPlan::<f32>::select_training(stream, &desc, PlanPreference::default())
             .expect("select_training");
@@ -393,19 +424,20 @@ fn run_backward_once(ctx: &Context, stream: &Stream, r: &HcRef) -> Vec<Vec<f32>>
         ctx,
         stream,
         &plan,
+        dims,
         &narrow(&r.x),
         &gamma_bf,
         &narrow(&r.h_pre),
         &narrow(&r.h_post),
         &narrow(&r.h_res),
     );
-    let d_out = DeviceBuffer::from_slice(ctx, &gen_d_out()).expect("up d_out");
-    let mut dx: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, (B * N * C) as usize).expect("dx");
-    let mut dg: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, C as usize).expect("dg");
-    let mut dpre: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, N as usize).expect("dpre");
-    let mut dpost: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, N as usize).expect("dpost");
-    let mut dres: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, (N * N) as usize).expect("dres");
-    let (sx, sg, sh, sr) = ([B, N, C], [C], [N], [N, N]);
+    let d_out = DeviceBuffer::from_slice(ctx, &gen_d_out(dims)).expect("up d_out");
+    let mut dx: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, dims.elems()).expect("dx");
+    let mut dg: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, c as usize).expect("dg");
+    let mut dpre: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, n as usize).expect("dpre");
+    let mut dpost: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, n as usize).expect("dpost");
+    let mut dres: DeviceBuffer<f32> = DeviceBuffer::zeros(ctx, (n * n) as usize).expect("dres");
+    let (sx, sg, sh, sr) = ([B, n, c], [c], [n], [n, n]);
     plan.run_backward(
         stream,
         HyperConnectionBackwardArgs {
@@ -420,14 +452,14 @@ fn run_backward_once(ctx: &Context, stream: &Stream, r: &HcRef) -> Vec<Vec<f32>>
     .expect("run_backward");
     stream.synchronize().expect("sync");
     [
-        (&dx, B * N * C),
-        (&dg, C),
-        (&dpre, N),
-        (&dpost, N),
-        (&dres, N * N),
+        (&dx, B * n * c),
+        (&dg, c),
+        (&dpre, n),
+        (&dpost, n),
+        (&dres, n * n),
     ]
     .into_iter()
-    .map(|(b, n)| download(b, n as usize))
+    .map(|(b, len)| download(b, len as usize))
     .collect()
 }
 
@@ -442,13 +474,14 @@ fn hyper_connection_f32_static_h_backward_matches_finite_differences() {
     let (ctx, stream) = setup();
     let gamma_bf = gen_gamma_bf16();
     let mut r = HcRef {
+        dims: BASE,
         x: widen(&gen_x()),
         gamma: gamma_bf.iter().map(|g| f64::from(g.to_f32())).collect(),
         h_pre: widen(&gen_h_pre()),
         h_post: widen(&gen_h_post()),
         h_res: widen(&gen_h_res()),
     };
-    let d_out = widen(&gen_d_out());
+    let d_out = widen(&gen_d_out(BASE));
     let got = run_backward_once(&ctx, &stream, &r);
     let mut bad = Vec::new();
     for (g, name) in GROUPS.iter().enumerate() {
@@ -476,7 +509,7 @@ fn hyper_connection_backward_needs_a_training_plan() {
     let desc = descriptor();
     let plan = HyperConnectionPlan::<f32>::select(&stream, &desc, PlanPreference::default())
         .expect("plan select");
-    let d_out = DeviceBuffer::from_slice(&ctx, &gen_d_out()).expect("up");
+    let d_out = DeviceBuffer::from_slice(&ctx, &gen_d_out(BASE)).expect("up");
     let mut dx: DeviceBuffer<f32> = DeviceBuffer::zeros(&ctx, (B * N * C) as usize).expect("dx");
     let mut dg: DeviceBuffer<f32> = DeviceBuffer::zeros(&ctx, C as usize).expect("dg");
     let mut dpre: DeviceBuffer<f32> = DeviceBuffer::zeros(&ctx, N as usize).expect("dpre");
@@ -498,4 +531,96 @@ fn hyper_connection_backward_needs_a_training_plan() {
         res.is_err(),
         "run_backward on an inference plan must be refused"
     );
+}
+
+// ---- Other stream counts and widths (the cases above are all n = 4, C = 16) ----
+
+/// A case with non-symmetric `h_res`, so a transposed adjoint cannot pass.
+fn case(dims: Dims) -> HcRef {
+    let Dims { n, c } = dims;
+    let wave = |len: i32, step: f64, amp: f64| -> Vec<f64> {
+        (0..len)
+            .map(|i| f64::from(((f64::from(i) * step + 0.4).sin() * amp) as f32))
+            .collect()
+    };
+    HcRef {
+        dims,
+        x: wave(B * n * c, 0.013, 0.4),
+        gamma: (0..c)
+            .map(|i| f64::from(bf16::from_f64(0.9 + 0.2 * (f64::from(i) * 0.31).sin()).to_f32()))
+            .collect(),
+        h_pre: wave(n, 0.7, 0.3),
+        h_post: wave(n, 1.1, 0.4),
+        h_res: wave(n * n, 2.3, 0.8),
+    }
+}
+
+/// 31 is the largest accepted stream count; 33 and 100 are widths that are not
+/// multiples of a warp.
+const CASES: [Dims; 7] = [
+    Dims { n: 1, c: 16 },
+    Dims { n: 2, c: 33 },
+    Dims { n: 3, c: 16 },
+    Dims { n: 8, c: 100 },
+    Dims { n: 16, c: 32 },
+    Dims { n: 17, c: 33 },
+    Dims { n: 31, c: 32 },
+];
+
+#[test]
+fn hyper_connection_f32_static_h_forward_and_backward_at_other_sizes() {
+    let (ctx, stream) = setup();
+    let mut bad = Vec::new();
+    for dims in CASES {
+        let mut r = case(dims);
+        let narrow = |v: &[f64]| v.iter().map(|&x| x as f32).collect::<Vec<f32>>();
+        let gamma_bf: Vec<bf16> = r.gamma.iter().map(|&g| bf16::from_f64(g)).collect();
+        let plan = HyperConnectionPlan::<f32>::select(
+            &stream,
+            &descriptor_for(dims),
+            PlanPreference::default(),
+        )
+        .expect("plan select");
+        let out = run_once(
+            &ctx,
+            &stream,
+            &plan,
+            dims,
+            &narrow(&r.x),
+            &gamma_bf,
+            &narrow(&r.h_pre),
+            &narrow(&r.h_post),
+            &narrow(&r.h_res),
+        );
+        let off = out
+            .iter()
+            .zip(&r.forward())
+            .filter(|(g, w)| {
+                let err = (f64::from(**g) - **w).abs();
+                err.is_nan() || err >= 2e-4 * w.abs().max(1.0)
+            })
+            .count();
+        if off > 0 {
+            bad.push(format!("{dims:?} forward: {off} of {} off", out.len()));
+        }
+
+        let d_out = widen(&gen_d_out(dims));
+        let got = run_backward_once(&ctx, &stream, &r);
+        for (g, name) in GROUPS.iter().enumerate() {
+            let want = r.numeric_grad(g, &d_out);
+            assert_eq!(got[g].len(), want.len(), "d_{name} length");
+            let scale = want.iter().fold(1e-3f64, |m, v| m.max(v.abs()));
+            // NaN must count as a failure, so keep the first non-comparable value.
+            let worst = got[g]
+                .iter()
+                .zip(&want)
+                .map(|(a, w)| (f64::from(*a) - w).abs() / scale)
+                .fold(0.0f64, |m, e| if m.is_nan() || e <= m { m } else { e });
+            eprintln!("{dims:?} d_{name}: worst {worst:.3e} (scale {scale:.3e})");
+            if worst.is_nan() || worst >= 1e-2 {
+                bad.push(format!("{dims:?} d_{name}: {worst:.3e}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "off from the f64 reference: {bad:#?}");
 }
