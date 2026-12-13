@@ -23,10 +23,12 @@ loading.
 - **Encode** (`Encoder::encode_interleaved_rgb8`, or `..._batch_...`): device
   RGB8 buffers to JPEG (quality, optional optimized Huffman, 4:2:0), PNG,
   JPEG2000 (`.jp2` or `.j2k`, lossless or a PSNR target), WebP (lossless or
-  quality) or BMP bytes. It blocks until done.
+  quality), BMP or lossless TIFF (uncompressed or LZW) bytes. It blocks until
+  done.
 
 Which formats work depends on the extension libraries installed: JPEG needs
-nvJPEG and JPEG2000 needs nvJPEG2000 (`pip install nvidia-nvjpeg2k-cu13`).
+nvJPEG, JPEG2000 needs nvJPEG2000 (`pip install nvidia-nvjpeg2k-cu13`) and
+TIFF encode needs nvTIFF (`pip install nvidia-nvtiff-cu13`).
 
 ## Use the primary context
 
@@ -37,7 +39,7 @@ decode reported success while the buffer read back as zeros (nvImageCodec
 
 ### Deferred (Tier-2)
 
-TIFF and DICOM-specific settings and augmentation pipelines are follow-ups.
+Planar output, DICOM-specific settings and augmentation pipelines are follow-ups.
 Augmentation belongs in a separate crate (`baracuda-cvcuda` / DALI), not here.
 
 ```rust,no_run

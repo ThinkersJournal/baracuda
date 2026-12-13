@@ -378,6 +378,36 @@ fn encode_jpeg2000_webp_and_bmp() {
     assert!(failures.is_empty(), "{failures:?}");
 }
 
+#[test]
+fn encode_tiff_uncompressed_and_lzw() {
+    baracuda_driver::init().unwrap();
+    let ctx = Context::primary(&Device::get(0).unwrap()).unwrap();
+    let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
+    let encoder = Encoder::new(&instance).expect("nvimgcodecEncoderCreate");
+
+    // One colour, so that LZW must shrink it.
+    let (w, h) = (96u32, 64u32);
+    let flat = vec![7u8; (w * h * 3) as usize];
+    for src in [gradient(w, h), flat.clone()] {
+        let pixels = DeviceBuffer::from_slice(&ctx, &src).unwrap();
+        let [plain, lzw] = [false, true].map(|lzw| {
+            let bytes = encoder
+                .encode_interleaved_rgb8(&pixels, w, h, EncodeFormat::Tiff { lzw }, None)
+                .expect("encode tiff");
+            assert_eq!(&bytes[..4], b"II*\0", "lzw={lzw}");
+            let (dw, dh, back) = decode_rgb8(&instance, &ctx, &bytes);
+            assert_eq!((dw, dh), (w, h));
+            assert!(back == src, "lzw={lzw} is lossless");
+            bytes.len()
+        });
+        eprintln!("tiff plain={plain} lzw={lzw}");
+        assert!(plain >= src.len(), "{plain} < {}", src.len());
+        if src == flat {
+            assert!(lzw < src.len() / 4, "{lzw}");
+        }
+    }
+}
+
 /// A buffer outside the primary context is refused: decoding into one read back
 /// as zeros while reporting success.
 #[test]

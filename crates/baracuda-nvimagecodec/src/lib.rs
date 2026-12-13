@@ -41,8 +41,8 @@
 //! must not be read until [`Future::wait`] returns (or the stream is
 //! synchronized).
 //!
-//! [`Encoder`] turns device RGB8 buffers into JPEG, PNG, JPEG2000, WebP or BMP
-//! bytes. Which formats work depends on the extension modules installed with
+//! [`Encoder`] turns device RGB8 buffers into JPEG, PNG, JPEG2000, WebP, BMP or
+//! TIFF bytes. Which formats work depends on the extension modules installed with
 //! the library.
 
 #![warn(missing_debug_implementations)]
@@ -659,6 +659,11 @@ pub enum EncodeFormat {
     },
     /// Uncompressed BMP.
     Bmp,
+    /// Lossless TIFF. Needs the nvTIFF library.
+    Tiff {
+        /// Compress with LZW; otherwise the pixels are stored uncompressed.
+        lzw: bool,
+    },
 }
 
 /// One image of an [`Encoder::encode_batch_interleaved_rgb8`] call.
@@ -819,6 +824,12 @@ impl<'i> Encoder<'i> {
                 b"webp"
             }
             EncodeFormat::Bmp => b"bmp",
+            EncodeFormat::Tiff { lzw } => {
+                // For lossless TIFF the value selects the compression.
+                params.quality_type = nvimgcodecQualityType_t::Lossless;
+                params.quality_value = if lzw { 1.0 } else { 0.0 };
+                b"tiff"
+            }
         };
 
         // Declared first: the output streams write into these until destroyed.

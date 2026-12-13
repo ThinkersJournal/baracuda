@@ -34,6 +34,8 @@ value in a Rust enum is undefined behaviour. `nvimgcodecExecutionParams_t` gains
 (`Encoder::encode_batch_interleaved_rgb8`), and JPEG2000, WebP and BMP output (ROADMAP SA-34). `-sys` gains
 `nvimgcodecJpeg2kEncodeParams_t`.
 
+`baracuda-nvimagecodec`: lossless TIFF output, `EncodeFormat::Tiff { lzw }`; it needs nvTIFF (checked with 0.9.0).
+
 Fixed, `baracuda-nvimagecodec` (breaking): a decode into a buffer from a `Context::new` context reported success while
 the buffer read back as zeros, intermittently, because nvImageCodec works in the device's primary context. Buffers must
 now come from the primary context; `Image::new_interleaved_rgb8` and encode panic otherwise. A second status query on
@@ -43,7 +45,7 @@ one `Future` no longer fails with `INTERNAL_ERROR`.
 
 Device-verified on sm_89 (RTX 4070 Laptop, driver 621.47), nvImageCodec 0.10.1 (cu13 wheel, Windows) with nvJPEG2000
 0.12.0: `cargo gpu-test -p baracuda-nvimagecodec --features device-tests --test gpu_smoke`, 7 passed, 0 failed, three
-runs; `cargo gpu-test -p baracuda-driver --features device-tests --test interop_from_raw`, 8 passed, 0 failed. The
+runs, and 8 passed with the TIFF test and nvTIFF 0.9.0.86 added; `cargo gpu-test -p baracuda-driver --features device-tests --test interop_from_raw`, 8 passed, 0 failed. The
 library printed `[ERROR] [nvimgcodec] no state` several times during passing runs; the cause is not established. Not
 covered: Linux, TIFF, nvImageCodec older than 0.10, a second GPU.
 
