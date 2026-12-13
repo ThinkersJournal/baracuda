@@ -560,6 +560,9 @@ impl Cx<'_> {
                 let from = self.scalar_ty(x)?;
                 spelled(typed::cast(self.ex(x)?, from, *spec))?
             }
+            ScalarExpr::IntOp3(op, a, b, c) => {
+                crate::int_op3::spell(*op, &self.ex(a)?, &self.ex(b)?, &self.ex(c)?)
+            }
             other => {
                 return Err(refuse(format!(
                     "kernel `{}`: expression node `{}` is not lowered by the CUDA backend yet",
@@ -2929,6 +2932,10 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     if cx.atomicity_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tensormap.replace swizzle_atomicity needs sm_100 or newer\"\n#endif\n");
     }
+    let dp4a_used = cx.out.contains("\"dp4a.");
+    if dp4a_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 610\n#error \"dp4a needs sm_61 or newer\"\n#endif\n");
+    }
     if cx.mma_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mma.sync needs sm_80 or newer\"\n#endif\n");
     }
@@ -2982,6 +2989,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.atomicity_used {
         iface = iface.with_requires("tensormap.replace swizzle_atomicity (sm_100 or newer)");
+    }
+    if dp4a_used {
+        iface = iface.with_requires("dp4a (sm_61 or newer)");
     }
     if cx.mma_used {
         iface = iface.with_requires("mma.sync (sm_80 or newer)");

@@ -32,6 +32,7 @@ pub mod extern_asm;
 pub use extern_asm::{ExternError, extern_asm_cuda};
 
 /// The CUDA spellings of `Fma`, `Cast` and `Bitcast` (unpopped 0.24.0).
+mod int_op3;
 mod kernel;
 mod mma_sync;
 mod typed;
