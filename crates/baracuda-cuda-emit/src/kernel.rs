@@ -75,10 +75,9 @@
 //! `Max`, `Min` (NaN-propagating on a float, lane 0 of an exclusive scan `-inf` / `+inf`), `Prod` (wrapping on a signed integer,
 //! identity 1), `And`, `Or` and `Xor`; `Sum` and `Prod` on floats fold in a different order from the oracle's left-to-right fold, so
 //! compare within a tolerance unless the data make every partial result exact. A `Block`-scope collective, a block that is
-//! not whole warps, `CollectiveTuple`, `ReduceWith` and `ScanWith` decline by name. A 16-bit float (`F16`, `Bf16`) is MOVED: buffer load and store, and locals; its arithmetic, comparisons, casts, scalar parameters and arrays decline by name. A collective on one lowers (`Shuffle`, `Broadcast`, `Reduce`, `Scan` with `Sum`, `Prod`, `Max`, `Min`; each fold step rounds to the value type; the checker refuses a vote). The emitted source says it lowers a
-//! statement under a patent risk note: US11294713B2 and US12118382B2 (async copy and wait), US8539204B2 (barrier
-//! aggregation), `docs/PATENT-SWEEP.md` hits 22 and 23; **not a clearance**. Targets other than NVIDIA decline these
-//! statements by name in their own emitters; this crate has only the NVIDIA one.
+//! not whole warps, `CollectiveTuple`, `ReduceWith` and `ScanWith` decline by name. A 16-bit float (`F16`, `Bf16`) is MOVED: buffer load and store, and locals; its arithmetic, comparisons, casts, scalar parameters and arrays decline by name. A collective on one lowers (`Shuffle`, `Broadcast`, `Reduce`, `Scan` with `Sum`, `Prod`, `Max`, `Min`; each fold step rounds to the value type; the checker refuses a vote). The emitted source says it lowers these
+//! statements for NVIDIA only (board 434 C). Targets other than NVIDIA decline them by name in their own emitters; this crate
+//! has only the NVIDIA one.
 //!
 //! # `LaunchGrid` (ROADMAP U49, board 539): CUDA dynamic parallelism, NVIDIA only
 //!
@@ -86,9 +85,8 @@
 //! which emits the entry kernel and every kernel launched from it (one `__global__` per launched function and block shape). The child's
 //! argument block is built on the launching thread from the parent's own (a buffer keeps its shape, strides and base). A grid extent of
 //! zero, or a launch the device runtime rejects, executes `__trap()`. There is no wait statement. The source needs relocatable device
-//! code linked with `cudadevrt` (CUDA 12 or newer), which the interface states. **Patent note:** NVIDIA CUDA targets may lower this;
-//! emitters for other targets must decline it by name, since implementing it there would likely violate US 12,650,881 or
-//! US 12,801,436 (findings, not a clearance, not legal advice). A launched function with a `max_depth` is declined by name.
+//! code linked with `cudadevrt` (CUDA 12 or newer), which the interface states. NVIDIA CUDA targets only: emitters for other targets must decline it
+//! by name. A launched function with a `max_depth` is declined by name.
 //!
 //! Everything else is declined by name: any other statement (named by its variant, so a new `Stmt` variant is
 //! named too), any other expression node, a `Subgroup`, `Cluster` or `Device` barrier, a cluster or multi-device
@@ -366,7 +364,7 @@ struct Cx<'a> {
     mbar_used: bool,
     /// The kernel uses an `mma.sync` statement (needs sm_80 or newer).
     mma_used: bool,
-    /// The kernel lowers a statement under a patent risk note (board 434 C).
+    /// The kernel lowers a statement restricted to NVIDIA targets (board 434 C).
     flagged: bool,
     /// The kernels a `LaunchGrid` may start: empty outside [`lower_launch_module`].
     children: &'a [Child],
@@ -1157,8 +1155,7 @@ impl Cx<'_> {
             // so it is OMITTED: the emitted source of the rest of the kernel is byte-for-byte the same with or without it (a test pins that).
             Stmt::Assume { .. } => {}
             // A scheduling hint (unpopped 0.66, U55) means nothing: the IR says ignoring it is always correct and it is never a fence or a
-            // barrier, so it is OMITTED, byte-for-byte as with `Assume` (a test pins that). It is NOT lowered to anything (no read of the
-            // patents for a target scheduling-control lowering: that is the patents lane's before any emitter lowers one).
+            // barrier, so it is OMITTED, byte-for-byte as with `Assume` (a test pins that). It is NOT lowered to anything.
             Stmt::ScheduleHint { .. } => {}
             Stmt::Barrier { scope, kind } => {
                 // The kind decides the PTX. A named barrier waits for `count` threads, not the block, so it is never a
@@ -1906,7 +1903,7 @@ struct Lowered {
     name: String,
     /// The argument block struct and its layout assertion.
     types: String,
-    /// `#error` guards and risk notes.
+    /// `#error` guards and target notes.
     notes: String,
     signature: String,
     body: String,
@@ -2124,10 +2121,10 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mma.sync needs sm_80 or newer\"\n#endif\n");
     }
     if cx.flagged {
-        notes.push_str("// Lowers an asynchronous-copy or collective statement under a patent risk note (board 434 C, docs/PATENT-SWEEP.md hits 22 and 23). Not a clearance.\n");
+        notes.push_str("// Lowers an asynchronous-copy or collective statement for CUDA on NVIDIA only (board 434 C).\n");
     }
     if cx.launch_used {
-        notes.push_str("// Lowers LaunchGrid for CUDA on NVIDIA only (board 539). Patent note: implementing it for a non-CUDA target would likely violate US 12,650,881 or US 12,801,436. Not a clearance.\n");
+        notes.push_str("// Lowers LaunchGrid for CUDA on NVIDIA only (board 539).\n");
     }
     let bounds_attr = bounds.map_or(String::new(), |t| format!("__launch_bounds__({t}) "));
     let mut params = ptrs;

@@ -52,7 +52,7 @@ fn the_published_fixture_lowers_to_two_kernels_and_a_launch() {
         "_ca.b0_base = a.b0_base;",
         "if (_gx == 0u || _gy == 0u || _gz == 0u) __trap();",
         "if (cudaGetLastError() != cudaSuccess) __trap();",
-        "US 12,801,436",
+        "for CUDA on NVIDIA only (board 539)",
     ] {
         assert!(src.contains(line), "missing {line}: {src}");
     }

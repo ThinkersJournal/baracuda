@@ -356,6 +356,16 @@ void* trtNetworkAddSelect(void* network, void* cond, void* then_in, void* else_i
     return Out(asNetwork(network)->addSelect(*asTensor(cond), *asTensor(then_in), *asTensor(else_in)));
 }
 
+void* trtNetworkAddTopK(void* network, void* in, std::int32_t op, std::int32_t k,
+                        std::uint32_t axes) noexcept {
+#if NV_TENSORRT_VERSION >= 101400
+    return Out(asNetwork(network)->addTopK(*asTensor(in), static_cast<TopKOperation>(op), k, axes,
+                                           DataType::kINT32));
+#else
+    return Out(asNetwork(network)->addTopK(*asTensor(in), static_cast<TopKOperation>(op), k, axes));
+#endif
+}
+
 void* trtNetworkAddResize(void* network, void* in) noexcept {
     return Out(asNetwork(network)->addResize(*asTensor(in)));
 }

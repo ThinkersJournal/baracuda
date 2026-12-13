@@ -81,6 +81,9 @@ under its third-party attribution section.
 - **`sampling.cuh`** — `TopK*FromProb`, `TopP*FromProb`, `MinPSamplingFromProb`,
   `TopKTopPSamplingFromProb` sort-free samplers. Powers
   `TopKTopPSamplingPlan`.
+- **`fp16.h`** *(added Phase 66 Tier 2)* — constexpr fp32↔fp16 bit
+  conversion (Marat Dukhan / AMD, MIT). Pulled in by `prefill.cuh`.
+  Patched to drop a Boost dependency (see Patch list #8).
 
 `include/flashinfer/attention/`:
 
@@ -94,9 +97,6 @@ under its third-party attribution section.
 - **`default_prefill_params.cuh`** *(added Phase 66 Tier 2)* —
   `BatchPrefillPagedParams<>` / `BatchPrefillRaggedParams<>` /
   `SinglePrefillParams<>` struct definitions used by the prefill launcher.
-- **`fp16.h`** *(added Phase 66 Tier 2)* — constexpr fp32↔fp16 bit
-  conversion (Marat Dukhan / AMD, MIT). Pulled in by `prefill.cuh`.
-  Patched to drop a Boost dependency (see Patch list #8).
 - **`cascade.cuh`** — `MergeStateInPlace`, `MergeStates`, `MergeStatesLarge`.
   Powers `CascadeAttentionPlan` + `CascadeMergeStatesPlan`.
 - **`scheduler.cuh`** — host-side workspace-size + tile-plan helpers.

@@ -16,7 +16,7 @@ use baracuda_driver::{Context, Device, DeviceBuffer, Stream, require_optional};
 use baracuda_tensorrt::{DataType, Dims, Logger, Runtime, Severity};
 use baracuda_tensorrt_builder::{
     Activation, Builder, BuilderConfig, BuilderFlag, ElementWiseOp, InterpolationMode, MatrixOp,
-    MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, UnaryOp,
+    MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, TopKOp, UnaryOp,
 };
 
 fn logger() -> Option<Arc<Logger>> {
@@ -502,6 +502,38 @@ fn gather_rows_and_columns_match_cpu() {
     assert_close(&rows, &[9.0, 10.0, 11.0, 3.0, 4.0, 5.0], 1e-6);
     let cols = gather_4x3(logger, &[2, 0], 1, 8);
     assert_close(&cols, &[2.0, 0.0, 5.0, 3.0, 8.0, 6.0, 11.0, 9.0], 1e-6);
+}
+
+/// Top 2 of each row of a `[2,4]` input; returns output 0 (values) or output 1
+/// (positions, cast to `Float`).
+fn top_2_of_rows(logger: Arc<Logger>, op: TopKOp, output: i32) -> Vec<f32> {
+    let x = [3.0f32, 9.0, 1.0, 7.0, 8.0, 2.0, 6.0, 4.0];
+    build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 4]))?;
+            let top = net.add_top_k(&tx, op, 2, 1 << 1)?;
+            let mut out = top.output(output)?;
+            if output == 1 {
+                out = net.add_cast(&out, DataType::Float)?.output(0)?;
+            }
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        4,
+    )
+}
+
+#[test]
+fn top_k_values_and_positions_match_cpu() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let run = |op, output| top_2_of_rows(Arc::clone(&logger), op, output);
+    assert_close(&run(TopKOp::Max, 0), &[9.0, 7.0, 8.0, 6.0], 1e-6);
+    assert_close(&run(TopKOp::Max, 1), &[1.0, 3.0, 0.0, 2.0], 1e-6);
+    assert_close(&run(TopKOp::Min, 0), &[1.0, 3.0, 2.0, 4.0], 1e-6);
+    assert_close(&run(TopKOp::Min, 1), &[2.0, 0.0, 1.0, 3.0], 1e-6);
 }
 
 #[test]

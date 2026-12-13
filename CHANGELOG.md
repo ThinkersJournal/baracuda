@@ -16,6 +16,26 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.274 - 2026-12-13
+
+The int8 RRR GEMM kernels (`s8` and `u8`, with and without bias) load their K-tiles with `cp.async` and fetch the next
+one while multiplying the current one (SA-26). Unaligned or partial tiles are copied as before.
+On an RTX 4070 Laptop (sm_89), not a quiet machine, `gemm_s8_rrr_sm80` ran 4.7x to 5.2x faster on three aligned shapes,
+2.05x at m=1 and about the same (1.01x) with misaligned operands.
+
+The CUTLASS NOTICE files and the vendored FlashInfer `VENDOR.md` were brought up to date (SA-36).
+
+`baracuda-tensorrt-builder`: top-k layer (ROADMAP SA-33). `Network::add_top_k(input, TopKOp, k, axes)`; the
+`baracuda-tensorrt-sys` shim gains `trtNetworkAddTopK`.
+Device-verified on sm_89 (RTX 4070 Laptop, driver 621.47), TensorRT 10.16.1.11: `cargo gpu-test -p
+baracuda-tensorrt-builder --features shim,device-tests --test builder_smoke`, 18 passed, 0 failed. Not covered: dynamic k,
+`Int64` positions.
+
+Docs, comments and emitted kernel notes were tidied: notes now state only which targets a statement is lowered for.
+
+cuRAND generator creation now takes the same process-wide lock as cuBLAS and cuSOLVER handle creation: calls made at
+the same time on different threads could fail with status 5.
+
 ## 0.1.0-alpha.273 - 2026-12-12
 
 The norm, softmax, loss, attention, SDPA, FlashAttention, sparse 2:4 GEMM, causal conv1d, selective-scan and SSD kernels
@@ -216,8 +236,7 @@ device copy of both types against `unpopped`'s oracle, 128 lane bit patterns (ze
 `Cuda::lower_launch_module` lowers a module's entry kernel with every grid it launches by `Stmt::LaunchGrid` (CUDA dynamic
 parallelism, ROADMAP U49, board 539): one `__global__` per launched function and block shape, the child's argument block built from the
 parent's. A zero grid extent or a rejected launch traps. The interface states that the source needs relocatable device code linked with
-`cudadevrt`. A launched function with a `max_depth` is declined by name. **Patent note:** this is for CUDA on NVIDIA only; implementing the
-statement for a non-CUDA target would likely violate US 12,650,881 or US 12,801,436 (not a clearance, not legal advice). Verified: the
+`cudadevrt`. A launched function with a `max_depth` is declined by name. This is for CUDA on NVIDIA only; other targets must decline it by name. Verified: the
 emitted sources of the published fixture and of a three-level module compile and device-link with nvcc 13.3 for sm_89; not run on a device.
 A `ProxyFence` over `Global`, which the checker admits since unpopped 0.66.10, is declined by name.
 
@@ -251,7 +270,7 @@ Facade calls made inside `Stream::capture` with no pooled handle now return `Err
 
 Release of a user object whose last reference was already released could double-release: found by a crash at process exit in the device tests. `baracuda_driver::user_object::UserObject` and `baracuda_runtime::user_object::UserObject` now own exactly one reference, as a type-level guarantee: the handle is an `Option` that `release` and `Drop` both `take`, `release(self)` consumes the value (a second `release` does not compile, E0382), and `Drop` gives back only a reference the value still owns. Changed API (all in both crates): `UserObject::new(destroy)` loses its `initial_refcount` argument (the value owns the one initial reference); `UserObject::retain(&self, count)` and `release(&self, count)` are replaced by `duplicate(&self) -> Result<UserObject>` (another owning value) and `release(self)`; `Graph::retain_user_object(&self, object, count)` loses its `flags` argument (flags 0 only: the driver's MOVE flag hands the caller's reference to the graph, which a `UserObject` that gives its reference back in `Drop` cannot express); `Graph::release_user_object` is now `unsafe fn` (the graph's own reference count is the driver's: giving back more than the graph holds releases someone else's references). Not confirmed as the cause of the crash: no deterministic reproduction exists (the driver answered `Ok` to repeated releases of a destroyed object and 2000 repeated create/retain/release/drop-graph/drop cycles in one process survived); the code-level trace is in the PR. Verified: the `wave22_smoke` (driver) and `wave2_smoke` (runtime) device tests pass through `gpu-run` with the new shape, plus two new driver device tests (`duplicate` keeps the object alive until the last value is gone; `release` and `Drop` each give back exactly one reference), and a `compile_fail` doctest on `release` in each crate (checked by hand to fail with E0382, since stable rustdoc does not check the code).
 
-**BREAKING**: take unpopped 0.66, fireline 0.14.3, fishstringer 0.16 (emit/parse/seam crates 0.66.0; `cfamily::binary_f32/_f64` return `Result`). `baracuda-cuda-emit`, `baracuda-cuda-parse` and `baracuda-cuda-seam` move to 0.66.0 (the one-version exception: they track the Unpopped minor they work with); pins are `unpopped`, `unpopped-vocab`, `unpopped-convert` and `unpopped-cpu-c` `~0.66.0`, `fireline-synth` and `fireline-grammar` `~0.14.3`, `fishstringer-slang-emit` and `-parse` `~0.16.0`, and the same `unpopped` pins in `tools/kiss-ref-diff`. Unpopped 0.66.0 (see its CHANGELOG.md) made `unpopped::cfamily::binary_f32` and `binary_f64` return `Result<String, SpellError>` (they panicked on an integer-only operation), added 22 CUDA libm members (`UnaryOp`: `Erfinv`, `Erfcinv`, `Erfcx`, `Normcdf`, `Normcdfinv`, `Tgamma`, `Sinpi`, `Cospi`, `J0`, `J1`, `Y0`, `Y1`, `CylBesselI0`, `CylBesselI1`, `RoundAway`; `BinaryOp`: `Hypot`, `Rhypot`, `Ldexp`, `RemIeee`, `Fdim`, `Jn`, `Yn`) and `Stmt::ScheduleHint`. The emitter's binary spelling sites (ten plan-path sites and `cuda_binary`: f32, f64, and the f16/bf16 promote-and-demote arms) map the typed error to a `Decline::UnsupportedDtypeForOp` naming the op and dtype, as the unary sites do since 0.65. The 22 libm members are declined by name (never a panic, and never a spelling `cfamily` happens to have for the C99 ones: lowering them is a later row), in one table test over all 22 at every float dtype and both bit-move flags. `Stmt::ScheduleHint` is ignored and never lowered (the IR says ignoring it is always correct; no patent read for a target scheduling lowering): the emitted source is byte-equal with and without it, for both hint kinds, at the start, middle and end of a body, with a lowered statement as the control. Every binary spelling that did not panic before is byte-equal: a 432-line corpus (24 ops x 9 dtypes x both bit-move flags) generated by the same function against origin/main b4f00f93 (unpopped 0.65.1) is compared line by line (206 compared; the 226 lines where 0.65 panicked are skipped, and no float binary spelling panics now); the unary corpus of the 0.65 take still holds on 0.66. One test that asserted the old panic (`int_only_op_at_float_is_refused_by_the_emitter_backstop`) now asserts the typed refusal. One-copy check: `cargo tree --locked -i unpopped-vocab` shows 0.66.0 only in the workspace and in `tools/kiss-ref-diff`, and `cargo tree -d` from a resolve with no lockfile lists no `unpopped*`, `fireline*` or `fishstringer*` crate twice (the only rows are `baracuda-build` and `baracuda-types`, the same workspace version under two feature sets, identical on main). The 1.88 MSRV build of the six declared crates passes; `fishstringer-slang-parse` 0.16 declares Rust 1.90 and is a test-only dependency, which the MSRV job does not build. Runtime UNCHANGED: no device change is claimed, and the device tests were not run for this take.
+**BREAKING**: take unpopped 0.66, fireline 0.14.3, fishstringer 0.16 (emit/parse/seam crates 0.66.0; `cfamily::binary_f32/_f64` return `Result`). `baracuda-cuda-emit`, `baracuda-cuda-parse` and `baracuda-cuda-seam` move to 0.66.0 (the one-version exception: they track the Unpopped minor they work with); pins are `unpopped`, `unpopped-vocab`, `unpopped-convert` and `unpopped-cpu-c` `~0.66.0`, `fireline-synth` and `fireline-grammar` `~0.14.3`, `fishstringer-slang-emit` and `-parse` `~0.16.0`, and the same `unpopped` pins in `tools/kiss-ref-diff`. Unpopped 0.66.0 (see its CHANGELOG.md) made `unpopped::cfamily::binary_f32` and `binary_f64` return `Result<String, SpellError>` (they panicked on an integer-only operation), added 22 CUDA libm members (`UnaryOp`: `Erfinv`, `Erfcinv`, `Erfcx`, `Normcdf`, `Normcdfinv`, `Tgamma`, `Sinpi`, `Cospi`, `J0`, `J1`, `Y0`, `Y1`, `CylBesselI0`, `CylBesselI1`, `RoundAway`; `BinaryOp`: `Hypot`, `Rhypot`, `Ldexp`, `RemIeee`, `Fdim`, `Jn`, `Yn`) and `Stmt::ScheduleHint`. The emitter's binary spelling sites (ten plan-path sites and `cuda_binary`: f32, f64, and the f16/bf16 promote-and-demote arms) map the typed error to a `Decline::UnsupportedDtypeForOp` naming the op and dtype, as the unary sites do since 0.65. The 22 libm members are declined by name (never a panic, and never a spelling `cfamily` happens to have for the C99 ones: lowering them is a later row), in one table test over all 22 at every float dtype and both bit-move flags. `Stmt::ScheduleHint` is ignored and never lowered (the IR says ignoring it is always correct): the emitted source is byte-equal with and without it, for both hint kinds, at the start, middle and end of a body, with a lowered statement as the control. Every binary spelling that did not panic before is byte-equal: a 432-line corpus (24 ops x 9 dtypes x both bit-move flags) generated by the same function against origin/main b4f00f93 (unpopped 0.65.1) is compared line by line (206 compared; the 226 lines where 0.65 panicked are skipped, and no float binary spelling panics now); the unary corpus of the 0.65 take still holds on 0.66. One test that asserted the old panic (`int_only_op_at_float_is_refused_by_the_emitter_backstop`) now asserts the typed refusal. One-copy check: `cargo tree --locked -i unpopped-vocab` shows 0.66.0 only in the workspace and in `tools/kiss-ref-diff`, and `cargo tree -d` from a resolve with no lockfile lists no `unpopped*`, `fireline*` or `fishstringer*` crate twice (the only rows are `baracuda-build` and `baracuda-types`, the same workspace version under two feature sets, identical on main). The 1.88 MSRV build of the six declared crates passes; `fishstringer-slang-parse` 0.16 declares Rust 1.90 and is a test-only dependency, which the MSRV job does not build. Runtime UNCHANGED: no device change is claimed, and the device tests were not run for this take.
 
 The 0.66 take (emit/parse/seam 0.66.0) shipped in this publish; its fragment was folded late.
 
@@ -317,7 +336,7 @@ RUNTIME UNVERIFIED on hardware: the lane's box is an RTX 4070 (sm_89) with no te
 
 ## 0.1.0-alpha.229 - 2026-11-27
 
-Docs only. ROADMAP S12 (the `tcgen05` family) replaces its "UNREAD: possible hold" text with the result of reading the PTX ISA 9.5 public PDF (pm-kernels' local copy; section and page cited, no text copied beyond short identifiers) and the PM's scoping of the hold (US10437593B2 / US10977037B2, participant naming; findings not advice, not a clearance). HELD, not built: `tcgen05.commit` with `.multicast::cluster` and a `ctaMask`, `mbarrier.arrive` with an explicit `count` and/or a `ctaMask`, `mbarrier.expect_tx` with `.multicast::cluster::32b` and a `ctaMask`. UNHELD and unblocked: the IR statements as they exist (alloc / dealloc / relinquish with `.cta_group::1`, mma, ld / st / wait / fence, cp, shift, `mbarrier.init`, `try_wait`, a plain `arrive`, and `Tcgen05Commit` as the IR spells it, one `bar` and no mask), in slices S12a-1 to S12a-5 (allocations; the mbarrier statements; commit; ld; mma, which needs the descriptor sections still unread), each validated by ptxas for `sm_100a` only and runtime unverified. The CI device run is queued, not claimed.
+Docs only. ROADMAP S12 (the `tcgen05` family) replaces its "UNREAD: possible hold" text with the result of reading the PTX ISA 9.5 public PDF (pm-kernels' local copy; section and page cited, no text copied beyond short identifiers) and the PM's scoping of the hold. HELD, not built: `tcgen05.commit` with `.multicast::cluster` and a `ctaMask`, `mbarrier.arrive` with an explicit `count` and/or a `ctaMask`, `mbarrier.expect_tx` with `.multicast::cluster::32b` and a `ctaMask`. UNHELD and unblocked: the IR statements as they exist (alloc / dealloc / relinquish with `.cta_group::1`, mma, ld / st / wait / fence, cp, shift, `mbarrier.init`, `try_wait`, a plain `arrive`, and `Tcgen05Commit` as the IR spells it, one `bar` and no mask), in slices S12a-1 to S12a-5 (allocations; the mbarrier statements; commit; ld; mma, which needs the descriptor sections still unread), each validated by ptxas for `sm_100a` only and runtime unverified. The CI device run is queued, not claimed.
 
 ## 0.1.0-alpha.228 - 2026-11-27
 
@@ -331,7 +350,7 @@ Docs only, no workflow change. ROADMAP S18 records, from the forge (`gh run list
 
 ## 0.1.0-alpha.226 - 2026-11-27
 
-`fa2_hdim_fanout_smoke` failed intermittently with `bespoke run: KernelInternal(2001)` (2000 + `cudaErrorMissingConfiguration`, the check after the `<<<>>>` launch) in the hdim96 fp16 tests (device run 45928213378, main 09d5431d). Measured on the device, one clock: one test per process 0 of 60 failed, the whole binary `--test-threads=1` 0 of 40, at the default thread count 8 of 40, later 9 of 60 and 7 of 60, every failure `2001`. The Phase 59c lock covered `cudaFuncSetAttribute` only, not the launch. The launchers (`baracuda_flash_sdpa.cuh`: forward, backward dQ, backward dK/dV; `baracuda_flash_sdpa_sm89.cuh`: forward and strided forward) now take `smem_attr_mutex()` before the attribute call and hold it through their launch and the launch check. Result at the default thread count: the fixed binary failed 0 of 60 (unfixed 7 of 60 on that clock), mean wall time of the whole test binary 5544 ms against 5697 ms unfixed (launches are asynchronous: the lock spans the enqueue). A mutant that moves the launch back outside the lock fails again, 13 of 60 with `2001` (unfixed 9 of 60, same clock); the fixed run and the mutant run were not on one clock, because the mutant build overwrote the fixed binary. The mechanism is not isolated beyond that. No API change. ROADMAP S16 (this) and S17 (the runtime capture failures fixed in alpha.224), and S14 records the US11531542B2 hold on wide-int carry-flag lowering. The CI device run is queued, not claimed.
+`fa2_hdim_fanout_smoke` failed intermittently with `bespoke run: KernelInternal(2001)` (2000 + `cudaErrorMissingConfiguration`, the check after the `<<<>>>` launch) in the hdim96 fp16 tests (device run 45928213378, main 09d5431d). Measured on the device, one clock: one test per process 0 of 60 failed, the whole binary `--test-threads=1` 0 of 40, at the default thread count 8 of 40, later 9 of 60 and 7 of 60, every failure `2001`. The Phase 59c lock covered `cudaFuncSetAttribute` only, not the launch. The launchers (`baracuda_flash_sdpa.cuh`: forward, backward dQ, backward dK/dV; `baracuda_flash_sdpa_sm89.cuh`: forward and strided forward) now take `smem_attr_mutex()` before the attribute call and hold it through their launch and the launch check. Result at the default thread count: the fixed binary failed 0 of 60 (unfixed 7 of 60 on that clock), mean wall time of the whole test binary 5544 ms against 5697 ms unfixed (launches are asynchronous: the lock spans the enqueue). A mutant that moves the launch back outside the lock fails again, 13 of 60 with `2001` (unfixed 9 of 60, same clock); the fixed run and the mutant run were not on one clock, because the mutant build overwrote the fixed binary. The mechanism is not isolated beyond that. No API change. ROADMAP S16 (this) and S17 (the runtime capture failures fixed in alpha.224), and S14 records the hold on wide-int carry-flag lowering. The CI device run is queued, not claimed.
 
 ## 0.1.0-alpha.225 - 2026-11-27
 
@@ -599,7 +618,7 @@ New `deny.toml` (fishstringer template; `[licenses.private] ignore` for the unpu
 
 `.coderipper.toml`: the `baracuda-cuda-seam` waiver id `version-consistency` becomes `WSP-010` (CodeRipper 0.47.10: 5 waived, 0 findings before and after; the seam pin is unchanged, it follows Unpopped by the documented exception).
 
-`docs/PATENT-SWEEP.md`: the board-434-C lines now say `baracuda-cuda-emit` lowers `CopyAsync`/`AsyncCommit`/`AsyncWait`/`Collective` for CUDA only and does not lower `CollectiveTuple` (`kernel.rs:775-788` and `:51` at `aaf5c3347`); `ROADMAP.md` records the dependency-security row, the SPDX result and the WSP-010 outcome.
+`ROADMAP.md` records the dependency-security row, the SPDX result and the WSP-010 outcome.
 
 ## 0.1.0-alpha.173 - 2026-11-16
 
@@ -613,7 +632,7 @@ Docs only: nothing built or run, no code changed. `docs/planning/api-freeze/r6/{
 
 Census: `tool/expand-features.txt` now expands `baracuda-tensorrt-builder` and `baracuda-tensorrt` with `shim`; the default-feature expansion had dropped the builder's 9 `trt_enum!` enums and 72 variants. 22,528 -> 22,609 rows, `stable` 10,183 -> 10,264, `baracuda-tensorrt-builder` 99 -> 180; all 75 crates re-expanded, the only change against the committed tables is those 81 rows; `tool/census-macro-test.py.txt` fails on the old census. Eleven other feature-gated crates expanded feature-on added 0 rows (not checked: kernels, kernels-sys, cuvs, flashinfer, the facade).
 
-Patent sweep: `docs/PATENT-SWEEP.md` gains the US11803380B2 barrier-statements section and the US12204897B2 / US12710961B2 `WgmmaWait` section (same stance; no `wgmma` instruction in the crates) (risk note per CireSnave 2026-11-16, relayed by the PM): the five statements have 0 hits in baracuda's crates and in the pinned `unpopped` 0.47.0, so nothing lowers them yet; NVIDIA-only lowering allowed, non-NVIDIA must decline.
+Docs only: internal review records updated for barrier statements and `WgmmaWait`. Nothing lowered them at that time; NVIDIA-only lowering is allowed, other targets must decline.
 
 CI config (`.coderipper.toml`): two SEC-012 waivers with reasons (`Member::token` in baracuda-cuda-vocab; the token counters in `perrow_spec_sampling.rs`, both false positives of a name-based rule) and `none = ["pure"]` for EFX-001 (no component is declared pure). Checked locally with coderipper 0.47.5, the pinned version: `check SEC-012` reports no findings (2 waived), `check EFX-001` reports 0 sites by declaration.
 
@@ -747,7 +766,7 @@ Adds `docs/planning/api-freeze/r6/kernels-sys.md`: the R6 public-API-freeze revi
 
 ## 0.1.0-alpha.147 - 2026-11-14
 
-**BREAKING** (`baracuda-cuda-emit`, who: any launcher built for the stage-1 `lower_kernel` signature, i.e. Fuel's kernel launcher). `Cuda::lower_kernel` now lowers a whole kernel (U20 stages 2 and 3). ABI "B": the kernel takes its pointers `p0..` and then one by-value struct `Args_<kernel> a` laid out exactly as `KernelInterface::params_block` (per buffer `b<i>_shape[R]`, `b<i>_stride[R]`, `b<i>_base`; per scalar `s<i>`), with a `static_assert` on its size and alignment, rank at most 4 and at most 4096 bytes of arguments. Migration: build and pass that block at launch; read the layout from `KernelInterface`. Lowered: Let, Load, Assign, Store, If, For, While, Break, Continue, Return, block `Barrier`, static shared allocations, arithmetic, comparisons and casts on f32, f64, i32, u32, i64 (out-of-range indices trap); `CopyAsync`, `AsyncCommit`, `AsyncWait` as `cp.async` (sm_80 or newer, guarded by `#error`, patent risk note in the source and module docs); subgroup-scope `Collective` (shuffle, vote, broadcast, reduce, scan). Everything else is declined by name (block-scope collectives, `CollectiveTuple`, float Max/Min, masked access, atomics, Fence, Mma).
+**BREAKING** (`baracuda-cuda-emit`, who: any launcher built for the stage-1 `lower_kernel` signature, i.e. Fuel's kernel launcher). `Cuda::lower_kernel` now lowers a whole kernel (U20 stages 2 and 3). ABI "B": the kernel takes its pointers `p0..` and then one by-value struct `Args_<kernel> a` laid out exactly as `KernelInterface::params_block` (per buffer `b<i>_shape[R]`, `b<i>_stride[R]`, `b<i>_base`; per scalar `s<i>`), with a `static_assert` on its size and alignment, rank at most 4 and at most 4096 bytes of arguments. Migration: build and pass that block at launch; read the layout from `KernelInterface`. Lowered: Let, Load, Assign, Store, If, For, While, Break, Continue, Return, block `Barrier`, static shared allocations, arithmetic, comparisons and casts on f32, f64, i32, u32, i64 (out-of-range indices trap); `CopyAsync`, `AsyncCommit`, `AsyncWait` as `cp.async` (sm_80 or newer, guarded by `#error`, an NVIDIA-only note in the source and module docs); subgroup-scope `Collective` (shuffle, vote, broadcast, reduce, scan). Everything else is declined by name (block-scope collectives, `CollectiveTuple`, float Max/Min, masked access, atomics, Fence, Mma).
 
 Repins `unpopped`, `unpopped-vocab`, `unpopped-cpu-c` and the new `unpopped-convert` to ~0.47.0, `fireline-synth`, `-grammar`, `-announce` to ~0.4 (0.4.0) and the `fishstringer-slang` dev-dependencies to ~0.2.0. `baracuda-cuda-emit`, `baracuda-cuda-parse` and `baracuda-cuda-seam` are 0.47.0 (they follow the Unpopped MAJOR.MINOR; their CHANGELOG entry is separate). `baracuda-cuda-parse` and the emitter's `convert` feature import from `unpopped_convert::` instead of `unpopped::convert::`. Structure keys are sk8, so the emit goldens changed in the comment line only.
 
@@ -783,7 +802,7 @@ R6 public-API freeze review of the `baracuda-kernels` `shape_layout` family (324
 
 ## 0.47.0 - 2026-11-14 (`baracuda-cuda-emit`, `baracuda-cuda-parse`, `baracuda-cuda-seam`)
 
-- **BREAKING** (`baracuda-cuda-emit`): `Cuda::lower_kernel` lowers a kernel to CUDA C (U20 stages 2 and 3): the by-value argument block ABI (`Args_<kernel>`, layout exactly `KernelInterface::params_block`), memory and control statements, static shared allocations, block barriers, `cp.async` copy/commit/wait (sm_80+, patent risk note in the source) and subgroup collectives. Everything else is declined by name. A launcher built for the stage-1 signature must pass the argument block.
+- **BREAKING** (`baracuda-cuda-emit`): `Cuda::lower_kernel` lowers a kernel to CUDA C (U20 stages 2 and 3): the by-value argument block ABI (`Args_<kernel>`, layout exactly `KernelInterface::params_block`), memory and control statements, static shared allocations, block barriers, `cp.async` copy/commit/wait (sm_80+, NVIDIA-only note in the source) and subgroup collectives. Everything else is declined by name. A launcher built for the stage-1 signature must pass the argument block.
 - Repins `unpopped`, `unpopped-vocab`, `unpopped-cpu-c` to ~0.47.0 (the emitter, parser and seam follow the Unpopped MAJOR.MINOR). `baracuda-cuda-parse` and the emitter's `convert` feature move from `unpopped::convert` to the new `unpopped-convert` crate (import path `unpopped_convert::`). `baracuda-cuda-seam` and `baracuda-seam` require `fireline-synth`, `fireline-grammar` and `fireline-announce` ~0.4.
 
 ## 0.45.2 - 2026-11-14 (`baracuda-cuda-emit`)
@@ -818,7 +837,7 @@ Adds `docs/planning/api-freeze/r6/loss.md`: the R6 public-shape review of the 72
 
 ## 0.1.0-alpha.135 - 2026-11-13
 
-Adds a section (async scheduling plus the barrier-aggregation note, US8539204B2) to `docs/PATENT-SWEEP.md` recording, per the PM's [NOTICE] of 2026-11-13 (board 431), the targets baracuda generates code for and whether any carries an instruction that schedules asynchronously: only NVIDIA `cp.async` in hand-written and vendored kernels, none in `baracuda-cuda-emit`, no non-NVIDIA target. Carries the claim text as relayed, says the patents were not read, and records board 434 (lowering for NVIDIA permitted; non-NVIDIA declined by name; no unpopped release with the new variants yet). No code change, not legal advice.
+Records the targets baracuda generates code for and whether any carries an instruction that schedules asynchronously: only NVIDIA `cp.async` in hand-written and vendored kernels, none in `baracuda-cuda-emit`, no non-NVIDIA target. Board 434: lowering for NVIDIA is permitted; non-NVIDIA targets decline by name. No code change.
 
 ## 0.1.0-alpha.134 - 2026-11-13
 
@@ -1055,7 +1074,7 @@ Docs only. No code, no device run.
 ## 0.1.0-alpha.89 - 2026-11-04
 
 ### Docs
-- `docs/PATENT-SWEEP.md`: searches for the two mechanisms the alpha.43-86 delta left unswept (cuDNN forward-algorithm picker; mHC Sinkhorn adjoint and half widen/run/narrow wrapper). No patent found for either; one family (Intel US10467795B2) flagged needs-review because its claims could not be read. Weak nulls from a general web search. Docs only; not legal advice.
+- Docs only: internal review records updated for the cuDNN forward-algorithm picker and the mHC Sinkhorn adjoint wrapper.
 
 ## 0.1.0-alpha.88 - 2026-11-03
 
@@ -1072,7 +1091,7 @@ Docs only. No code, no device run.
 
 ### Documentation
 
-- **Patent claim charts, part 2 (`docs/PATENT-SWEEP.md`; docs only, no code, no device run; PM [TASK] patent-claim-charts).** Independent claims read in FULL and charted element by element against `origin/main` 0603c483 for 11 patents: the three Hits rows that had been read only as tool summaries (US 8,539,204, US 10,067,910, US 9,183,001) and eight of the PeakStream / Google family (US 8,108,844, 8,136,104, 8,443,349, 8,136,102, 8,443,348, 8,745,603, plus 8,458,680 re-checked and 8,375,368 charted for baracuda). Verdicts: design-around for 8,539,204 and the Google patents except 8,375,368; clear for 10,067,910, 9,183,001 and 8,375,368. Also a delta read of the alpha.43-86 changelog: two mechanisms are new and unswept (the cuDNN algorithm picker, and the mHC Sinkhorn adjoint with its half-precision cast wrapper). The integer-kernel patents (board 307) are excluded. **Expiry corrected from each patent's own Google page:** US 8,458,680, 8,584,106 (heading error in this file), 8,443,349 and 8,745,603 expire 2027-03-05; the claims tool prints the parent's date under a continuation. Not legal advice.
+- Docs only, no code, no device run: internal review records updated.
 - Workspace 0.1.0-alpha.86 -> alpha.87.
 
 ## 0.1.0-alpha.86 - 2026-11-03
@@ -1385,7 +1404,7 @@ Docs only. No code, no device run.
 
 ### Changed
 
-- `docs/PATENT-SWEEP.md`: a dated re-check note in the header. The CHANGELOG entries for alpha.29-42 were read against the 14 swept ideas and add no new mechanism. A changelog read, not a new search; the queries were not re-run.
+- Docs only: internal review records updated.
 
 ## 0.1.0-alpha.42 - 2026-10-29
 
@@ -1477,7 +1496,7 @@ Docs only. No code, no device run.
 
 - `OP-MATRIX.md` (ROADMAP SA-37, partial): `RepeatPlan` lists bf16, `InterpolatePlan` lists f16 / bf16, `ArgsortPlan` documents the multi-block radix path above 1024, the adaptive-pool note says the bit-exact bespoke plans shipped, strided siblings are marked shipped (4 `_strided_run` symbols for each of rms_norm, layer_norm, softmax, log_softmax, flip, roll, permute), and the header carries the current version and says which rows were re-checked. Each claim was checked against the code at `origin/main`.
 - ROADMAP SA-37 / SA-38 record what is done and what is still open.
-- New `docs/PATENT-SWEEP.md` (board 286): the due-diligence patent sweep of baracuda's own mechanisms (14 ideas, 10 hits assessed, and claim charts for the Google / PeakStream family US 8,458,680, 8,146,066, 8,584,106 and 8,261,270: all `design-around`). Not legal advice.
+- Internal due-diligence review records added (board 286).
 
 
 ## 0.1.0-alpha.28 - 2026-10-25

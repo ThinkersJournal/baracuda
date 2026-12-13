@@ -68,10 +68,9 @@ use core::ptr;
 
 use super::{
     CURAND_RNG_PSEUDO_DEFAULT, baracuda_kernels_affine_inplace_f32_run,
-    baracuda_kernels_affine_inplace_f64_run, curandCreateGenerator, curandDestroyGenerator,
-    curandGenerateNormal, curandGenerateNormalDouble, curandGenerateUniform,
-    curandGenerateUniformDouble, curandGenerator_t, curandSetPseudoRandomGeneratorSeed,
-    curandSetStream,
+    baracuda_kernels_affine_inplace_f64_run, curandDestroyGenerator, curandGenerateNormal,
+    curandGenerateNormalDouble, curandGenerateUniform, curandGenerateUniformDouble,
+    curandGenerator_t, curandSetPseudoRandomGeneratorSeed, curandSetStream,
 };
 
 // =============================================================================
@@ -121,10 +120,10 @@ unsafe fn setup_generator(g: &mut Generator, seed: u64, stream: *mut c_void) -> 
     if crate::capture_guard::stream_is_capturing(stream) {
         return crate::capture_guard::NOT_SUPPORTED;
     }
-    let s = unsafe { curandCreateGenerator(&mut g.g as *mut _, CURAND_RNG_PSEUDO_DEFAULT) };
-    if s != 0 {
-        return crate::capture_guard::create_failed_status(stream);
-    }
+    g.g = match crate::handle_init::create_curand(CURAND_RNG_PSEUDO_DEFAULT) {
+        Ok(generator) => generator,
+        Err(_) => return crate::capture_guard::create_failed_status(stream),
+    };
     let s = unsafe { curandSetPseudoRandomGeneratorSeed(g.g, seed) };
     if s != 0 {
         return INTERNAL;
