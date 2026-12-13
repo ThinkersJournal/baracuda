@@ -93,8 +93,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("CopyBulkMulticast", LAUNCH),
     ("CopyUnpack", ALLOC),
     ("CopyTensor", STATEMENT),
-    ("GatherTensor", STATEMENT),
-    ("ScatterTensor", STATEMENT),
     ("TensorMapReplace", STATEMENT),
     ("TensorMapFence", STATEMENT),
     ("TensorMapCopyFence", STATEMENT),

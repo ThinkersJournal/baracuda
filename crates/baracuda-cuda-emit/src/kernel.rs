@@ -50,8 +50,9 @@
 //! `mbarrier.arrive.expect_tx`. NVIDIA only (board 619 A). `CopyTensorStore` lowers to the `.bulk_group` forms of
 //! `cp.async.bulk.tensor` and `cp.reduce.async.bulk.tensor`, with `BulkCommit` and `BulkWait` as `commit_group` and
 //! `wait_group`; a float `Min` or `Max` reduction is refused. `PrefetchTensor` lowers to
-//! `cp.async.bulk.prefetch.tensor.{1d..5d}.L2.global`, which completes on nothing. The im2col mode and cache policies are
-//! refused by name.
+//! `cp.async.bulk.prefetch.tensor.{1d..5d}.L2.global`, which completes on nothing. `GatherTensor` and `ScatterTensor` lower to the
+//! `.tile::gather4` load (`shared::cta`; `sm_100` or newer) and `.tile::scatter4` store (`sm_100a`), trapping on a negative
+//! column or row. The im2col mode and cache policies are refused by name.
 //!
 //! # Tensor memory (ROADMAP S12a-1; runtime unverified, ptxas for `sm_100a` only)
 //!
@@ -388,6 +389,10 @@ struct Cx<'a> {
     mma_used: bool,
     /// The kernel uses a tensor-map copy or an `mbarrier` arrive with a transaction count (needs sm_90 or newer; ROADMAP S4).
     bulk_used: bool,
+    /// The kernel uses `GatherTensor` (needs sm_100 or newer; ROADMAP S4).
+    gather_used: bool,
+    /// The kernel uses `ScatterTensor` (needs sm_100a or newer; ROADMAP S4).
+    scatter_used: bool,
     /// The `Shared` allocations a tensor-map copy reads or writes: declared 128-byte aligned.
     tile_allocs: Vec<u32>,
     /// The kernel lowers a statement restricted to NVIDIA targets (board 434 C).
@@ -1272,6 +1277,22 @@ impl Cx<'_> {
             Stmt::PrefetchTensor {
                 map, coords, l2, ..
             } => self.prefetch_tensor(map, coords, l2.is_some())?,
+            // ROADMAP S4: four rows of a 2-D tensor picked by the program, loaded and stored (NVIDIA only, board 625 A).
+            Stmt::GatherTensor {
+                dst,
+                map,
+                col,
+                rows,
+                bar,
+                ..
+            } => self.gather_tensor(dst, map, col, rows, bar)?,
+            Stmt::ScatterTensor {
+                map,
+                col,
+                rows,
+                src,
+                ..
+            } => self.scatter_tensor(map, col, rows, src)?,
             // ROADMAP S4: the tile store and the reducing store, which complete in this thread's bulk groups (NVIDIA only).
             Stmt::CopyTensorStore {
                 dst,
@@ -1994,6 +2015,93 @@ impl Cx<'_> {
         Ok(())
     }
 
+    /// `cp.async.bulk.tensor.2d ... .tile::gather4` (PTX ISA 9.5 5.5.3.4): four rows of a 2-D tensor into `Shared`, completing
+    /// on an `mbarrier`. The `shared::cta` destination needs sm_100 or newer.
+    fn gather_tensor(
+        &mut self,
+        dst: &Place,
+        map: &Place,
+        col: &ScalarExpr,
+        rows: &[ScalarExpr; 4],
+        bar: &Place,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        let (Place::Alloc { alloc, .. }, Place::Logical { .. }) = (dst, map) else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `GatherTensor` needs a `Shared` allocation destination and a tensor map in a global buffer"
+            )));
+        };
+        let bar_addr = self.mbar_addr(bar, "GatherTensor")?;
+        let lv = self.place(dst)?;
+        let dst_addr = format!("(unsigned int)__cvta_generic_to_shared(&{lv})");
+        let map_lv = self.place(map)?;
+        self.line("{");
+        self.depth += 1;
+        let inputs = self.row4_coords(col, rows)?;
+        // Operands: %0 the destination, %1 the map, %2..%6 the column and rows, %7 the barrier.
+        self.line(&format!(
+            "asm volatile(\"cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes [%0], [%1, {{%2, %3, %4, %5, %6}}], [%7];\" :: \"r\"({dst_addr}), \"l\"(&{map_lv}), {inputs}, \"r\"({bar_addr}) : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        self.tile_allocs.push(*alloc);
+        self.gather_used = true;
+        self.mbar_used = true;
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    /// `cp.async.bulk.tensor.2d ... .tile::scatter4` (PTX ISA 9.5 5.5.3.4; sm_100a): four rows from `Shared` into four rows of a
+    /// 2-D tensor, in the thread's open bulk group. PTX has no reducing form.
+    fn scatter_tensor(
+        &mut self,
+        map: &Place,
+        col: &ScalarExpr,
+        rows: &[ScalarExpr; 4],
+        src: &Place,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        let (Place::Alloc { alloc, .. }, Place::Logical { .. }) = (src, map) else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `ScatterTensor` needs a `Shared` allocation source and a tensor map in a global buffer"
+            )));
+        };
+        let lv = self.place(src)?;
+        let src_addr = format!("(unsigned int)__cvta_generic_to_shared(&{lv})");
+        let map_lv = self.place(map)?;
+        self.line("{");
+        self.depth += 1;
+        let inputs = self.row4_coords(col, rows)?;
+        // Operands: %0 the map, %1..%5 the column and rows, %6 the source.
+        self.line(&format!(
+            "asm volatile(\"cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group [%0, {{%1, %2, %3, %4, %5}}], [%6];\" :: \"l\"(&{map_lv}), {inputs}, \"r\"({src_addr}) : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        self.tile_allocs.push(*alloc);
+        self.scatter_used = true;
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    /// The column and four rows of a gather or scatter as `_c0`..`_c4`, trapping when one is negative or past 32 bits, and the
+    /// asm inputs that pass them.
+    fn row4_coords(
+        &mut self,
+        col: &ScalarExpr,
+        rows: &[ScalarExpr; 4],
+    ) -> Result<String, LowerError> {
+        let coords: Vec<ScalarExpr> = std::iter::once(col).chain(rows).cloned().collect();
+        self.tile_coords(&coords)?;
+        self.line("if ((_c0 | _c1 | _c2 | _c3 | _c4) < 0) __trap();");
+        Ok((0..5)
+            .map(|d| format!("\"r\"((int)_c{d})"))
+            .collect::<Vec<_>>()
+            .join(", "))
+    }
+
     /// `cp.async.bulk.tensor` from `Shared` to global memory, or `cp.reduce.async.bulk.tensor` when the statement reduces, both
     /// completing in the thread's open bulk group (PTX ISA 9.5 5.5.4; sm_90 or newer). A float `Min` or `Max` is refused: the IR's
     /// rule propagates NaN and the hardware reduction is not shown to.
@@ -2501,6 +2609,8 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         mbar_used: false,
         mma_used: false,
         bulk_used: false,
+        gather_used: false,
+        scatter_used: false,
         tile_allocs: Vec::new(),
         flagged: false,
         children,
@@ -2588,6 +2698,12 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     if cx.bulk_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \"tensor-map copies and expect_tx need sm_90 or newer\"\n#endif\n");
     }
+    if cx.gather_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tile::gather4 needs sm_100 or newer\"\n#endif\n");
+    }
+    if cx.scatter_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tile::scatter4 needs sm_100a or newer\"\n#endif\n");
+    }
     if cx.mma_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mma.sync needs sm_80 or newer\"\n#endif\n");
     }
@@ -2632,6 +2748,12 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     if cx.bulk_used {
         iface = iface
             .with_requires("tensor-map copies and mbarrier transaction counts (sm_90 or newer)");
+    }
+    if cx.gather_used {
+        iface = iface.with_requires("tile::gather4 (sm_100 or newer)");
+    }
+    if cx.scatter_used {
+        iface = iface.with_requires("tile::scatter4 (sm_100a or newer)");
     }
     if cx.mma_used {
         iface = iface.with_requires("mma.sync (sm_80 or newer)");
