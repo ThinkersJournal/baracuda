@@ -1,10 +1,10 @@
 name: Device tests, kernel feature sets (self-hosted)
 
-# The main device-tests.yml step builds baracuda-kernels with the default features
-# plus device-tests, so every test file gated on another feature (sm89, cudnn, mamba,
-# flashinfer, fa2_backward, bnb_nf4, xformers_*, ring_attention, mhc) compiles to an
-# EMPTY binary there and silently proves nothing. This workflow builds each feature
-# set and runs exactly those test binaries. marlin/awq have their own step in
+# The main device-tests.yml step builds baracuda-kernels with the default features plus
+# sm89, marlin, awq and flashinfer, so every test file gated on another feature (cudnn,
+# mamba, fa2_backward, bnb_nf4, xformers_*, ring_attention, mhc) compiles to an EMPTY
+# binary there and silently proves nothing. This workflow builds each feature
+# set and runs exactly those test binaries. marlin/awq run in the combined step of
 # device-tests.yml. Same security posture: no pull_request trigger, inert until
 # DEVICE_RUNNER_ENABLED. Weekly rather than per-push: each feature set is a full
 # nvcc rebuild (fa2_backward alone is ~1h).
