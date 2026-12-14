@@ -239,11 +239,11 @@ fn rank_limits_and_unlowered_nodes_are_declined_by_name() {
     let mut k = empty();
     k.params[0] = Param::buffer("src", F32, BufferRole::Read, Some(5));
     assert!(detail(Cuda.lower_kernel(&k)).contains("rank 5"));
-    // An expression node stage 2 does not lower (a unary op), named.
+    // An expression node stage 2 does not lower (a transcendental unary op), named.
     let mut k = scale();
     k.body = Block(vec![Stmt::Let {
         local: 2,
-        init: ScalarExpr::Unary(unpopped::ir::UnaryOp::Neg, Box::new(ScalarExpr::Const(1.0))),
+        init: ScalarExpr::Unary(unpopped::ir::UnaryOp::Exp, Box::new(ScalarExpr::Const(1.0))),
     }]);
     check_kernel(&k).expect("well-formed");
     assert!(detail(Cuda.lower_kernel(&k)).contains("expression node `Unary`"));
@@ -927,16 +927,16 @@ fn the_integer_bit_ops_on_the_kernel_surface_are_refused_by_name_or_declined() {
         )
         .with_launch(LaunchShape::new([256, 1, 1], [4, 1, 1]))
     };
-    // Controls: `scale()` (same shape, a `Mul` body) lowers, so a decline below is about the node. And `Neg` declines with the
-    // same message: the kernel surface lowers NO `Unary` node yet, so the bit-op decline is by node, not specific to them.
+    // Controls: `scale()` (same shape, a `Mul` body) lowers, so a decline below is about the node. And `Exp` declines with the
+    // same message (only the exactly rounded float operators are lowered), so the bit-op decline is by node.
     assert!(
         Cuda.lower_kernel(&scale()).is_ok(),
         "control: scale() must lower"
     );
-    let neg = detail(Cuda.lower_kernel(&build(F32, UnaryOp::Neg)));
+    let exp = detail(Cuda.lower_kernel(&build(F32, UnaryOp::Exp)));
     assert!(
-        neg.contains("`Unary`") && neg.contains("not lowered"),
-        "{neg}"
+        exp.contains("`Unary`") && exp.contains("not lowered"),
+        "{exp}"
     );
     for op in [UnaryOp::Popc, UnaryOp::Clz, UnaryOp::Brev] {
         let f = build(F32, op);
