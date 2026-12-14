@@ -18,7 +18,7 @@
 //!
 //! Symbols resolve lazily via `libloading`; there is no link-time dependency
 //! on `libnvimgcodec.so` / `nvimgcodec_0.dll`. The struct layouts and enum
-//! discriminants below target the **nvImageCodec 0.x** C ABI
+//! discriminants below target the **nvImageCodec 0.10** C ABI
 //! (`nvimgcodec.h`); the versioned `struct_type` / `struct_size` preamble on
 //! every public struct is the library's forward-compat mechanism and is
 //! populated by the `new()` constructors here.
@@ -147,10 +147,25 @@ pub enum nvimgcodecStructureType_t {
 
 // ---- value enums ----------------------------------------------------------
 
+/// The library writes these into structs it is handed (`GetImageInfo`), and a later
+/// release can report values this binding does not list, so each is a transparent
+/// integer with named constants rather than a Rust `enum`.
+macro_rules! c_enum {
+    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $value:expr,)* }) => {
+        $(#[$meta])*
+        #[repr(transparent)]
+        #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+        pub struct $name(pub i32);
+
+        impl $name {
+            $($(#[$vmeta])* pub const $variant: Self = Self($value);)*
+        }
+    };
+}
+
+c_enum! {
 /// Output sample layout. `P_*` are planar, `I_*` interleaved.
-#[repr(i32)]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub enum nvimgcodecSampleFormat_t {
+nvimgcodecSampleFormat_t {
     /// Unknown variant.
     Unknown = 0,
     /// Planar, channels unchanged from source.
@@ -190,12 +205,12 @@ pub enum nvimgcodecSampleFormat_t {
     /// ICMYK variant.
     ICMYK = 18,
 }
+}
 
+c_enum! {
 /// Per-sample numeric type. The encoded value packs the byte-width in the
 /// upper nibble (e.g. `UINT8 = 0x0802`, `FLOAT32 = 0x200B`).
-#[repr(i32)]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub enum nvimgcodecSampleDataType_t {
+nvimgcodecSampleDataType_t {
     /// Unknown variant.
     Unknown = 0,
     /// Int8 variant.
@@ -221,11 +236,11 @@ pub enum nvimgcodecSampleDataType_t {
     /// Float64 variant.
     Float64 = 0x400D,
 }
+}
 
+c_enum! {
 /// Chroma subsampling of the encoded image.
-#[repr(i32)]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub enum nvimgcodecChromaSubsampling_t {
+nvimgcodecChromaSubsampling_t {
     /// 4:4:4 (no subsampling).
     None = 0,
     /// Css422 variant.
@@ -243,11 +258,11 @@ pub enum nvimgcodecChromaSubsampling_t {
     /// Css410 V variant.
     Css410V = 8,
 }
+}
 
+c_enum! {
 /// Color interpretation of the samples.
-#[repr(i32)]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub enum nvimgcodecColorSpec_t {
+nvimgcodecColorSpec_t {
     /// Unknown variant.
     Unknown = 0,
     /// Srgb variant.
@@ -265,17 +280,18 @@ pub enum nvimgcodecColorSpec_t {
     /// Icc Profile variant.
     IccProfile = 7,
 }
+}
 
+c_enum! {
 /// Where the image `buffer` pointer lives.
-#[repr(i32)]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub enum nvimgcodecImageBufferKind_t {
+nvimgcodecImageBufferKind_t {
     /// Unknown variant.
     Unknown = 0,
     /// Strided device (GPU) memory.
     StridedDevice = 1,
     /// Strided pinned/pageable host memory.
     StridedHost = 2,
+}
 }
 
 // ---- processing status (bitfield) -----------------------------------------
@@ -300,6 +316,39 @@ pub const NVIMGCODEC_PROCESSING_STATUS_CODEC_UNSUPPORTED: nvimgcodecProcessingSt
 pub const NVIMGCODEC_PROCESSING_STATUS_BACKEND_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x13;
 /// `NVIMGCODEC_PROCESSING_STATUS_CODESTREAM_UNSUPPORTED` constant.
 pub const NVIMGCODEC_PROCESSING_STATUS_CODESTREAM_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x83;
+
+/// `NVIMGCODEC_PROCESSING_STATUS_ENCODING_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_ENCODING_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x23;
+/// `NVIMGCODEC_PROCESSING_STATUS_RESOLUTION_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_RESOLUTION_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x43;
+/// `NVIMGCODEC_PROCESSING_STATUS_COLOR_SPEC_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_COLOR_SPEC_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x5;
+/// `NVIMGCODEC_PROCESSING_STATUS_ORIENTATION_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_ORIENTATION_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x9;
+/// `NVIMGCODEC_PROCESSING_STATUS_ROI_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_ROI_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x11;
+/// `NVIMGCODEC_PROCESSING_STATUS_SAMPLING_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_SAMPLING_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x21;
+/// `NVIMGCODEC_PROCESSING_STATUS_SAMPLE_TYPE_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_SAMPLE_TYPE_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x41;
+/// `NVIMGCODEC_PROCESSING_STATUS_SAMPLE_FORMAT_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_SAMPLE_FORMAT_UNSUPPORTED: nvimgcodecProcessingStatus_t =
+    0x81;
+/// `NVIMGCODEC_PROCESSING_STATUS_NUM_IMAGES_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_NUM_IMAGES_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x101;
+/// `NVIMGCODEC_PROCESSING_STATUS_NUM_PLANES_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_NUM_PLANES_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x201;
+/// `NVIMGCODEC_PROCESSING_STATUS_NUM_CHANNELS_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_NUM_CHANNELS_UNSUPPORTED: nvimgcodecProcessingStatus_t =
+    0x401;
+/// `NVIMGCODEC_PROCESSING_STATUS_QUALITY_TYPE_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_QUALITY_TYPE_UNSUPPORTED: nvimgcodecProcessingStatus_t =
+    0x801;
+/// `NVIMGCODEC_PROCESSING_STATUS_QUALITY_VALUE_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_QUALITY_VALUE_UNSUPPORTED: nvimgcodecProcessingStatus_t =
+    0x1001;
+/// `NVIMGCODEC_PROCESSING_STATUS_TILING_UNSUPPORTED` constant.
+pub const NVIMGCODEC_PROCESSING_STATUS_TILING_UNSUPPORTED: nvimgcodecProcessingStatus_t = 0x2001;
 
 // ---- status ---------------------------------------------------------------
 
@@ -331,6 +380,30 @@ impl nvimgcodecStatus_t {
     pub const IMPLEMENTATION_UNSUPPORTED: Self = Self(9);
     /// Associated constant `MISSED_DEPENDENCIES`.
     pub const MISSED_DEPENDENCIES: Self = Self(10);
+    /// Associated constant `EXTENSION_NOT_INITIALIZED`.
+    pub const EXTENSION_NOT_INITIALIZED: Self = Self(11);
+    /// Associated constant `EXTENSION_INVALID_PARAMETER`.
+    pub const EXTENSION_INVALID_PARAMETER: Self = Self(12);
+    /// Associated constant `EXTENSION_BAD_CODE_STREAM`.
+    pub const EXTENSION_BAD_CODE_STREAM: Self = Self(13);
+    /// Associated constant `EXTENSION_CODESTREAM_UNSUPPORTED`.
+    pub const EXTENSION_CODESTREAM_UNSUPPORTED: Self = Self(14);
+    /// Associated constant `EXTENSION_ALLOCATOR_FAILURE`.
+    pub const EXTENSION_ALLOCATOR_FAILURE: Self = Self(15);
+    /// Associated constant `EXTENSION_ARCH_MISMATCH`.
+    pub const EXTENSION_ARCH_MISMATCH: Self = Self(16);
+    /// Associated constant `EXTENSION_INTERNAL_ERROR`.
+    pub const EXTENSION_INTERNAL_ERROR: Self = Self(17);
+    /// Associated constant `EXTENSION_IMPLEMENTATION_NOT_SUPPORTED`.
+    pub const EXTENSION_IMPLEMENTATION_NOT_SUPPORTED: Self = Self(18);
+    /// Associated constant `EXTENSION_INCOMPLETE_BITSTREAM`.
+    pub const EXTENSION_INCOMPLETE_BITSTREAM: Self = Self(19);
+    /// Associated constant `EXTENSION_EXECUTION_FAILED`.
+    pub const EXTENSION_EXECUTION_FAILED: Self = Self(20);
+    /// Associated constant `EXTENSION_CUDA_CALL_ERROR`.
+    pub const EXTENSION_CUDA_CALL_ERROR: Self = Self(21);
+    /// Associated constant `RESOURCE_IN_USE`.
+    pub const RESOURCE_IN_USE: Self = Self(22);
 
     /// Returns true iff `success`.
     pub const fn is_success(self) -> bool {
@@ -355,6 +428,18 @@ impl CudaStatus for nvimgcodecStatus_t {
             8 => "NVIMGCODEC_STATUS_INTERNAL_ERROR",
             9 => "NVIMGCODEC_STATUS_IMPLEMENTATION_UNSUPPORTED",
             10 => "NVIMGCODEC_STATUS_MISSED_DEPENDENCIES",
+            11 => "NVIMGCODEC_STATUS_EXTENSION_NOT_INITIALIZED",
+            12 => "NVIMGCODEC_STATUS_EXTENSION_INVALID_PARAMETER",
+            13 => "NVIMGCODEC_STATUS_EXTENSION_BAD_CODE_STREAM",
+            14 => "NVIMGCODEC_STATUS_EXTENSION_CODESTREAM_UNSUPPORTED",
+            15 => "NVIMGCODEC_STATUS_EXTENSION_ALLOCATOR_FAILURE",
+            16 => "NVIMGCODEC_STATUS_EXTENSION_ARCH_MISMATCH",
+            17 => "NVIMGCODEC_STATUS_EXTENSION_INTERNAL_ERROR",
+            18 => "NVIMGCODEC_STATUS_EXTENSION_IMPLEMENTATION_NOT_SUPPORTED",
+            19 => "NVIMGCODEC_STATUS_EXTENSION_INCOMPLETE_BITSTREAM",
+            20 => "NVIMGCODEC_STATUS_EXTENSION_EXECUTION_FAILED",
+            21 => "NVIMGCODEC_STATUS_EXTENSION_CUDA_CALL_ERROR",
+            22 => "NVIMGCODEC_STATUS_RESOURCE_IN_USE",
             _ => "NVIMGCODEC_STATUS_UNRECOGNIZED",
         }
     }
@@ -683,6 +768,10 @@ pub struct nvimgcodecExecutionParams_t {
     pub num_backends: c_int,
     /// Backends field.
     pub backends: *const c_void,
+    /// Number of entries in `selections` (nvImageCodec 0.10; 0 = no restriction).
+    pub num_selections: c_int,
+    /// Per-codec plugin selection (nvImageCodec 0.10).
+    pub selections: *const c_void,
 }
 
 impl nvimgcodecExecutionParams_t {
@@ -701,6 +790,8 @@ impl nvimgcodecExecutionParams_t {
             skip_pre_sync: 0,
             num_backends: 0,
             backends: core::ptr::null(),
+            num_selections: 0,
+            selections: core::ptr::null(),
         }
     }
 }
@@ -710,6 +801,171 @@ impl Default for nvimgcodecExecutionParams_t {
         Self::new()
     }
 }
+
+c_enum! {
+/// `nvimgcodecQualityType_t`: how `quality_value` is read.
+nvimgcodecQualityType_t {
+    /// The codec's own default.
+    Default = 0,
+    /// Lossless.
+    Lossless = 1,
+    /// Codec quality factor (JPEG: 1 to 100).
+    Quality = 2,
+    /// Quantization step.
+    QuantizationStep = 3,
+    /// Target PSNR.
+    Psnr = 4,
+    /// Target size as a ratio of the raw image.
+    SizeRatio = 5,
+}
+}
+
+/// Encode parameters common to all codecs.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct nvimgcodecEncodeParams_t {
+    /// Struct type field.
+    pub struct_type: nvimgcodecStructureType_t,
+    /// Size of `struct_` in bytes.
+    pub struct_size: usize,
+    /// Codec-specific extension, such as [`nvimgcodecJpegEncodeParams_t`].
+    pub struct_next: *mut c_void,
+    /// How `quality_value` is read.
+    pub quality_type: nvimgcodecQualityType_t,
+    /// Quality, in the units of `quality_type`.
+    pub quality_value: f32,
+}
+
+impl nvimgcodecEncodeParams_t {
+    /// Create a new instance.
+    pub fn new() -> Self {
+        Self {
+            struct_type: nvimgcodecStructureType_t::EncodeParams,
+            struct_size: core::mem::size_of::<Self>(),
+            struct_next: core::ptr::null_mut(),
+            quality_type: nvimgcodecQualityType_t::Default,
+            quality_value: 0.0,
+        }
+    }
+}
+
+impl Default for nvimgcodecEncodeParams_t {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// JPEG-specific encode parameters, chained from `struct_next`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct nvimgcodecJpegEncodeParams_t {
+    /// Struct type field.
+    pub struct_type: nvimgcodecStructureType_t,
+    /// Size of `struct_` in bytes.
+    pub struct_size: usize,
+    /// Struct next field.
+    pub struct_next: *mut c_void,
+    /// Non-zero: optimized Huffman tables.
+    pub optimized_huffman: c_int,
+}
+
+impl nvimgcodecJpegEncodeParams_t {
+    /// Create a new instance.
+    pub fn new() -> Self {
+        Self {
+            struct_type: nvimgcodecStructureType_t::JpegEncodeParams,
+            struct_size: core::mem::size_of::<Self>(),
+            struct_next: core::ptr::null_mut(),
+            optimized_huffman: 0,
+        }
+    }
+}
+
+impl Default for nvimgcodecJpegEncodeParams_t {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+c_enum! {
+/// `nvimgcodecJpeg2kProgOrder_t`: JPEG2000 progression order.
+nvimgcodecJpeg2kProgOrder_t {
+    /// Layer, resolution, component, position.
+    Lrcp = 0,
+    /// Resolution, layer, component, position.
+    Rlcp = 1,
+    /// Resolution, position, component, layer.
+    Rpcl = 2,
+    /// Position, component, resolution, layer.
+    Pcrl = 3,
+    /// Component, position, resolution, layer.
+    Cprl = 4,
+}
+}
+
+c_enum! {
+/// `nvimgcodecJpeg2kBitstreamType_t`: JPEG2000 output container.
+nvimgcodecJpeg2kBitstreamType_t {
+    /// Bare code stream.
+    J2k = 0,
+    /// `.jp2` file.
+    Jp2 = 1,
+}
+}
+
+/// JPEG2000-specific encode parameters, chained from `struct_next`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct nvimgcodecJpeg2kEncodeParams_t {
+    /// Struct type field.
+    pub struct_type: nvimgcodecStructureType_t,
+    /// Size of `struct_` in bytes.
+    pub struct_size: usize,
+    /// Struct next field.
+    pub struct_next: *mut c_void,
+    /// Output container.
+    pub stream_type: nvimgcodecJpeg2kBitstreamType_t,
+    /// Progression order.
+    pub prog_order: nvimgcodecJpeg2kProgOrder_t,
+    /// Number of resolution levels.
+    pub num_resolutions: u32,
+    /// Code block width: 32 or 64.
+    pub code_block_w: u32,
+    /// Code block height: 32 or 64.
+    pub code_block_h: u32,
+    /// Non-zero: multiple component transform.
+    pub mct_mode: c_int,
+    /// Non-zero: high-throughput (HTJ2K) encoding.
+    pub ht: c_int,
+}
+
+impl nvimgcodecJpeg2kEncodeParams_t {
+    /// A `.jp2` file, RPCL order, 6 resolutions, 64 x 64 code blocks.
+    pub fn new() -> Self {
+        Self {
+            struct_type: nvimgcodecStructureType_t::Jpeg2kEncodeParams,
+            struct_size: core::mem::size_of::<Self>(),
+            struct_next: core::ptr::null_mut(),
+            stream_type: nvimgcodecJpeg2kBitstreamType_t::Jp2,
+            prog_order: nvimgcodecJpeg2kProgOrder_t::Rpcl,
+            num_resolutions: 6,
+            code_block_w: 64,
+            code_block_h: 64,
+            mct_mode: 0,
+            ht: 0,
+        }
+    }
+}
+
+impl Default for nvimgcodecJpeg2kEncodeParams_t {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Grows (or shrinks) the host buffer an output code stream writes into.
+pub type nvimgcodecResizeBufferFunc_t =
+    unsafe extern "C" fn(ctx: *mut c_void, req_size: usize) -> *mut c_uchar;
 
 // ---- function-pointer types ----------------------------------------------
 
@@ -815,6 +1071,37 @@ pub type PFN_nvimgcodecFutureGetProcessingStatus = unsafe extern "C" fn(
 pub type PFN_nvimgcodecFutureDestroy =
     unsafe extern "C" fn(future: nvimgcodecFuture_t) -> nvimgcodecStatus_t;
 
+/// Function-pointer type for `nvimgcodecCodeStreamCreateToHostMem`.
+pub type PFN_nvimgcodecCodeStreamCreateToHostMem = unsafe extern "C" fn(
+    instance: nvimgcodecInstance_t,
+    code_stream: *mut nvimgcodecCodeStream_t,
+    ctx: *mut c_void,
+    resize_buffer_func: nvimgcodecResizeBufferFunc_t,
+    image_info: *const nvimgcodecImageInfo_t,
+) -> nvimgcodecStatus_t;
+
+/// Function-pointer type for `nvimgcodecEncoderCreate`.
+pub type PFN_nvimgcodecEncoderCreate = unsafe extern "C" fn(
+    instance: nvimgcodecInstance_t,
+    encoder: *mut nvimgcodecEncoder_t,
+    exec_params: *const nvimgcodecExecutionParams_t,
+    options: *const c_char,
+) -> nvimgcodecStatus_t;
+
+/// Function-pointer type for `nvimgcodecEncoderDestroy`.
+pub type PFN_nvimgcodecEncoderDestroy =
+    unsafe extern "C" fn(encoder: nvimgcodecEncoder_t) -> nvimgcodecStatus_t;
+
+/// Batched encode: `images[0..batch_size]` into `streams[0..batch_size]`.
+pub type PFN_nvimgcodecEncoderEncode = unsafe extern "C" fn(
+    encoder: nvimgcodecEncoder_t,
+    images: *const nvimgcodecImage_t,
+    streams: *const nvimgcodecCodeStream_t,
+    batch_size: c_int,
+    params: *const nvimgcodecEncodeParams_t,
+    future: *mut nvimgcodecFuture_t,
+) -> nvimgcodecStatus_t;
+
 // ---- loader ---------------------------------------------------------------
 
 fn nvimgcodec_candidates() -> Vec<String> {
@@ -880,6 +1167,13 @@ nvimgcodec_fns! {
         PFN_nvimgcodecCodeStreamGetImageInfo;
     nvimgcodec_code_stream_destroy as "nvimgcodecCodeStreamDestroy":
         PFN_nvimgcodecCodeStreamDestroy;
+    nvimgcodec_code_stream_create_to_host_mem as "nvimgcodecCodeStreamCreateToHostMem":
+        PFN_nvimgcodecCodeStreamCreateToHostMem;
+
+    // Encoder
+    nvimgcodec_encoder_create as "nvimgcodecEncoderCreate": PFN_nvimgcodecEncoderCreate;
+    nvimgcodec_encoder_destroy as "nvimgcodecEncoderDestroy": PFN_nvimgcodecEncoderDestroy;
+    nvimgcodec_encoder_encode as "nvimgcodecEncoderEncode": PFN_nvimgcodecEncoderEncode;
 
     // Image (output buffer descriptor)
     nvimgcodec_image_create as "nvimgcodecImageCreate": PFN_nvimgcodecImageCreate;

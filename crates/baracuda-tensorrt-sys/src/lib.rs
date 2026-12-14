@@ -924,6 +924,29 @@ pub mod builder {
             k: i32,
             axes: u32,
         ) -> trtILayer_t;
+        pub fn trtNetworkAddCumulative(
+            network: trtINetworkDefinition_t,
+            input: trtITensor_t,
+            axis: trtITensor_t,
+            op: i32,
+            exclusive: bool,
+            reverse: bool,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddScatter(
+            network: trtINetworkDefinition_t,
+            data: trtITensor_t,
+            indices: trtITensor_t,
+            updates: trtITensor_t,
+            mode: i32,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddNormalization(
+            network: trtINetworkDefinition_t,
+            input: trtITensor_t,
+            scale: trtITensor_t,
+            bias: trtITensor_t,
+            axes: u32,
+            epsilon: f32,
+        ) -> trtILayer_t;
         pub fn trtNetworkAddResize(
             network: trtINetworkDefinition_t,
             input: trtITensor_t,
@@ -946,6 +969,8 @@ pub mod builder {
         pub fn trtLayerGetOutput(layer: trtILayer_t, index: i32) -> trtITensor_t;
         pub fn trtLayerGetNbOutputs(layer: trtILayer_t) -> i32;
         pub fn trtLayerSetName(layer: trtILayer_t, name: *const c_char);
+        /// The layer's `nvinfer1::LayerType`.
+        pub fn trtLayerGetType(layer: trtILayer_t) -> i32;
         pub fn trtTensorSetName(tensor: trtITensor_t, name: *const c_char);
         pub fn trtTensorGetName(tensor: trtITensor_t) -> *const c_char;
         pub fn trtTensorGetDimensions(tensor: trtITensor_t) -> trtDims_t;

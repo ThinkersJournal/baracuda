@@ -10,28 +10,43 @@ loading.
 > callers; new code should prefer this one. nvImageCodec uses nvJPEG
 > internally for the JPEG path, so linking both is fine (different `.so`).
 
-## Coverage (v0.1)
+## Coverage
 
-- **Single-image decode** of JPEG / PNG / TIFF (and any other codec the
-  installed library supports) into a caller-provided `DeviceBuffer<u8>`.
+- **Decode** of JPEG / PNG / JPEG2000 / TIFF (and any other codec the
+  installed library supports) into caller-provided `DeviceBuffer<u8>`s, one
+  image (`Decoder::decode`) or a batch (`Decoder::decode_batch`).
 - **Async**: decode runs on a CUDA stream and returns a [`Future`]; the host
-  blocks via `Future::wait()` (or by synchronizing the stream).
+  blocks via `Future::wait()`.
 - **Metadata probe**: `CodeStream::image_info()` reports dimensions, codec
   name, sample format, and color spec without decoding.
 - Interleaved 8-bit RGB output via `Image::new_interleaved_rgb8`.
+- **Encode** (`Encoder::encode_interleaved_rgb8`, or `..._batch_...`): device
+  RGB8 buffers to JPEG (quality, optional optimized Huffman, 4:2:0), PNG,
+  JPEG2000 (`.jp2` or `.j2k`, lossless or a PSNR target), WebP (lossless or
+  quality), BMP or lossless TIFF (uncompressed or LZW) bytes. It blocks until
+  done.
+
+Which formats work depends on the extension libraries installed: JPEG needs
+nvJPEG, JPEG2000 needs nvJPEG2000 (`pip install nvidia-nvjpeg2k-cu13`) and
+TIFF encode needs nvTIFF (`pip install nvidia-nvtiff-cu13`).
+
+## Use the primary context
+
+nvImageCodec does its GPU work in the device's **primary** CUDA context, so
+allocate the buffers with `Context::primary`. This crate panics on a buffer
+from another context.
 
 ### Deferred (Tier-2)
 
-Encoder support, batch / GPU-resident batch decode, JPEG2000 / WebP / BMP /
-DICOM specifics, and augmentation pipelines are follow-ups. Augmentation
-belongs in a separate crate (`baracuda-cvcuda` / DALI), not here.
+Planar output, DICOM-specific settings and augmentation pipelines are follow-ups.
+Augmentation belongs in a separate crate (`baracuda-cvcuda` / DALI), not here.
 
 ```rust,no_run
 use baracuda_nvimagecodec::{CodeStream, Decoder, DecodeParams, Image, Instance};
 use baracuda_driver::{Context, Device, DeviceBuffer};
 
 # fn demo(jpeg: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
-let ctx = Context::new(&Device::get(0)?)?;
+let ctx = Context::primary(&Device::get(0)?)?;
 
 let instance = Instance::new()?;
 let decoder = Decoder::new(&instance)?;
@@ -61,7 +76,8 @@ classic use-after-free footguns of the C API are unrepresentable here.
 
 `libnvimgcodec` ships separately from the CUDA toolkit (part of NVIDIA's
 nvImageCodec / cuCIM family). Install via pip
-(`pip install nvidia-nvimgcodec-cu12`) or the standalone tarball, then make
+(`pip install nvidia-nvimgcodec-cu13`, or `-cu12`: match your CUDA major, or
+its nvJPEG will not load) or the standalone tarball, then make
 sure `libnvimgcodec.so.0` (Linux) / `nvimgcodec_0.dll` (Windows) is on the
 loader search path. The crate resolves it lazily — there is no link-time
 dependency, so it builds without the library present (the GPU smoke tests
