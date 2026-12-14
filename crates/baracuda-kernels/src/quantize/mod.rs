@@ -152,6 +152,7 @@ pub use gguf::{
     GgufMmvqBatchedActivation, GgufMmvqBatchedArgs, GgufMmvqBatchedDescriptor,
     GgufMmvqBatchedFormat, GgufMmvqBatchedPlan,
 };
+pub use gguf::{GgufMmvqIndexedArgs, GgufMmvqIndexedDescriptor, GgufMmvqIndexedPlan};
 
 // --- Phase 53 exports — bitsandbytes NF4 dequant + GEMV (QLoRA
 //     inference path; behind `bnb_nf4` feature). Plan types are
