@@ -2733,6 +2733,7 @@ fn	baracuda-kernels-sys	baracuda_kernels_mmvq_batched_f16_can_implement	9e5d6db0
 fn	baracuda-kernels-sys	baracuda_kernels_mmvq_batched_f16_run	efa707385b2be6a7	-
 fn	baracuda-kernels-sys	baracuda_kernels_mmvq_batched_f32_can_implement	9e5d6db0b6f7dc14	-
 fn	baracuda-kernels-sys	baracuda_kernels_mmvq_batched_f32_run	efa707385b2be6a7	-
+fn	baracuda-kernels-sys	baracuda_kernels_mmvq_indexed_bf16_f32_run	9039ad8793e308c1	-
 fn	baracuda-kernels-sys	baracuda_kernels_mmvq_q2_K_actstrided_bf16_can_implement	446b7f0fcc5d35be	-
 fn	baracuda-kernels-sys	baracuda_kernels_mmvq_q2_K_actstrided_bf16_run	b07452ec26bf99b7	-
 fn	baracuda-kernels-sys	baracuda_kernels_mmvq_q2_K_actstrided_can_implement	446b7f0fcc5d35be	-

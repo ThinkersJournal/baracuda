@@ -1287,6 +1287,8 @@ fn collect_kernel_files() -> Vec<&'static str> {
             "gguf/mmvq.cu",
             // Phase 20.1 — batched MMVQ × N-experts (FP activations).
             "gguf/mmvq_batched.cu",
+            // Indexed BF16 MMVQ: one weight of a stack per input row.
+            "gguf/mmvq_indexed.cu",
             // Removed 2026-11-01 (board 307, CireSnave ruling): the Q8_1-staged multi-M
             // (mmvq_multim / quantize_q8_1) and MoE-GGUF integer-dot kernels.
             // Phase 3 fanout — cast / fill / affine. Vendored from
