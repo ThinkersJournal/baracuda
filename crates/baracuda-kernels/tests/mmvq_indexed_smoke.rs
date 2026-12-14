@@ -6,8 +6,8 @@
 
 use baracuda_driver::{Context, Device, DeviceBuffer, Stream, init};
 use baracuda_kernels::{
-    GgufMmvqIndexedArgs, GgufMmvqIndexedDescriptor, GgufMmvqIndexedPlan, PlanPreference,
-    TensorMut, TensorRef, contiguous_stride,
+    GgufMmvqIndexedArgs, GgufMmvqIndexedDescriptor, GgufMmvqIndexedPlan, PlanPreference, TensorMut,
+    TensorRef, contiguous_stride,
 };
 use half::bf16;
 
