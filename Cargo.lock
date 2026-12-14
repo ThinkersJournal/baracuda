@@ -831,6 +831,7 @@ dependencies = [
 name = "baracuda-tensorrt-builder"
 version = "0.1.0-alpha.278"
 dependencies = [
+ "baracuda-cuda-sys",
  "baracuda-driver",
  "baracuda-tensorrt",
  "baracuda-tensorrt-sys",

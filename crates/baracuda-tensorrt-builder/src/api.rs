@@ -173,6 +173,32 @@ trt_enum! {
 }
 
 trt_enum! {
+    /// `nvinfer1::SampleMode`: what grid sampling does outside the input.
+    SampleMode {
+        /// Fail on an out-of-bounds coordinate.
+        StrictBounds = 0,
+        /// Wrap around.
+        Wrap = 1,
+        /// Clamp to the edge.
+        Clamp = 2,
+        /// Read zero.
+        Fill = 3,
+        /// Reflect.
+        Reflect = 4,
+    }
+}
+
+trt_enum! {
+    /// `nvinfer1::BoundingBoxFormat`.
+    BoxFormat {
+        /// `(x1, y1, x2, y2)`, any two diagonal corners.
+        CornerPairs = 0,
+        /// `(x_center, y_center, width, height)`.
+        CenterSizes = 1,
+    }
+}
+
+trt_enum! {
     /// `nvinfer1::MatrixOperation`.
     MatrixOp {
         /// Use the operand as given.
@@ -300,6 +326,7 @@ impl Builder {
             builder: self.raw,
             raw: non_null(raw, "createNetworkV2")?,
             weights: RefCell::new(Vec::new()),
+            plugins: RefCell::new(Vec::new()),
             _builder: PhantomData,
         })
     }
@@ -514,6 +541,8 @@ pub struct Network<'b> {
     builder: sys::trtIBuilder_t,
     raw: sys::trtINetworkDefinition_t,
     weights: RefCell<Vec<Box<[u8]>>>,
+    /// Plugin objects this network's layers were made from.
+    plugins: RefCell<Vec<*mut core::ffi::c_void>>,
     _builder: PhantomData<&'b Builder>,
 }
 
@@ -805,6 +834,191 @@ impl Network<'_> {
         self.layer(raw, "addNormalization")
     }
 
+    /// One-hot encode the `Int32` or `Int64` `indices` along a new dimension of
+    /// size `depth` inserted at `axis`. `values` is a two-element tensor,
+    /// `[off, on]`, and sets the output type.
+    pub fn add_one_hot<'a>(
+        &'a self,
+        indices: &Tensor<'a>,
+        values: &Tensor<'a>,
+        depth: i32,
+        axis: i32,
+    ) -> Result<Layer<'a>> {
+        // TensorRT takes the depth as a constant scalar shape tensor.
+        let depth = self
+            .add_constant_i32(&Dims::new(&[]), &[depth])?
+            .output(0)?;
+        // SAFETY: `self.raw` and the three tensor handles are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddOneHot(
+                self.raw,
+                self.own(indices)?,
+                self.own(values)?,
+                self.own(&depth)?,
+                axis,
+            )
+        };
+        self.layer(raw, "addOneHot")
+    }
+
+    /// Reverse the first `lengths[b]` elements of batch entry `b` along
+    /// `sequence_axis`; the rest stay in place. `lengths` is a 1-D `Int32` or
+    /// `Int64` tensor with one entry per element of `batch_axis`. The two axes
+    /// differ.
+    pub fn add_reverse_sequence<'a>(
+        &'a self,
+        input: &Tensor<'a>,
+        lengths: &Tensor<'a>,
+        batch_axis: i32,
+        sequence_axis: i32,
+    ) -> Result<Layer<'a>> {
+        // SAFETY: `self.raw` and both tensor handles are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddReverseSequence(
+                self.raw,
+                self.own(input)?,
+                self.own(lengths)?,
+                batch_axis,
+                sequence_axis,
+            )
+        };
+        self.layer(raw, "addReverseSequence")
+    }
+
+    /// ONNX `GridSample`: read `input` (`NCHW`) at the positions in `grid`
+    /// (`N`, height, width, 2), whose last axis holds `x` then `y`, each in
+    /// `[-1, 1]`. `align_corners` puts -1 and 1 on the centers of the corner
+    /// pixels rather than on the image edges.
+    pub fn add_grid_sample<'a>(
+        &'a self,
+        input: &Tensor<'a>,
+        grid: &Tensor<'a>,
+        interpolation: InterpolationMode,
+        align_corners: bool,
+        outside: SampleMode,
+    ) -> Result<Layer<'a>> {
+        // SAFETY: `self.raw` and both tensor handles are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddGridSample(
+                self.raw,
+                self.own(input)?,
+                self.own(grid)?,
+                interpolation as i32,
+                align_corners,
+                outside as i32,
+            )
+        };
+        self.layer(raw, "addGridSample")
+    }
+
+    /// Positions of the non-zero elements of `input`. Output 0 is `Int32`
+    /// `[rank, count]` and output 1 the count. `count` depends on the data: bind
+    /// output 0 with `ExecutionContext::set_bounded_output`.
+    pub fn add_non_zero<'a>(&'a self, input: &Tensor<'a>) -> Result<Layer<'a>> {
+        // SAFETY: `self.raw` and `input.raw` are live handles of this network.
+        let raw = unsafe { ffi::trtNetworkAddNonZero(self.raw, self.own(input)?) };
+        self.layer(raw, "addNonZero")
+    }
+
+    /// Non-maximum suppression per batch entry and class. `boxes` is
+    /// `[batch, n, 4]` or `[batch, n, classes, 4]`, `scores` `[batch, n,
+    /// classes]`. A box is kept if its score exceeds `score_threshold` and its
+    /// overlap with each better box of its class is at most `iou_threshold`, up
+    /// to `max_per_class`. Output 0 is `Int32` `[count, 3]` rows of `(batch,
+    /// class, box)` and output 1 the count: bind output 0 with
+    /// `ExecutionContext::set_bounded_output`.
+    pub fn add_nms<'a>(
+        &'a self,
+        boxes: &Tensor<'a>,
+        scores: &Tensor<'a>,
+        max_per_class: i32,
+        iou_threshold: f32,
+        score_threshold: f32,
+        format: BoxFormat,
+    ) -> Result<Layer<'a>> {
+        // TensorRT takes the three limits as constant scalar tensors.
+        let scalar = Dims::new(&[]);
+        let max = self
+            .add_constant_i32(&scalar, &[max_per_class])?
+            .output(0)?;
+        let iou = self
+            .add_constant_f32(&scalar, &[iou_threshold])?
+            .output(0)?;
+        let score = self
+            .add_constant_f32(&scalar, &[score_threshold])?
+            .output(0)?;
+        // SAFETY: `self.raw` and every tensor handle are live handles of this network.
+        let raw = unsafe {
+            ffi::trtNetworkAddNms(
+                self.raw,
+                self.own(boxes)?,
+                self.own(scores)?,
+                self.own(&max)?,
+                self.own(&iou)?,
+                self.own(&score)?,
+                format as i32,
+            )
+        };
+        self.layer(raw, "addNMS")
+    }
+
+    /// A layer from the plugin creator registered as `name` / `version` in the
+    /// default namespace, such as one from
+    /// [`baracuda_tensorrt::register_plugin`], built from `state`.
+    pub fn add_plugin<'a>(
+        &'a self,
+        name: &str,
+        version: &str,
+        inputs: &[&Tensor<'a>],
+        state: &[u8],
+    ) -> Result<Layer<'a>> {
+        let registry = baracuda_tensorrt::PluginRegistry::global()?;
+        let name = nul_terminated(name)?;
+        let version = nul_terminated(version)?;
+        // SAFETY: the registry is live and the strings are NUL-terminated `CString`s.
+        let creator = unsafe {
+            sys::registry::trtPluginRegistryGetCreator(
+                registry.as_raw(),
+                name.as_ptr(),
+                version.as_ptr(),
+                c"".as_ptr(),
+            )
+        };
+        if creator.is_null() {
+            return Err(Error::Call {
+                op: "no plugin creator of that name and version",
+            });
+        }
+        let inputs = inputs
+            .iter()
+            .map(|t| self.own(t))
+            .collect::<Result<Vec<_>>>()?;
+        let (Ok(n), Ok(len)) = (i32::try_from(inputs.len()), i32::try_from(state.len())) else {
+            return Err(Error::Call {
+                op: "addPluginV3: too many inputs or state bytes",
+            });
+        };
+        let mut plugin = core::ptr::null_mut();
+        // SAFETY: the network, creator and tensors are live; the arrays have the stated
+        // lengths and `plugin` is writable.
+        let raw = unsafe {
+            ffi::trtNetworkAddPlugin(
+                self.raw,
+                creator,
+                name.as_ptr(),
+                inputs.as_ptr(),
+                n,
+                state.as_ptr(),
+                len,
+                &mut plugin,
+            )
+        };
+        if !plugin.is_null() {
+            self.plugins.borrow_mut().push(plugin);
+        }
+        self.layer(raw, "addPluginV3")
+    }
+
     /// Softmax over the axes whose bits are set in `axes`.
     pub fn add_softmax<'a>(&'a self, input: &Tensor<'a>, axes: u32) -> Result<Layer<'a>> {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
@@ -1012,6 +1226,10 @@ impl Drop for Network<'_> {
     fn drop(&mut self) {
         // SAFETY: `self.raw` came from the matching create call, is destroyed exactly once here, and nothing can still borrow it (children borrow `&self`).
         unsafe { ffi::trtNetworkDestroy(self.raw) };
+        for plugin in self.plugins.get_mut().drain(..) {
+            // SAFETY: we created it, and the network that referred to it is gone.
+            unsafe { ffi::trtPluginDestroy(plugin) };
+        }
     }
 }
 

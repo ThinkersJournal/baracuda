@@ -32,6 +32,8 @@ baracuda-tensorrt-sys.workspace = true
 # `require_optional!` on-device-skip primitive (declare-and-report) and a device
 # to run the engines the tests build.
 baracuda-driver = { workspace = true, features = ["test-support"] }
+# A test plugin issues its own copies on the stream.
+baracuda-cuda-sys.workspace = true
 
 [lints]
 workspace = true

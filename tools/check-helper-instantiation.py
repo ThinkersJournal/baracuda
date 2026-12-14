@@ -7,6 +7,10 @@ with `nvcc -c` for sm_80 and sm_89. A file with a host `main` is also linked and
 run (host code only, no GPU is touched). Needs nvcc; on Windows it loads the
 MSVC environment with vswhere when cl.exe is not on PATH. Exit 0 only when every
 header compiled.
+
+`--device` instead compiles the .cu files in tests/helper_device for the GPU in
+the machine and runs them under the gpu-run lock: each helper is launched and
+compared with a host computation.
 """
 import os
 import pathlib
@@ -19,6 +23,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CRATE = ROOT / "crates" / "baracuda-kernels-sys"
 SOURCES = CRATE / "tests" / "helper_instantiation"
 INCLUDE = CRATE / "kernels" / "include"
+DEVICE_SOURCES = CRATE / "tests" / "helper_device"
 ARCHES = ("sm_80", "sm_89")
 
 
@@ -38,6 +43,23 @@ def msvc_env():
     return dict(line.split("=", 1) for line in out.splitlines() if "=" in line[1:])
 
 
+def run_on_device(nvcc, env, sources):
+    shell = "pwsh" if shutil.which("pwsh") else "powershell"
+    lock = [shell, "-NoProfile", "-File", str(ROOT / "scripts" / "gpu-run.ps1"), "-Project", "baracuda", "--"]
+    failed = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for src in sources:
+            out = pathlib.Path(tmp) / (src.stem + (".exe" if os.name == "nt" else ""))
+            cmd = [nvcc, "-arch=native", "-std=c++17", "-I", str(INCLUDE), str(src), "-o", str(out)]
+            ok = subprocess.run(cmd, env=env, cwd=tmp).returncode == 0
+            if ok:
+                run = [str(out)] if os.name != "nt" else lock + [str(out)]
+                ok = subprocess.run(run, env=env).returncode == 0
+            print(f"{'ok  ' if ok else 'FAIL'} {src.name} on the device", flush=True)
+            failed += not ok
+    return 1 if failed else 0
+
+
 def main():
     env = msvc_env()
     path = env.get("PATH") or env.get("Path")
@@ -47,10 +69,14 @@ def main():
     if nvcc is None:
         print("nvcc not found", file=sys.stderr)
         return 1
-    sources = sorted(SOURCES.glob("*.cu"))
+    device = "--device" in sys.argv[1:]
+    directory = DEVICE_SOURCES if device else SOURCES
+    sources = sorted(directory.glob("*.cu"))
     if not sources:
-        print(f"no .cu files in {SOURCES}", file=sys.stderr)
+        print(f"no .cu files in {directory}", file=sys.stderr)
         return 1
+    if device:
+        return run_on_device(nvcc, env, sources)
     failed = []
     with tempfile.TemporaryDirectory() as tmp:
         for src in sources:
