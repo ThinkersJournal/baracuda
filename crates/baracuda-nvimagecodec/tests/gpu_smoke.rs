@@ -7,7 +7,9 @@
 #![cfg(feature = "device-tests")]
 
 use baracuda_driver::{Context, Device, DeviceBuffer, require_optional};
-use baracuda_nvimagecodec::{CodeStream, DecodeParams, Decoder, Image, Instance};
+use baracuda_nvimagecodec::{
+    CodeStream, DecodeParams, Decoder, EncodeFormat, Encoder, Image, Instance, Rgb8Pixels,
+};
 
 /// A minimal valid baseline JPEG encoding a 1×1 grayscale image (≈200 bytes).
 #[rustfmt::skip]
@@ -39,7 +41,7 @@ const MIN_JPEG: &[u8] = &[
     0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE1, 0xE2,
     0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF1, 0xF2, 0xF3, 0xF4,
     0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01,
-    0x00, 0x00, 0x3F, 0x00, 0xFB, 0xD0, 0xFF, 0xD9,
+    0x00, 0x00, 0x3F, 0x00, 0x2B, 0xFF, 0xD9,
 ];
 
 /// A minimal valid 1×1 opaque-red PNG (8-bit RGB, single IDAT).
@@ -51,9 +53,9 @@ const MIN_PNG: &[u8] = &[
     0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, // bit depth 8, color type 2 (RGB)
     0xDE,
     0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, // IDAT len + tag
-    0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, // zlib: filter 0 + RGB(255,0,0)
+    0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, // zlib: filter 0 + RGB(255,0,0)
     0x03, 0x01, 0x01, 0x00,
-    0x18, 0xDD, 0x8D, 0xB4,                         // IDAT CRC
+    0xC9, 0xFE, 0x92, 0xEF,                         // IDAT CRC
     0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, // IEND
     0xAE, 0x42, 0x60, 0x82,
 ];
@@ -61,7 +63,7 @@ const MIN_PNG: &[u8] = &[
 fn decode_one(bytes: &[u8], label: &str) {
     baracuda_driver::init().unwrap();
     let device = Device::get(0).unwrap();
-    let ctx = Context::new(&device).unwrap();
+    let ctx = Context::primary(&device).unwrap();
 
     let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
     let decoder = Decoder::new(&instance).expect("nvimgcodecDecoderCreate");
@@ -91,6 +93,7 @@ fn decode_one(bytes: &[u8], label: &str) {
 
     // `image` borrows `buf` mutably for its whole scope (compile-time
     // use-after-free guard); drop it before reading the decoded pixels back.
+    drop(future);
     drop(image);
 
     let mut host = [0u8; 3];
@@ -116,4 +119,304 @@ fn report_properties() {
         "nvimgcodec version {:#x}, cudart {:#x}",
         props.version, props.cudart_version
     );
+}
+
+/// A smooth gradient, so JPEG's loss stays small.
+fn gradient(width: u32, height: u32) -> Vec<u8> {
+    let mut px = Vec::with_capacity((width * height * 3) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            px.extend_from_slice(&[(x * 2) as u8, (y * 3) as u8, (x + y) as u8]);
+        }
+    }
+    px
+}
+
+fn decode_rgb8(instance: &Instance, ctx: &Context, bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+    let decoder = Decoder::new(instance).expect("nvimgcodecDecoderCreate");
+    let stream = CodeStream::from_host_mem(instance, bytes).expect("code stream");
+    let info = stream.image_info().expect("image_info");
+    let len = (info.width * info.height * 3) as usize;
+    let mut buf: DeviceBuffer<u8> = DeviceBuffer::zeros(ctx, len).unwrap();
+    {
+        let image = Image::new_interleaved_rgb8(instance, &mut buf, info.width, info.height, None)
+            .expect("image create");
+        let future = decoder
+            .decode(&stream, &image, &DecodeParams::default())
+            .expect("decode");
+        future.wait().expect("future wait");
+        assert!(future.all_succeeded().expect("status"), "decode failed");
+    }
+    let mut host = vec![0u8; len];
+    buf.copy_to_host(&mut host).unwrap();
+    (info.width, info.height, host)
+}
+
+fn mean_abs_diff(a: &[u8], b: &[u8]) -> f64 {
+    let total: u64 = a
+        .iter()
+        .zip(b)
+        .map(|(&a, &b)| u64::from(a.abs_diff(b)))
+        .sum();
+    total as f64 / a.len() as f64
+}
+
+#[test]
+fn encode_png_and_jpeg_round_trip() {
+    baracuda_driver::init().unwrap();
+    let ctx = Context::primary(&Device::get(0).unwrap()).unwrap();
+    let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
+    let encoder = Encoder::new(&instance).expect("nvimgcodecEncoderCreate");
+
+    let (w, h) = (96u32, 64u32);
+    let src = gradient(w, h);
+    let pixels = DeviceBuffer::from_slice(&ctx, &src).unwrap();
+    let encode = |format| {
+        encoder
+            .encode_interleaved_rgb8(&pixels, w, h, format, None)
+            .expect("encode")
+    };
+
+    let png = encode(EncodeFormat::Png);
+    assert_eq!(&png[..4], b"\x89PNG");
+    let (dw, dh, back) = decode_rgb8(&instance, &ctx, &png);
+    assert_eq!((dw, dh), (w, h));
+    assert_eq!(back, src, "PNG is lossless");
+
+    let jpeg = |quality, optimized_huffman| {
+        encode(EncodeFormat::Jpeg {
+            quality,
+            optimized_huffman,
+        })
+    };
+    let high = jpeg(95, false);
+    let low = jpeg(10, false);
+    let optimized = jpeg(95, true);
+    assert_eq!(&high[..2], [0xFF, 0xD8]);
+    assert!(low.len() < high.len(), "{} !< {}", low.len(), high.len());
+    assert!(
+        optimized.len() < high.len(),
+        "{} !< {}",
+        optimized.len(),
+        high.len()
+    );
+    let (dw, dh, high_back) = decode_rgb8(&instance, &ctx, &high);
+    assert_eq!((dw, dh), (w, h));
+    let (_, _, low_back) = decode_rgb8(&instance, &ctx, &low);
+    let high_err = mean_abs_diff(&src, &high_back);
+    let low_err = mean_abs_diff(&src, &low_back);
+    eprintln!(
+        "png={} jpeg95={} ({high_err:.2}) jpeg10={} ({low_err:.2}) jpeg95opt={}",
+        png.len(),
+        high.len(),
+        low.len(),
+        optimized.len()
+    );
+    assert!(high_err < 3.0, "{high_err}");
+    assert!(low_err > high_err, "{low_err} !> {high_err}");
+}
+
+#[test]
+fn batch_encode_and_decode_round_trip() {
+    baracuda_driver::init().unwrap();
+    let ctx = Context::primary(&Device::get(0).unwrap()).unwrap();
+    let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
+    let encoder = Encoder::new(&instance).expect("nvimgcodecEncoderCreate");
+    let decoder = Decoder::new(&instance).expect("nvimgcodecDecoderCreate");
+
+    // Different sizes, so that swapped or repeated outputs cannot pass.
+    let sizes = [(96u32, 64u32), (33, 17), (64, 80)];
+    let sources: Vec<Vec<u8>> = sizes.iter().map(|&(w, h)| gradient(w, h)).collect();
+    let buffers: Vec<DeviceBuffer<u8>> = sources
+        .iter()
+        .map(|s| DeviceBuffer::from_slice(&ctx, s).unwrap())
+        .collect();
+    let batch: Vec<Rgb8Pixels> = buffers
+        .iter()
+        .zip(sizes)
+        .map(|(pixels, (width, height))| Rgb8Pixels {
+            pixels,
+            width,
+            height,
+        })
+        .collect();
+
+    assert!(
+        encoder
+            .encode_batch_interleaved_rgb8(&[], EncodeFormat::Png, None)
+            .is_err()
+    );
+
+    let encoded = encoder
+        .encode_batch_interleaved_rgb8(&batch, EncodeFormat::Png, None)
+        .expect("batch encode");
+    assert_eq!(encoded.len(), sizes.len());
+
+    let streams: Vec<CodeStream> = encoded
+        .iter()
+        .map(|b| CodeStream::from_host_mem(&instance, b).expect("code stream"))
+        .collect();
+    let mut decoded: Vec<DeviceBuffer<u8>> = sources
+        .iter()
+        .map(|s| DeviceBuffer::zeros(&ctx, s.len()).unwrap())
+        .collect();
+    {
+        let images: Vec<Image> = decoded
+            .iter_mut()
+            .zip(sizes)
+            .map(|(buf, (w, h))| {
+                Image::new_interleaved_rgb8(&instance, buf, w, h, None).expect("image")
+            })
+            .collect();
+        let pairs: Vec<_> = streams.iter().zip(&images).collect();
+        let future = decoder
+            .decode_batch(&pairs, &DecodeParams::default())
+            .expect("batch decode");
+        future.wait().expect("future wait");
+        assert_eq!(future.processing_statuses().expect("status").len(), 3);
+        // Asked again on purpose: the library itself answers only once.
+        assert!(future.all_succeeded().expect("status"), "decode failed");
+    }
+    for (buf, src) in decoded.iter().zip(&sources) {
+        let mut host = vec![0u8; src.len()];
+        buf.copy_to_host(&mut host).unwrap();
+        assert_eq!(&host, src);
+    }
+
+    // The smallest image (17 rows) limits the resolution levels of the batch.
+    for raw_codestream in [false, true] {
+        let format = EncodeFormat::Jpeg2k {
+            psnr: None,
+            raw_codestream,
+        };
+        let encoded = encoder
+            .encode_batch_interleaved_rgb8(&batch, format, None)
+            .expect("batch encode jpeg2000");
+        for ((bytes, src), size) in encoded.iter().zip(&sources).zip(sizes) {
+            let (w, h, back) = decode_rgb8(&instance, &ctx, bytes);
+            assert_eq!((w, h), size);
+            assert!(&back == src, "raw_codestream={raw_codestream} {size:?}");
+        }
+    }
+}
+
+#[test]
+fn encode_jpeg2000_webp_and_bmp() {
+    baracuda_driver::init().unwrap();
+    let ctx = Context::primary(&Device::get(0).unwrap()).unwrap();
+    let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
+    let encoder = Encoder::new(&instance).expect("nvimgcodecEncoderCreate");
+
+    let (w, h) = (96u32, 64u32);
+    let src = gradient(w, h);
+    let pixels = DeviceBuffer::from_slice(&ctx, &src).unwrap();
+    let cases = [
+        (
+            "jp2 lossless",
+            EncodeFormat::Jpeg2k {
+                psnr: None,
+                raw_codestream: false,
+            },
+            &b"\0\0\0\x0cjP  "[..],
+            true,
+        ),
+        (
+            "j2k lossless",
+            EncodeFormat::Jpeg2k {
+                psnr: None,
+                raw_codestream: true,
+            },
+            &b"\xff\x4f\xff\x51"[..],
+            true,
+        ),
+        (
+            "jp2 30 dB",
+            EncodeFormat::Jpeg2k {
+                psnr: Some(30.0),
+                raw_codestream: false,
+            },
+            &b"\0\0\0\x0cjP  "[..],
+            false,
+        ),
+        (
+            "webp lossless",
+            EncodeFormat::Webp { quality: None },
+            &b"RIFF"[..],
+            true,
+        ),
+        (
+            "webp 20",
+            EncodeFormat::Webp { quality: Some(20) },
+            &b"RIFF"[..],
+            false,
+        ),
+        ("bmp", EncodeFormat::Bmp, &b"BM"[..], true),
+    ];
+    let mut failures = Vec::new();
+    for (label, format, magic, lossless) in cases {
+        let bytes = match encoder.encode_interleaved_rgb8(&pixels, w, h, format, None) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                failures.push(format!("{label}: {e}"));
+                continue;
+            }
+        };
+        assert!(bytes.starts_with(magic), "{label}: {:?}", &bytes[..8]);
+        let (dw, dh, back) = decode_rgb8(&instance, &ctx, &bytes);
+        assert_eq!((dw, dh), (w, h), "{label}");
+        let err = mean_abs_diff(&src, &back);
+        eprintln!("{label}: {} bytes, mean error {err:.2}", bytes.len());
+        let ok = if lossless {
+            back == src
+        } else {
+            err > 0.0 && err < 12.0
+        };
+        if !ok {
+            failures.push(format!("{label}: mean error {err:.2}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn encode_tiff_uncompressed_and_lzw() {
+    baracuda_driver::init().unwrap();
+    let ctx = Context::primary(&Device::get(0).unwrap()).unwrap();
+    let instance = require_optional!(Instance::new(), "libnvimgcodec shared library");
+    let encoder = Encoder::new(&instance).expect("nvimgcodecEncoderCreate");
+
+    // One colour, so that LZW must shrink it.
+    let (w, h) = (96u32, 64u32);
+    let flat = vec![7u8; (w * h * 3) as usize];
+    for src in [gradient(w, h), flat.clone()] {
+        let pixels = DeviceBuffer::from_slice(&ctx, &src).unwrap();
+        let [plain, lzw] = [false, true].map(|lzw| {
+            let bytes = encoder
+                .encode_interleaved_rgb8(&pixels, w, h, EncodeFormat::Tiff { lzw }, None)
+                .expect("encode tiff");
+            assert_eq!(&bytes[..4], b"II*\0", "lzw={lzw}");
+            let (dw, dh, back) = decode_rgb8(&instance, &ctx, &bytes);
+            assert_eq!((dw, dh), (w, h));
+            assert!(back == src, "lzw={lzw} is lossless");
+            bytes.len()
+        });
+        eprintln!("tiff plain={plain} lzw={lzw}");
+        assert!(plain >= src.len(), "{plain} < {}", src.len());
+        if src == flat {
+            assert!(lzw < src.len() / 4, "{lzw}");
+        }
+    }
+}
+
+/// A buffer outside the primary context is refused.
+#[test]
+#[should_panic(expected = "primary context")]
+fn a_buffer_outside_the_primary_context_is_refused() {
+    baracuda_driver::init().unwrap();
+    let ctx = Context::new(&Device::get(0).unwrap()).unwrap();
+    // `require_optional!` returns from the test, which `should_panic` would
+    // report as a failure, so a missing library panics with the same words.
+    let instance = Instance::new().expect("primary context test needs libnvimgcodec");
+    let mut buf: DeviceBuffer<u8> = DeviceBuffer::zeros(&ctx, 3).unwrap();
+    let _ = Image::new_interleaved_rgb8(&instance, &mut buf, 1, 1, None);
 }
