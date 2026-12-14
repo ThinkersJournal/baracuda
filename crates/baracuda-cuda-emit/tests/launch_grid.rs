@@ -4,6 +4,7 @@
 
 use baracuda_cuda_emit::Cuda;
 use unpopped::backend::{Backend, GeneratedKernel, LowerError};
+use unpopped::exec::{AllocDecl, Extent, MemorySpace};
 use unpopped::fixtures::{Fixture, fixtures};
 use unpopped::ir::ScalarExpr;
 use unpopped::kernel::{CallArg, LaunchStream, LocalDecl, Module, Param, Stmt, check_module};
@@ -152,4 +153,29 @@ fn nested_launches_streams_and_block_shapes() {
     }
     // One definition of the grandchild, however many parents launch it.
     assert_eq!(src.matches("struct Args_leaf {").count(), 1, "{src}");
+}
+
+/// ROADMAP S5: a device-side launch passes no dynamic shared size, so a launched function with a launch-sized array is refused.
+#[test]
+fn a_launched_function_with_a_launch_sized_array_is_refused_by_name() {
+    let (mut module, entry) = fixture();
+    let child = &mut module.fns[1];
+    let local = child.locals.len() as u32;
+    child.locals.push(LocalDecl::scalar(ElementKind::U32));
+    child
+        .params
+        .push(Param::scalar("n", ElementKind::U32, local));
+    child.allocs.push(AllocDecl::new(
+        "scratch",
+        MemorySpace::Shared,
+        ElementKind::U32,
+        Extent::Param(local),
+    ));
+    let Stmt::LaunchGrid { args, .. } = &mut module.fns[0].body.0[0] else {
+        panic!("the fixture's first statement is the launch");
+    };
+    args.push(CallArg::Scalar(ScalarExpr::ConstInt(7, ElementKind::U32)));
+    check_module(&module, entry).expect("the control module must pass the checker");
+    let d = detail(Cuda.lower_launch_module(&module, entry));
+    assert!(d.contains("dynamic allocation"), "{d}");
 }
