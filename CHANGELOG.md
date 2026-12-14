@@ -16,6 +16,14 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.278 - 2026-12-13
+
+`device-tests.yml`: the `baracuda-kernels`, marlin + awq, `baracuda-flashinfer` and `baracuda-kernels-bench` steps are one
+`cargo gpu-test` with the union of their features, so nvcc builds `baracuda-kernels-sys` once instead of four times. The
+sm89 and flashinfer test files of `baracuda-kernels` now run there too. One results file,
+`device-test-results-kernels.json`, replaces four. Compile-checked without CUDA; the run itself is verified by the first
+device run after merge.
+
 ## 0.1.0-alpha.277 - 2026-12-13
 
 `baracuda-tensorrt-builder`: cumulative-sum, scatter and normalization layers (ROADMAP SA-33):
