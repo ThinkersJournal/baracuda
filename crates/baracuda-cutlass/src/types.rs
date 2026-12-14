@@ -344,6 +344,9 @@ impl GemmSku {
             | ElementKind::U256
             | ElementKind::F8E3M4
             | ElementKind::F8UE4M3
+            | ElementKind::F8UE5M3
+            | ElementKind::I2
+            | ElementKind::U2
             | ElementKind::Fp8E4M3FNUZ
             | ElementKind::Fp8E5M2FNUZ
             | ElementKind::Fp8E4M3B15 => MathPrecision::Int8,
