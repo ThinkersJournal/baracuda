@@ -16,7 +16,7 @@ use baracuda_driver::{Context, Device, DeviceBuffer, Stream, require_optional};
 use baracuda_tensorrt::{DataType, Dims, Logger, Runtime, Severity};
 use baracuda_tensorrt_builder::{
     Activation, Builder, BuilderConfig, BuilderFlag, ElementWiseOp, InterpolationMode, MatrixOp,
-    MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, TopKOp, UnaryOp,
+    MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, ScatterMode, TopKOp, UnaryOp,
 };
 
 fn logger() -> Option<Arc<Logger>> {
@@ -200,7 +200,7 @@ fn shuffle_transpose_and_reduce_match_cpu() {
         |net| {
             let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
             let shuf = net.add_shuffle(&tx)?;
-            shuf.set_first_transpose(&[1, 0]);
+            shuf.set_first_transpose(&[1, 0])?;
             let t = shuf.output(0)?; // 3x2
             let out = net
                 .add_reduce(&t, ReduceOp::Sum, 1 << 1, false)?
@@ -218,6 +218,64 @@ fn shuffle_transpose_and_reduce_match_cpu() {
 }
 
 #[test]
+fn setters_reject_a_layer_of_another_kind() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let builder = require_optional!(Builder::new(logger).ok(), "libnvinfer (Builder::new)");
+    let net = builder.create_network(Default::default()).unwrap();
+    let x = net
+        .add_input("x", DataType::Float, &Dims::new(&[1, 1, 3, 3]))
+        .unwrap();
+    let shuffle = net.add_shuffle(&x).unwrap();
+    let resize = net.add_resize(&x).unwrap();
+    let d = Dims::new(&[1, 1]);
+    assert!(shuffle.set_concat_axis(0).is_err());
+    assert!(shuffle.set_conv_stride(&d).is_err());
+    assert!(shuffle.set_conv_padding(&d).is_err());
+    assert!(shuffle.set_conv_dilation(&d).is_err());
+    assert!(shuffle.set_conv_num_groups(1).is_err());
+    assert!(shuffle.set_deconv_stride(&d).is_err());
+    assert!(shuffle.set_deconv_padding(&d).is_err());
+    assert!(shuffle.set_deconv_dilation(&d).is_err());
+    assert!(shuffle.set_deconv_num_groups(1).is_err());
+    assert!(shuffle.set_resize_output_dims(&d).is_err());
+    assert!(shuffle.set_resize_mode(InterpolationMode::Nearest).is_err());
+    assert!(shuffle.set_pool_stride(&d).is_err());
+    assert!(shuffle.set_pool_padding(&d).is_err());
+    assert!(resize.set_reshape_dims(&d).is_err());
+    assert!(resize.set_first_transpose(&[1, 0]).is_err());
+    assert!(resize.set_second_transpose(&[1, 0]).is_err());
+    assert!(shuffle.set_first_transpose(&[0, 1, 3, 2]).is_ok());
+}
+
+#[test]
+fn objects_from_another_network_or_builder_are_rejected() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let a = require_optional!(
+        Builder::new(Arc::clone(&logger)).ok(),
+        "libnvinfer (Builder::new)"
+    );
+    let b = Builder::new(logger).expect("second builder");
+    let (net_a, net_b) = (
+        a.create_network(Default::default()).unwrap(),
+        b.create_network(Default::default()).unwrap(),
+    );
+    let dims = Dims::new(&[2]);
+    let x = net_a.add_input("x", DataType::Float, &dims).unwrap();
+    let y = net_b.add_input("y", DataType::Float, &dims).unwrap();
+    assert!(net_a.add_element_wise(&x, &y, ElementWiseOp::Sum).is_err());
+    assert!(net_a.add_concatenation(&[&x, &y]).is_err());
+    assert!(net_a.mark_output(&y).is_err());
+    let out_b = net_b.add_identity(&y).unwrap().output(0).unwrap();
+    assert!(net_a.add_identity(&out_b).is_err());
+    let config_a = a.create_config().unwrap();
+    let config_b = b.create_config().unwrap();
+    assert!(a.build_serialized(&net_b, &config_a).is_err());
+    assert!(a.build_serialized(&net_a, &config_b).is_err());
+    let profile_b = b.create_optimization_profile().unwrap();
+    assert!(config_a.add_optimization_profile(&profile_b).is_err());
+}
+
+#[test]
 fn concatenation_joins_along_the_chosen_axis() {
     let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
     let a = [1.0f32, 2.0];
@@ -228,7 +286,7 @@ fn concatenation_joins_along_the_chosen_axis() {
             let ta = net.add_input("a", DataType::Float, &Dims::new(&[2]))?;
             let tb = net.add_input("b", DataType::Float, &Dims::new(&[3]))?;
             let cat = net.add_concatenation(&[&ta, &tb])?;
-            cat.set_concat_axis(0);
+            cat.set_concat_axis(0)?;
             let out = cat.output(0)?;
             out.set_name("out")?;
             net.mark_output(&out)
@@ -338,7 +396,7 @@ fn convolution_padding_gives_box_sums() {
         |net| {
             let tx = net.add_input("x", DataType::Float, &Dims::new(&[1, 1, 3, 3]))?;
             let conv = net.add_convolution(&tx, 1, &Dims::new(&[3, 3]), &[1.0; 9], None)?;
-            conv.set_conv_padding(&Dims::new(&[1, 1]));
+            conv.set_conv_padding(&Dims::new(&[1, 1]))?;
             let out = conv.output(0)?;
             out.set_name("out")?;
             net.mark_output(&out)
@@ -375,7 +433,7 @@ fn pooling_max_and_average_match_cpu() {
         |net| {
             let tx = net.add_input("x", DataType::Float, &Dims::new(&[1, 1, 3, 3]))?;
             let pool = net.add_pooling(&tx, PoolingType::Average, &Dims::new(&[2, 2]))?;
-            pool.set_pool_stride(&Dims::new(&[1, 1]));
+            pool.set_pool_stride(&Dims::new(&[1, 1]))?;
             let out = pool.output(0)?;
             out.set_name("out")?;
             net.mark_output(&out)
@@ -396,7 +454,7 @@ fn deconvolution_stride_two_replicates_blocks() {
         |net| {
             let tx = net.add_input("x", DataType::Float, &Dims::new(&[1, 1, 2, 2]))?;
             let de = net.add_deconvolution(&tx, 1, &Dims::new(&[2, 2]), &[1.0; 4], None)?;
-            de.set_deconv_stride(&Dims::new(&[2, 2]));
+            de.set_deconv_stride(&Dims::new(&[2, 2]))?;
             let out = de.output(0)?; // [1,1,4,4]
             out.set_name("out")?;
             net.mark_output(&out)
@@ -537,6 +595,91 @@ fn top_k_values_and_positions_match_cpu() {
 }
 
 #[test]
+fn cumulative_sum_matches_cpu() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let run = |exclusive, reverse| {
+        build_and_run(
+            Arc::clone(&logger),
+            |net| {
+                let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+                let out = net
+                    .add_cumulative_sum(&tx, -1, exclusive, reverse)?
+                    .output(0)?;
+                out.set_name("out")?;
+                net.mark_output(&out)
+            },
+            &[("x", &x)],
+            "out",
+            6,
+        )
+    };
+    assert_close(&run(false, false), &[1.0, 3.0, 6.0, 4.0, 9.0, 15.0], 1e-6);
+    assert_close(&run(true, false), &[0.0, 1.0, 3.0, 0.0, 4.0, 9.0], 1e-6);
+    assert_close(&run(false, true), &[6.0, 5.0, 3.0, 15.0, 11.0, 6.0], 1e-6);
+}
+
+#[test]
+fn scatter_nd_writes_listed_positions() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let data = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let updates = [20.0f32, 50.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let td = net.add_input("data", DataType::Float, &Dims::new(&[6]))?;
+            let tu = net.add_input("updates", DataType::Float, &Dims::new(&[2]))?;
+            let indices = net
+                .add_constant_i32(&Dims::new(&[2, 1]), &[1, 4])?
+                .output(0)?;
+            let out = net
+                .add_scatter(&td, &indices, &tu, ScatterMode::Nd)?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("data", &data), ("updates", &updates)],
+        "out",
+        6,
+    );
+    assert_close(&got, &[1.0, 20.0, 3.0, 4.0, 50.0, 6.0], 1e-6);
+}
+
+#[test]
+fn normalization_over_last_axis_matches_cpu() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 10.0, 10.0, 14.0, 14.0];
+    let epsilon = 1e-5f32;
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 4]))?;
+            let one = Dims::new(&[1, 1]);
+            let scale = net.add_constant_f32(&one, &[2.0])?.output(0)?;
+            let bias = net.add_constant_f32(&one, &[0.5])?.output(0)?;
+            let out = net
+                .add_normalization(&tx, &scale, &bias, 1 << 1, epsilon)?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        8,
+    );
+    let want: Vec<f32> = x
+        .chunks(4)
+        .flat_map(|row| {
+            let mean = row.iter().sum::<f32>() / 4.0;
+            let var = row.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / 4.0;
+            row.iter()
+                .map(move |v| (v - mean) / (var + epsilon).sqrt() * 2.0 + 0.5)
+        })
+        .collect();
+    assert_close(&got, &want, 1e-4);
+}
+
+#[test]
 fn select_on_greater_is_elementwise_max() {
     let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
     let a = [1.0f32, 5.0, 3.0, 8.0];
@@ -569,8 +712,8 @@ fn resize_2x2_to_4x4(logger: Arc<Logger>, mode: InterpolationMode) -> Vec<f32> {
         |net| {
             let tx = net.add_input("x", DataType::Float, &Dims::new(&[1, 1, 2, 2]))?;
             let r = net.add_resize(&tx)?;
-            r.set_resize_output_dims(&Dims::new(&[1, 1, 4, 4]));
-            r.set_resize_mode(mode);
+            r.set_resize_output_dims(&Dims::new(&[1, 1, 4, 4]))?;
+            r.set_resize_mode(mode)?;
             let out = r.output(0)?;
             out.set_name("out")?;
             net.mark_output(&out)

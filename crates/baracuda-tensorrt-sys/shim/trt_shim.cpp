@@ -366,6 +366,33 @@ void* trtNetworkAddTopK(void* network, void* in, std::int32_t op, std::int32_t k
 #endif
 }
 
+void* trtNetworkAddCumulative(void* network, void* in, void* axis, std::int32_t op, bool exclusive,
+                              bool reverse) noexcept {
+    return Out(asNetwork(network)->addCumulative(
+        *asTensor(in), *asTensor(axis), static_cast<CumulativeOperation>(op), exclusive, reverse));
+}
+
+void* trtNetworkAddScatter(void* network, void* data, void* indices, void* updates,
+                           std::int32_t mode) noexcept {
+    return Out(asNetwork(network)->addScatter(*asTensor(data), *asTensor(indices),
+                                              *asTensor(updates), static_cast<ScatterMode>(mode)));
+}
+
+void* trtNetworkAddNormalization(void* network, void* in, void* scale, void* bias,
+                                 std::uint32_t axes, float epsilon) noexcept {
+#if NV_TENSORRT_VERSION >= 101500
+    auto* layer = asNetwork(network)->addNormalizationV2(*asTensor(in), *asTensor(scale),
+                                                         *asTensor(bias), axes);
+#else
+    auto* layer = asNetwork(network)->addNormalization(*asTensor(in), *asTensor(scale),
+                                                       *asTensor(bias), axes);
+#endif
+    if (layer != nullptr) {
+        layer->setEpsilon(epsilon);
+    }
+    return Out(layer);
+}
+
 void* trtNetworkAddResize(void* network, void* in) noexcept {
     return Out(asNetwork(network)->addResize(*asTensor(in)));
 }
@@ -375,6 +402,7 @@ void* trtNetworkAddResize(void* network, void* in) noexcept {
 void* trtLayerGetOutput(void* layer, std::int32_t index) noexcept { return asLayer(layer)->getOutput(index); }
 std::int32_t trtLayerGetNbOutputs(void* layer) noexcept { return asLayer(layer)->getNbOutputs(); }
 void trtLayerSetName(void* layer, const char* name) noexcept { asLayer(layer)->setName(name); }
+std::int32_t trtLayerGetType(void* layer) noexcept { return static_cast<std::int32_t>(asLayer(layer)->getType()); }
 
 void trtTensorSetName(void* tensor, const char* name) noexcept { asTensor(tensor)->setName(name); }
 const char* trtTensorGetName(void* tensor) noexcept { return asTensor(tensor)->getName(); }

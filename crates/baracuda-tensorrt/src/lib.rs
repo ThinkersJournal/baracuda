@@ -135,13 +135,17 @@ impl Dims {
     }
     /// View the populated axes as a slice.
     pub fn as_slice(&self) -> &[i64] {
-        &self.dims[..self.rank]
+        &self.dims[..self.clamped_rank()]
+    }
+    /// `rank`, limited to the array length (`rank` is a public field).
+    fn clamped_rank(&self) -> usize {
+        self.rank.min(sys::TRT_MAX_DIMS)
     }
     /// The raw `trtDims_t` (for sibling crates that talk to the shim).
     #[doc(hidden)]
     pub fn to_raw(self) -> sys::trtDims_t {
         sys::trtDims_t {
-            nb_dims: self.rank as i32,
+            nb_dims: self.clamped_rank() as i32,
             d: self.dims,
         }
     }
@@ -150,7 +154,7 @@ impl Dims {
     pub fn from_raw(raw: sys::trtDims_t) -> Self {
         let mut out = Dims {
             dims: [0; sys::TRT_MAX_DIMS],
-            rank: raw.nb_dims.max(0) as usize,
+            rank: (raw.nb_dims.max(0) as usize).min(sys::TRT_MAX_DIMS),
         };
         for i in 0..out.rank {
             out.dims[i] = raw.d[i];
@@ -730,6 +734,16 @@ impl Drop for ExecutionContext<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_oversized_rank_is_clamped() {
+        let dims = Dims {
+            dims: [1; sys::TRT_MAX_DIMS],
+            rank: 100,
+        };
+        assert_eq!(dims.as_slice().len(), sys::TRT_MAX_DIMS);
+        assert_eq!(dims.to_raw().nb_dims, sys::TRT_MAX_DIMS as i32);
+    }
 
     #[test]
     fn severity_from_raw_maps_every_documented_value_and_clamps_the_rest() {

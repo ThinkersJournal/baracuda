@@ -15,7 +15,8 @@ use crate::device::Device;
 use crate::error::{Result, check};
 use crate::init::init;
 
-/// A CUDA context created by `cuCtxCreate`.
+/// A CUDA context: one created by `cuCtxCreate`, a device's primary context
+/// ([`Context::primary`]), or a borrowed foreign one.
 ///
 /// Multiple [`Context`] clones refer to the same underlying driver context.
 #[derive(Clone, Debug)]
@@ -26,9 +27,18 @@ pub struct Context {
 struct ContextInner {
     handle: CUcontext,
     device: Device,
-    /// When `false`, this is a non-owning (borrowed) wrapper produced by
-    /// [`Context::borrow_raw`]: `Drop` will not call `cuCtxDestroy`.
-    owned: bool,
+    teardown: Teardown,
+}
+
+/// What dropping the last clone of a [`Context`] does to the handle.
+#[derive(Copy, Clone)]
+enum Teardown {
+    /// `cuCtxDestroy`: baracuda owns the context.
+    Destroy,
+    /// `cuDevicePrimaryCtxRelease`: one retain of the device's primary context.
+    Release,
+    /// Nothing: a [`Context::borrow_raw`] view of someone else's context.
+    Nothing,
 }
 
 // SAFETY: CUcontext is a raw pointer, but NVIDIA documents that a context
@@ -67,9 +77,29 @@ impl Context {
             inner: Arc::new(ContextInner {
                 handle: ctx,
                 device: *device,
-                owned: true,
+                teardown: Teardown::Destroy,
             }),
         })
+    }
+
+    /// The device's _primary_ context as a [`Context`], made current on the
+    /// calling thread. Like [`PrimaryContext::retain`], but usable wherever a
+    /// `&Context` is wanted (buffers, streams, modules). Dropping the last
+    /// clone releases the retain; it does not destroy the context.
+    ///
+    /// Use it to share memory and ordering with libraries that submit their
+    /// work to the primary context (the Runtime API, nvImageCodec).
+    pub fn primary(device: &Device) -> Result<Self> {
+        let retained = core::mem::ManuallyDrop::new(PrimaryContext::retain(device)?);
+        let context = Self {
+            inner: Arc::new(ContextInner {
+                handle: retained.handle,
+                device: *device,
+                teardown: Teardown::Release,
+            }),
+        };
+        context.set_current()?;
+        Ok(context)
     }
 
     /// Adopt a raw `CUcontext`, **transferring ownership to baracuda**: the
@@ -101,7 +131,7 @@ impl Context {
             inner: Arc::new(ContextInner {
                 handle,
                 device: *device,
-                owned: true,
+                teardown: Teardown::Destroy,
             }),
         }
     }
@@ -123,7 +153,7 @@ impl Context {
             inner: Arc::new(ContextInner {
                 handle,
                 device: *device,
-                owned: false,
+                teardown: Teardown::Nothing,
             }),
         }
     }
@@ -332,9 +362,19 @@ impl Context {
 
 impl Drop for ContextInner {
     fn drop(&mut self) {
-        // A borrowed (non-owning) wrapper must not destroy the foreign handle.
-        if !self.owned {
-            return;
+        match self.teardown {
+            // A borrowed wrapper must not destroy the foreign handle.
+            Teardown::Nothing => return,
+            Teardown::Release => {
+                if let Ok(d) = driver()
+                    && let Ok(cu) = d.cu_device_primary_ctx_release()
+                {
+                    // SAFETY: balances the retain in `Context::primary`.
+                    let _ = unsafe { cu(self.device.0) };
+                }
+                return;
+            }
+            Teardown::Destroy => {}
         }
         if let Ok(d) = driver()
             && let Ok(cu) = d.cu_ctx_destroy()
