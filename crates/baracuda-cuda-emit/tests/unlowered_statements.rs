@@ -32,9 +32,7 @@ fn kernel_with_tmem(body: Vec<Stmt>) -> KernelFn {
 
 #[test]
 fn unlowered_statements_are_refused_by_the_emitter_and_named() {
-    let cases = [
-        (Stmt::GridDepWait, "GridDepWait"),
-    ];
+    let cases = [(Stmt::GridDepWait, "GridDepWait")];
     let mut reached = Vec::new();
     for (stmt, name) in cases {
         let k = kernel(vec![stmt]);
