@@ -782,7 +782,15 @@ pub mod registry {
             *const trtPluginTensor_t,
             i32,
             *mut c_void,
+            *mut c_void,
         ) -> bool,
+        pub workspace_size: unsafe extern "C" fn(
+            *const c_void,
+            *const trtPluginTensor_t,
+            i32,
+            *const trtPluginTensor_t,
+            i32,
+        ) -> i64,
     }
 
     unsafe extern "C" {

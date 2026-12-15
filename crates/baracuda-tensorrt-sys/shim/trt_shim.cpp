@@ -778,7 +778,10 @@ struct RustPluginVTable {
                                 std::int32_t*, std::int64_t*);
     const std::uint8_t* (*state)(const void*, std::int32_t*);
     bool (*enqueue)(const void*, const PluginTensor*, std::int32_t, const PluginTensor*,
-                    std::int32_t, void*);
+                    std::int32_t, void*, void*);
+    // Bytes of scratch memory one run needs, or a negative number to fail the build.
+    std::int64_t (*workspaceSize)(const void*, const PluginTensor*, std::int32_t,
+                                  const PluginTensor*, std::int32_t);
 };
 
 // An `IPluginV3` whose behavior is a Rust object, shared by reference count
@@ -890,6 +893,27 @@ private:
             return plugin->vtable_->outputCount(plugin->instance_);
         }
 
+        // The largest shape each tensor can take, so the scratch buffer fits every run.
+        std::size_t getWorkspaceSize(DynamicPluginTensorDesc const* inputs, std::int32_t nbInputs,
+                                     DynamicPluginTensorDesc const* outputs,
+                                     std::int32_t nbOutputs) const noexcept override {
+            try {
+                std::vector<PluginTensor> in(nbInputs);
+                for (std::int32_t i = 0; i < nbInputs; ++i) {
+                    in[i] = {nullptr, inputs[i].max};
+                }
+                std::vector<PluginTensor> out(nbOutputs);
+                for (std::int32_t i = 0; i < nbOutputs; ++i) {
+                    out[i] = {nullptr, outputs[i].max};
+                }
+                std::int64_t bytes = plugin->vtable_->workspaceSize(
+                    plugin->instance_, in.data(), nbInputs, out.data(), nbOutputs);
+                return bytes > 0 ? static_cast<std::size_t>(bytes) : 0;
+            } catch (...) {
+                return 0;
+            }
+        }
+
         RustPlugin* plugin;
     };
 
@@ -903,7 +927,7 @@ private:
         }
 
         std::int32_t enqueue(PluginTensorDesc const* inputDesc, PluginTensorDesc const* outputDesc,
-                             void const* const* inputs, void* const* outputs, void*,
+                             void const* const* inputs, void* const* outputs, void* workspace,
                              cudaStream_t stream) noexcept override {
             try {
                 std::vector<PluginTensor> in(plugin->nbInputs_);
@@ -916,7 +940,7 @@ private:
                 }
                 bool ok = plugin->vtable_->enqueue(
                     plugin->instance_, in.data(), static_cast<std::int32_t>(in.size()), out.data(),
-                    static_cast<std::int32_t>(out.size()), stream);
+                    static_cast<std::int32_t>(out.size()), workspace, stream);
                 return ok ? 0 : 1;
             } catch (...) {
                 return 1;

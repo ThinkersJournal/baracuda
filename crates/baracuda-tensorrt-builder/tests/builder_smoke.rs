@@ -931,6 +931,79 @@ fn a_rust_plugin_runs_from_a_serialized_engine() {
     assert_close(&run(1), &[7.5; 6], 0.0);
 }
 
+/// Copies the input to the output through the scratch memory it asked for, so the
+/// result is right only if TensorRT gave it a buffer of the declared size.
+struct ThroughWorkspace;
+
+impl CustomPlugin for ThroughWorkspace {
+    fn output_count(&self) -> usize {
+        1
+    }
+
+    fn output_shape(&self, _output: usize, input_ranks: &[usize]) -> Option<Vec<DimSource>> {
+        (input_ranks == [2]).then(|| {
+            vec![
+                DimSource::Input { input: 0, axis: 0 },
+                DimSource::Input { input: 0, axis: 1 },
+            ]
+        })
+    }
+
+    fn workspace_bytes(&self, inputs: &[PluginTensor], _outputs: &[PluginTensor]) -> usize {
+        inputs[0].dims.as_slice().iter().product::<i64>() as usize * 4
+    }
+
+    fn enqueue(&self, _: &[PluginTensor], _: &[PluginTensor], _: *mut std::ffi::c_void) -> bool {
+        false
+    }
+
+    fn enqueue_with_workspace(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        workspace: *mut std::ffi::c_void,
+        stream: *mut std::ffi::c_void,
+    ) -> bool {
+        let driver = baracuda_cuda_sys::driver().expect("driver");
+        let copy = driver.cu_memcpy_dtod_async().expect("cuMemcpyDtoDAsync");
+        let bytes = inputs[0].dims.as_slice().iter().product::<i64>() as usize * 4;
+        let ptr = |p: *mut std::ffi::c_void| baracuda_cuda_sys::CUdeviceptr(p as usize as u64);
+        if workspace.is_null() {
+            return false;
+        }
+        let stream = stream.cast();
+        // SAFETY: the pointers hold `bytes` bytes, on this stream's context.
+        unsafe {
+            copy(ptr(workspace), ptr(inputs[0].data), bytes, stream).is_success()
+                && copy(ptr(outputs[0].data), ptr(workspace), bytes, stream).is_success()
+        }
+    }
+}
+
+#[test]
+fn a_rust_plugin_gets_the_workspace_it_asked_for() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    register_plugin("BaracudaThroughWorkspace", "1", |_| {
+        Some(Box::new(ThroughWorkspace))
+    })
+    .expect("register");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+            let layer = net.add_plugin("BaracudaThroughWorkspace", "1", &[&tx], &[])?;
+            let out = layer.output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        6,
+    );
+    assert_close(&got, &x, 0.0);
+}
+
 #[test]
 fn select_on_greater_is_elementwise_max() {
     let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
