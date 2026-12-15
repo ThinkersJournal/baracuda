@@ -293,6 +293,11 @@ std::size_t trtConfigGetMemoryPoolLimit(void* config, std::int32_t pool) noexcep
     return asConfig(config)->getMemoryPoolLimit(static_cast<MemoryPoolType>(pool));
 }
 
+// `feature` is a `PreviewFeature` value.
+void trtConfigSetPreviewFeature(void* config, std::int32_t feature, bool on) noexcept {
+    asConfig(config)->setPreviewFeature(static_cast<PreviewFeature>(feature), on);
+}
+
 void trtConfigSetFlag(void* config, std::int32_t flag, bool on) noexcept {
     if (on) {
         asConfig(config)->setFlag(static_cast<BuilderFlag>(flag));
@@ -790,6 +795,8 @@ struct RustPluginVTable {
     std::int32_t (*outputType)(const void*, std::int32_t, const std::int32_t*, std::int32_t);
     // Whether the types of positions 0..n (inputs then outputs) can go together.
     bool (*supportsTypes)(const void*, const std::int32_t*, std::int32_t);
+    // The input that output `o` shares memory with, or -1.
+    std::int32_t (*aliasedInput)(const void*, std::int32_t);
 };
 
 // An `IPluginV3` whose behavior is a Rust object, shared by reference count
@@ -838,7 +845,7 @@ private:
         RustPlugin* plugin;
     };
 
-    struct Build final : IPluginV3OneBuild {
+    struct Build final : IPluginV3OneBuildV2 {
         explicit Build(RustPlugin* p) : plugin(p) {}
 
         std::int32_t configurePlugin(DynamicPluginTensorDesc const*, std::int32_t nbInputs,
@@ -928,6 +935,11 @@ private:
 
         std::int32_t getNbOutputs() const noexcept override {
             return plugin->vtable_->outputCount(plugin->instance_);
+        }
+
+        // Only asked when the builder config turns on `kALIASED_PLUGIN_IO_10_03`.
+        std::int32_t getAliasedInput(std::int32_t outputIndex) noexcept override {
+            return plugin->vtable_->aliasedInput(plugin->instance_, outputIndex);
         }
 
         // The largest shape each tensor can take, so the scratch buffer fits every run.

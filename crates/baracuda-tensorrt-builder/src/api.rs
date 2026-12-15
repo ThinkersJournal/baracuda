@@ -413,6 +413,13 @@ impl BuilderConfig<'_> {
         unsafe { ffi::trtConfigGetMemoryPoolLimit(self.raw, pool as i32) }
     }
 
+    /// Let plugins share memory between an output and an input (`CustomPlugin::aliased_input`);
+    /// TensorRT ignores it unless this is on (preview feature `kALIASED_PLUGIN_IO_10_03`).
+    pub fn set_aliased_plugin_io(&self, on: bool) {
+        // SAFETY: `self.raw` is a live config; 1 is `PreviewFeature::kALIASED_PLUGIN_IO_10_03`.
+        unsafe { ffi::trtConfigSetPreviewFeature(self.raw, 1, on) };
+    }
+
     /// Turn a builder flag on or off.
     pub fn set_flag(&self, flag: BuilderFlag, on: bool) {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.

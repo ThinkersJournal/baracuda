@@ -803,6 +803,7 @@ pub mod registry {
         ) -> i64,
         pub output_type: unsafe extern "C" fn(*const c_void, i32, *const i32, i32) -> i32,
         pub supports_types: unsafe extern "C" fn(*const c_void, *const i32, i32) -> bool,
+        pub aliased_input: unsafe extern "C" fn(*const c_void, i32) -> i32,
     }
 
     unsafe extern "C" {
@@ -938,6 +939,7 @@ pub mod builder {
         pub fn trtConfigDestroy(config: trtIBuilderConfig_t);
         pub fn trtConfigSetMemoryPoolLimit(config: trtIBuilderConfig_t, pool: i32, size: usize);
         pub fn trtConfigGetMemoryPoolLimit(config: trtIBuilderConfig_t, pool: i32) -> usize;
+        pub fn trtConfigSetPreviewFeature(config: trtIBuilderConfig_t, feature: i32, on: bool);
         pub fn trtConfigSetFlag(config: trtIBuilderConfig_t, flag: i32, on: bool);
         pub fn trtConfigGetFlag(config: trtIBuilderConfig_t, flag: i32) -> bool;
         pub fn trtConfigSetOptimizationLevel(config: trtIBuilderConfig_t, level: i32);
