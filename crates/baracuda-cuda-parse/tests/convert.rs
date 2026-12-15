@@ -17,6 +17,7 @@
 //! **Not a correctness proof for CUDA parsing in general** -- see the crate's
 //! module doc. These are CUDA-idiom golden vectors.
 
+#[cfg(feature = "slang-tests")]
 use fishstringer_slang_parse::SLANG;
 use unpopped::ir::{Access, BinaryOp, ReduceOp, ScalarExpr, UnaryOp};
 use unpopped::lift::{LiftError, Lifted};
@@ -238,6 +239,7 @@ fn cuda_lifts_cumprod_and_cummax() {
     );
 }
 
+#[cfg(feature = "slang-tests")]
 const SLANG_MUL: &str = "StructuredBuffer<float> input0;
     StructuredBuffer<float> input1;
     RWStructuredBuffer<float> output;
@@ -249,6 +251,7 @@ const SLANG_MUL: &str = "StructuredBuffer<float> input0;
 
 /// Moved from `unpopped::convert`'s tests (unpopped 43dda06) when the CUDA front end
 /// left that crate: a CUDA and a Slang kernel for the same math lift to the SAME body.
+#[cfg(feature = "slang-tests")]
 #[test]
 fn slang_and_cuda_lift_to_the_same_ir() {
     let cuda = "__global__ void mul(const float* in0, const float* in1, float* out, long long n){ out[i] = in0[i] * in1[i]; }";

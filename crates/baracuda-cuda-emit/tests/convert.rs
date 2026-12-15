@@ -12,6 +12,7 @@ use baracuda_cuda_emit::Cuda;
 // pair (`lift_elementwise_slang` → `lift_elementwise(&SLANG, …)`, `lift_reduction_cuda`
 // → `lift_reduction(&CUDA, …)`); the language is now the `Frontend` const, not the name.
 use baracuda_cuda_parse::CUDA;
+#[cfg(feature = "slang-tests")]
 use fishstringer_slang_parse::SLANG;
 use unpopped::generate;
 use unpopped_convert::{lift_elementwise, lift_reduction};
@@ -20,6 +21,7 @@ use unpopped_vocab::{ArchSku, ElementKind, OpCategory, OperandDesc, structure_ke
 
 const F32: &[ElementKind] = &[ElementKind::F32];
 
+#[cfg(feature = "slang-tests")]
 const SLANG_MUL: &str = "StructuredBuffer<float> input0;\n\
     StructuredBuffer<float> input1;\n\
     RWStructuredBuffer<float> output;\n\
@@ -29,6 +31,7 @@ const SLANG_MUL: &str = "StructuredBuffer<float> input0;\n\
         output[i] = input0[i] * input1[i];\n\
     }";
 
+#[cfg(feature = "slang-tests")]
 #[test]
 fn round_trip_reemits_to_cuda_and_cpuc() {
     // Lift a Slang kernel, re-emit to CUDA AND portable-C — a cross-language port

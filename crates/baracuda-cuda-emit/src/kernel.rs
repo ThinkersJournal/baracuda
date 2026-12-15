@@ -337,6 +337,24 @@ fn layout(k: &KernelFn) -> Result<ArgBlock, LowerError> {
                     parts: vec![(format!("s{i}"), *ty, o)],
                 });
             }
+            // ROADMAP U23: a group of scalar arguments. The launcher's argument block is one flat C struct, so each field is a
+            // member of its own (`p<i>_f<j>`) at the next offset aligned to its size (the natural C layout `ParamsBlock::of_struct`
+            // describes), and the field's local reads that member exactly as a scalar parameter's does.
+            ParamKind::Struct { fields: sf } => {
+                for (j, f) in sf.iter().enumerate() {
+                    let (t, a) = type_name(f.ty).zip(size_align(f.ty)).ok_or_else(|| {
+                        refuse(format!(
+                            "kernel `{}`: field `{}` of struct `{}` of type {:?} has no CUDA spelling",
+                            k.name, f.name, p.name, f.ty
+                        ))
+                    })?;
+                    let o = place(&mut at, &mut align, a, a);
+                    fields.push(Field {
+                        decl: format!("{t} p{i}_f{j};"),
+                        parts: vec![(format!("p{i}_f{j}"), f.ty, o)],
+                    });
+                }
+            }
             _ => {
                 return Err(refuse(format!(
                     "kernel `{}`: parameter `{}` is a kind this backend has not been taught",
@@ -1325,8 +1343,41 @@ impl Cx<'_> {
                 col,
                 count,
                 dst,
+                shape,
+                pack,
+                red,
+                compress,
             } => {
+                // Only `.32x32b` with none of `.pack::16b`, `.red` and `.spcompress` is built (ROADMAP S12a-4); the
+                // other forms are refused by name, never approximated.
+                if !shape.is_default() {
+                    return Err(refuse(format!(
+                        "Tcgen05Ld: the {shape:?} shape is not built (only .32x32b)"
+                    )));
+                }
+                if *pack || red.is_some() || compress.is_some() {
+                    return Err(refuse(
+                        "Tcgen05Ld: .pack::16b, .red and .spcompress are not built (only the plain load)",
+                    ));
+                }
                 self.tmem_load(*src, col, *count, *dst)?;
+            }
+            // ROADMAP S12a-4: the explicit waits and fences, in their plain forms (`tcgen05.wait::ld`, `tcgen05.wait::st`,
+            // `tcgen05.fence::before_thread_sync` / `after_thread_sync`). NVIDIA only. Runtime UNVERIFIED on hardware, ptxas for `sm_100a` only.
+            Stmt::Tcgen05WaitLd => {
+                self.tcgen05_used = true;
+                self.line("asm volatile(\"tcgen05.wait::ld.sync.aligned;\" ::: \"memory\");");
+            }
+            Stmt::Tcgen05WaitSt => {
+                self.tcgen05_used = true;
+                self.line("asm volatile(\"tcgen05.wait::st.sync.aligned;\" ::: \"memory\");");
+            }
+            Stmt::Tcgen05Fence { after } => {
+                self.tcgen05_used = true;
+                let which = if *after { "after" } else { "before" };
+                self.line(&format!(
+                    "asm volatile(\"tcgen05.fence::{which}_thread_sync;\" ::: \"memory\");"
+                ));
             }
             // ROADMAP S12a-3: `tcgen05.commit` as the IR spells it: ONE `bar`, an `mbarrier::arrive::one` completion mechanism, no multicast and no
             // `ctaMask` (the multicast form, which names the destination CTAs, is HELD by ROADMAP S12 (b) and is not built). `.cta_group::1` like the
@@ -2344,8 +2395,16 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         launch_used: false,
     };
     for (i, p) in k.params.iter().enumerate() {
-        if let ParamKind::Scalar { local, .. } = &p.kind {
-            cx.scalar_local[*local as usize] = Some(format!("s{i}"));
+        match &p.kind {
+            ParamKind::Scalar { local, .. } => {
+                cx.scalar_local[*local as usize] = Some(format!("s{i}"));
+            }
+            ParamKind::Struct { fields } => {
+                for (j, f) in fields.iter().enumerate() {
+                    cx.scalar_local[f.local as usize] = Some(format!("p{i}_f{j}"));
+                }
+            }
+            _ => {}
         }
     }
     for (i, a) in k.allocs.iter().enumerate() {
