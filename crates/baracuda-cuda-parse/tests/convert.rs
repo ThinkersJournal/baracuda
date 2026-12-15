@@ -109,6 +109,31 @@ fn cuda_fast_math_intrinsics_refuse_not_lift() {
     }
 }
 
+/// `pow` (the double spelling) and `powf` both lift to `BinaryOp::Pow`; the fast-math `__powf` still refuses.
+#[test]
+fn cuda_pow_and_powf_lift_to_pow_and_fast_powf_refuses() {
+    for f in ["pow", "powf"] {
+        let src = format!(
+            "__global__ void k(const double* in0, const double* in1, double* out, long long n){{ out[i] = {f}(in0[i], in1[i]); }}"
+        );
+        let l = lift_elementwise(&CUDA, &src, "x", &[ElementKind::F64]).unwrap();
+        assert_eq!(
+            l.op.body,
+            ScalarExpr::Binary(
+                BinaryOp::Pow,
+                Box::new(ScalarExpr::Input(0)),
+                Box::new(ScalarExpr::Input(1)),
+            ),
+            "{f}"
+        );
+    }
+    let src = "__global__ void k(const float* in0, const float* in1, float* out, long long n){ out[i] = __powf(in0[i], in1[i]); }";
+    assert!(matches!(
+        lift_elementwise(&CUDA, src, "x", F32),
+        Err(LiftError::Unrecognized(_))
+    ));
+}
+
 #[test]
 fn cuda_fmaxf_is_ieee_not_torch_max() {
     let src = "__global__ void k(const float* in0, float* out, long long n){ out[i] = fmaxf(in0[i], 0.0f); }";
