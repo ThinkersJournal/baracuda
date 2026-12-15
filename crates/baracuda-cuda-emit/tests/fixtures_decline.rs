@@ -23,6 +23,8 @@ const LAUNCH: &str = "a cluster or multi-device launch is not lowered yet";
 const ALLOC: &str = "has no CUDA spelling";
 /// A kernel local of an element type the emitter does not compute in (`Bool` since the fixtures of unpopped 0.112); refused before any statement.
 const LOCAL: &str = "is not lowered (no CUDA spelling";
+/// A kernel local that holds several lanes (`LoadLanes` / `StoreLanes`, unpopped 0.139); refused before any statement.
+const PACKED: &str = "is packed (";
 
 /// (ROADMAP S3: `WgmmaFence`, `WgmmaCommit` and `WgmmaWait` lower too; the `Wgmma` fixture is row-major, which stays refused.)
 /// Variants the CUDA backend refuses today (the statements added by unpopped 0.117 to 0.128 are refused by name too), with where it stops them (fixtures-list order). Since ROADMAP S12a: `Collective`,
@@ -38,13 +40,17 @@ const REFUSED: &[(&str, &str)] = &[
     ("MarkedStore", STATEMENT),
     ("AtomicLoad", STATEMENT),
     ("AtomicStore", STATEMENT),
+    ("LoadLanes", PACKED),
+    ("StoreLanes", PACKED),
     ("MaskedLoad", STATEMENT),
     ("MaskedStore", STATEMENT),
     ("SetPtr", STATEMENT),
     ("StorePtr", STATEMENT),
     ("PtrToInt", LOCAL),
+    ("PtrCompare", LOCAL),
     ("AtomicRmw", STATEMENT),
     ("AtomicCas", STATEMENT),
+    ("AtomicCasWeak", LOCAL),
     ("MulticastLoadReduce", LAUNCH),
     ("GridDepWait", STATEMENT),
     ("GridDepLaunchDependents", STATEMENT),
@@ -144,7 +150,7 @@ fn every_statement_variant_lowers_or_is_refused_by_the_emitter() {
                     !detail.contains("ill-formed"),
                     "{name}: this is the checker's refusal, not the emitter's: {detail}"
                 );
-                let class = [STATEMENT, LAUNCH, ALLOC, LOCAL]
+                let class = [STATEMENT, LAUNCH, ALLOC, LOCAL, PACKED]
                     .into_iter()
                     .find(|c| detail.contains(c))
                     .unwrap_or_else(|| panic!("{name}: an unclassified emitter refusal: {detail}"));
