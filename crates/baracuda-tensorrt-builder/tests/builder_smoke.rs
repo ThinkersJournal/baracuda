@@ -1095,6 +1095,75 @@ fn a_rust_plugin_can_change_the_element_type_and_back() {
     assert_close(&got, &x, 0.0);
 }
 
+/// Copies a `[2, 3]` input into an output whose two sizes are the values of a shape input.
+struct ShapedByInput;
+
+impl CustomPlugin for ShapedByInput {
+    fn output_count(&self) -> usize {
+        1
+    }
+
+    fn output_shape(&self, _output: usize, _input_ranks: &[usize]) -> Option<Vec<DimSource>> {
+        None
+    }
+
+    fn output_shape_with_shapes(
+        &self,
+        _output: usize,
+        input_ranks: &[usize],
+        shape_lens: &[usize],
+    ) -> Option<Vec<DimSource>> {
+        (input_ranks == [2] && shape_lens == [2]).then(|| {
+            vec![
+                DimSource::ShapeInput { input: 0, index: 0 },
+                DimSource::ShapeInput { input: 0, index: 1 },
+            ]
+        })
+    }
+
+    fn enqueue(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        stream: *mut std::ffi::c_void,
+    ) -> bool {
+        if outputs[0].dims.as_slice() != [3, 2] {
+            return false;
+        }
+        let driver = baracuda_cuda_sys::driver().expect("driver");
+        let copy = driver.cu_memcpy_dtod_async().expect("cuMemcpyDtoDAsync");
+        let ptr = |t: &PluginTensor| baracuda_cuda_sys::CUdeviceptr(t.data as usize as u64);
+        // SAFETY: both tensors hold six `f32`s, on this stream's context.
+        unsafe { copy(ptr(&outputs[0]), ptr(&inputs[0]), 24, stream.cast()).is_success() }
+    }
+}
+
+#[test]
+fn a_rust_plugin_sizes_its_output_from_a_shape_input() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    register_plugin("BaracudaShapedByInput", "1", |_| {
+        Some(Box::new(ShapedByInput))
+    })
+    .expect("register");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+            let shape = net.add_constant_i32(&Dims::new(&[2]), &[3, 2])?.output(0)?;
+            let out = net
+                .add_plugin_with_shape_inputs("BaracudaShapedByInput", "1", &[&tx], &[&shape], &[])?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        6,
+    );
+    assert_close(&got, &x, 0.0);
+}
+
 #[test]
 fn select_on_greater_is_elementwise_max() {
     let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
