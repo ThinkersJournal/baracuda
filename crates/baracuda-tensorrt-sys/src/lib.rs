@@ -762,6 +762,8 @@ pub mod registry {
     pub struct trtPluginTensor_t {
         pub data: *mut c_void,
         pub dims: trtDims_t,
+        /// A `DataType` value.
+        pub dtype: i32,
     }
 
     /// The Rust side of a plugin; see `baracuda_tensorrt::CustomPlugin`.
@@ -791,6 +793,8 @@ pub mod registry {
             *const trtPluginTensor_t,
             i32,
         ) -> i64,
+        pub output_type: unsafe extern "C" fn(*const c_void, i32, *const i32, i32) -> i32,
+        pub supports_types: unsafe extern "C" fn(*const c_void, *const i32, i32) -> bool,
     }
 
     unsafe extern "C" {

@@ -767,6 +767,7 @@ namespace {
 struct PluginTensor {
     void* data;
     Dims dims;
+    std::int32_t dtype;
 };
 
 struct RustPluginVTable {
@@ -782,6 +783,10 @@ struct RustPluginVTable {
     // Bytes of scratch memory one run needs, or a negative number to fail the build.
     std::int64_t (*workspaceSize)(const void*, const PluginTensor*, std::int32_t,
                                   const PluginTensor*, std::int32_t);
+    // The data type (a `DataType` value) of output `o`, or negative to reject the inputs.
+    std::int32_t (*outputType)(const void*, std::int32_t, const std::int32_t*, std::int32_t);
+    // Whether the types of positions 0..n (inputs then outputs) can go together.
+    bool (*supportsTypes)(const void*, const std::int32_t*, std::int32_t);
 };
 
 // An `IPluginV3` whose behavior is a Rust object, shared by reference count
@@ -843,15 +848,23 @@ private:
         std::int32_t getOutputDataTypes(DataType* outputTypes, std::int32_t nbOutputs,
                                         const DataType* inputTypes,
                                         std::int32_t nbInputs) const noexcept override {
-            for (std::int32_t i = 0; i < nbInputs; ++i) {
-                if (inputTypes[i] != DataType::kFLOAT) {
-                    return 1;
+            try {
+                std::vector<std::int32_t> in(nbInputs);
+                for (std::int32_t i = 0; i < nbInputs; ++i) {
+                    in[i] = static_cast<std::int32_t>(inputTypes[i]);
                 }
+                for (std::int32_t o = 0; o < nbOutputs; ++o) {
+                    std::int32_t type = plugin->vtable_->outputType(plugin->instance_, o,
+                                                                    in.data(), nbInputs);
+                    if (type < 0) {
+                        return 1;
+                    }
+                    outputTypes[o] = static_cast<DataType>(type);
+                }
+                return 0;
+            } catch (...) {
+                return 1;
             }
-            for (std::int32_t i = 0; i < nbOutputs; ++i) {
-                outputTypes[i] = DataType::kFLOAT;
-            }
-            return 0;
         }
 
         std::int32_t getOutputShapes(DimsExprs const* inputs, std::int32_t nbInputs,
@@ -885,8 +898,18 @@ private:
 
         bool supportsFormatCombination(std::int32_t pos, DynamicPluginTensorDesc const* inOut,
                                        std::int32_t, std::int32_t) noexcept override {
-            return inOut[pos].desc.type == DataType::kFLOAT &&
-                   inOut[pos].desc.format == TensorFormat::kLINEAR;
+            if (inOut[pos].desc.format != TensorFormat::kLINEAR) {
+                return false;
+            }
+            try {
+                std::vector<std::int32_t> types(pos + 1);
+                for (std::int32_t i = 0; i <= pos; ++i) {
+                    types[i] = static_cast<std::int32_t>(inOut[i].desc.type);
+                }
+                return plugin->vtable_->supportsTypes(plugin->instance_, types.data(), pos + 1);
+            } catch (...) {
+                return false;
+            }
         }
 
         std::int32_t getNbOutputs() const noexcept override {
@@ -900,11 +923,11 @@ private:
             try {
                 std::vector<PluginTensor> in(nbInputs);
                 for (std::int32_t i = 0; i < nbInputs; ++i) {
-                    in[i] = {nullptr, inputs[i].max};
+                    in[i] = {nullptr, inputs[i].max, static_cast<std::int32_t>(inputs[i].desc.type)};
                 }
                 std::vector<PluginTensor> out(nbOutputs);
                 for (std::int32_t i = 0; i < nbOutputs; ++i) {
-                    out[i] = {nullptr, outputs[i].max};
+                    out[i] = {nullptr, outputs[i].max, static_cast<std::int32_t>(outputs[i].desc.type)};
                 }
                 std::int64_t bytes = plugin->vtable_->workspaceSize(
                     plugin->instance_, in.data(), nbInputs, out.data(), nbOutputs);
@@ -932,11 +955,13 @@ private:
             try {
                 std::vector<PluginTensor> in(plugin->nbInputs_);
                 for (std::size_t i = 0; i < in.size(); ++i) {
-                    in[i] = {const_cast<void*>(inputs[i]), inputDesc[i].dims};
+                    in[i] = {const_cast<void*>(inputs[i]), inputDesc[i].dims,
+                             static_cast<std::int32_t>(inputDesc[i].type)};
                 }
                 std::vector<PluginTensor> out(plugin->vtable_->outputCount(plugin->instance_));
                 for (std::size_t i = 0; i < out.size(); ++i) {
-                    out[i] = {outputs[i], outputDesc[i].dims};
+                    out[i] = {outputs[i], outputDesc[i].dims,
+                              static_cast<std::int32_t>(outputDesc[i].type)};
                 }
                 bool ok = plugin->vtable_->enqueue(
                     plugin->instance_, in.data(), static_cast<std::int32_t>(in.size()), out.data(),

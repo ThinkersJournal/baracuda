@@ -3,7 +3,8 @@
 //! with [`register_plugin`], and add it to a network with
 //! `baracuda_tensorrt_builder::Network::add_plugin`.
 //!
-//! All inputs and outputs are `Float` tensors in linear layout. Register before
+//! All inputs and outputs are in linear layout, `Float` unless the plugin says
+//! otherwise ([`CustomPlugin::output_type`], [`CustomPlugin::supports_types`]). Register before
 //! deserializing an engine that uses the plugin: TensorRT recreates it from the
 //! bytes [`CustomPlugin::state`] returned when the engine was built.
 
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use baracuda_tensorrt_sys::{self as sys, registry as ffi};
 
-use crate::{Dims, Error, PluginRegistry, Result};
+use crate::{DataType, Dims, Error, PluginRegistry, Result};
 
 /// The size of one output dimension.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -37,6 +38,8 @@ pub struct PluginTensor {
     pub data: *mut c_void,
     /// The shape for this run.
     pub dims: Dims,
+    /// The element type.
+    pub dtype: DataType,
 }
 
 /// A TensorRT layer implemented in Rust.
@@ -65,6 +68,22 @@ pub trait CustomPlugin: Send + Sync + 'static {
         outputs: &[PluginTensor],
         stream: *mut c_void,
     ) -> bool;
+
+    /// The element type of output `output`, given the type of each input, or `None`
+    /// to reject the inputs. The default takes only `Float` inputs and gives `Float`.
+    fn output_type(&self, _output: usize, input_types: &[DataType]) -> Option<DataType> {
+        input_types
+            .iter()
+            .all(|&t| t == DataType::Float)
+            .then_some(DataType::Float)
+    }
+
+    /// Whether these element types can go together: `types` holds the types of the
+    /// first inputs, then outputs, up to the position TensorRT is asking about (so
+    /// the last entry is the one being decided). The default accepts `Float` only.
+    fn supports_types(&self, types: &[DataType]) -> bool {
+        types.iter().all(|&t| t == DataType::Float)
+    }
 
     /// Bytes of scratch device memory one run needs. Asked at build time with the
     /// largest shape each tensor can take (`data` is null then); the default is none.
@@ -228,26 +247,87 @@ unsafe extern "C" fn enqueue(
     stream: *mut c_void,
 ) -> bool {
     guard(false, || {
+        let (Some(inputs), Some(outputs)) =
+            (tensors(inputs, n_inputs), tensors(outputs, n_outputs))
+        else {
+            return false;
+        };
         // SAFETY: a live handle.
-        unsafe { instance(handle) }.plugin.enqueue_with_workspace(
-            &tensors(inputs, n_inputs),
-            &tensors(outputs, n_outputs),
-            workspace,
-            stream,
-        )
+        unsafe { instance(handle) }
+            .plugin
+            .enqueue_with_workspace(&inputs, &outputs, workspace, stream)
     })
 }
 
-/// The shim's tensor array as [`PluginTensor`]s.
-fn tensors(ptr: *const ffi::trtPluginTensor_t, len: i32) -> Vec<PluginTensor> {
+/// An element type from the value TensorRT uses, or `None` for one this crate does not name.
+fn data_type(raw: i32) -> Option<DataType> {
+    Some(match raw {
+        0 => DataType::Float,
+        1 => DataType::Half,
+        2 => DataType::Int8,
+        3 => DataType::Int32,
+        4 => DataType::Bool,
+        5 => DataType::Uint8,
+        6 => DataType::Fp8,
+        7 => DataType::BFloat16,
+        8 => DataType::Int64,
+        9 => DataType::Int4,
+        10 => DataType::Fp4,
+        _ => return None,
+    })
+}
+
+/// The shim's tensor array as [`PluginTensor`]s, or `None` if one has a type this crate does not name.
+fn tensors(ptr: *const ffi::trtPluginTensor_t, len: i32) -> Option<Vec<PluginTensor>> {
     // SAFETY: the shim passes arrays of the stated lengths.
     unsafe { slice::<ffi::trtPluginTensor_t>(ptr, len) }
         .iter()
-        .map(|t| PluginTensor {
-            data: t.data,
-            dims: Dims::from_raw(t.dims),
+        .map(|t| {
+            Some(PluginTensor {
+                data: t.data,
+                dims: Dims::from_raw(t.dims),
+                dtype: data_type(t.dtype)?,
+            })
         })
         .collect()
+}
+
+unsafe extern "C" fn output_type(
+    handle: *const c_void,
+    output: i32,
+    inputs: *const i32,
+    n_inputs: i32,
+) -> i32 {
+    guard(-1, || {
+        // SAFETY: TensorRT gives `n_inputs` types.
+        let Some(types) = unsafe { slice(inputs, n_inputs) }
+            .iter()
+            .map(|&t| data_type(t))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return -1;
+        };
+        // SAFETY: a live handle.
+        unsafe { instance(handle) }
+            .plugin
+            .output_type(output.max(0) as usize, &types)
+            .map_or(-1, |t| t as i32)
+    })
+}
+
+unsafe extern "C" fn supports_types(handle: *const c_void, types: *const i32, n: i32) -> bool {
+    guard(false, || {
+        // SAFETY: TensorRT gives `n` types.
+        let Some(types) = unsafe { slice(types, n) }
+            .iter()
+            .map(|&t| data_type(t))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        // SAFETY: a live handle.
+        unsafe { instance(handle) }.plugin.supports_types(&types)
+    })
 }
 
 unsafe extern "C" fn workspace_size(
@@ -258,10 +338,15 @@ unsafe extern "C" fn workspace_size(
     n_outputs: i32,
 ) -> i64 {
     guard(-1, || {
+        let (Some(inputs), Some(outputs)) =
+            (tensors(inputs, n_inputs), tensors(outputs, n_outputs))
+        else {
+            return 0;
+        };
         // SAFETY: a live handle.
         unsafe { instance(handle) }
             .plugin
-            .workspace_bytes(&tensors(inputs, n_inputs), &tensors(outputs, n_outputs))
+            .workspace_bytes(&inputs, &outputs)
             .try_into()
             .unwrap_or(i64::MAX)
     })
@@ -276,6 +361,8 @@ static VTABLE: ffi::trtRustPluginVTable = ffi::trtRustPluginVTable {
     state,
     enqueue,
     workspace_size,
+    output_type,
+    supports_types,
 };
 
 /// Register a Rust plugin under `name` and `version` in the default namespace,

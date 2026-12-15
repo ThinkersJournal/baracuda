@@ -1004,6 +1004,97 @@ fn a_rust_plugin_gets_the_workspace_it_asked_for() {
     assert_close(&got, &x, 0.0);
 }
 
+/// Reinterprets the bits of its input as the other of `Float` and `Int32`: state byte 0
+/// is `Float` in, `Int32` out; 1 is the reverse.
+struct Retype(bool);
+
+impl Retype {
+    fn types(&self) -> (DataType, DataType) {
+        if self.0 {
+            (DataType::Int32, DataType::Float)
+        } else {
+            (DataType::Float, DataType::Int32)
+        }
+    }
+}
+
+impl CustomPlugin for Retype {
+    fn output_count(&self) -> usize {
+        1
+    }
+
+    fn output_shape(&self, _output: usize, input_ranks: &[usize]) -> Option<Vec<DimSource>> {
+        (input_ranks == [2]).then(|| {
+            vec![
+                DimSource::Input { input: 0, axis: 0 },
+                DimSource::Input { input: 0, axis: 1 },
+            ]
+        })
+    }
+
+    fn state(&self) -> Vec<u8> {
+        vec![u8::from(self.0)]
+    }
+
+    fn output_type(&self, _output: usize, input_types: &[DataType]) -> Option<DataType> {
+        (input_types == [self.types().0]).then_some(self.types().1)
+    }
+
+    fn supports_types(&self, types: &[DataType]) -> bool {
+        let (from, to) = self.types();
+        types
+            .iter()
+            .enumerate()
+            .all(|(i, &t)| t == if i == 0 { from } else { to })
+    }
+
+    fn enqueue(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        stream: *mut std::ffi::c_void,
+    ) -> bool {
+        let (from, to) = self.types();
+        if inputs[0].dtype != from || outputs[0].dtype != to {
+            return false;
+        }
+        let driver = baracuda_cuda_sys::driver().expect("driver");
+        let copy = driver.cu_memcpy_dtod_async().expect("cuMemcpyDtoDAsync");
+        let bytes = inputs[0].dims.as_slice().iter().product::<i64>() as usize * 4;
+        let ptr = |t: &PluginTensor| baracuda_cuda_sys::CUdeviceptr(t.data as usize as u64);
+        // SAFETY: both tensors hold `bytes` bytes, on this stream's context.
+        unsafe { copy(ptr(&outputs[0]), ptr(&inputs[0]), bytes, stream.cast()).is_success() }
+    }
+}
+
+#[test]
+fn a_rust_plugin_can_change_the_element_type_and_back() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    register_plugin("BaracudaRetype", "1", |state| {
+        Some(Box::new(Retype(*state.first()? == 1)))
+    })
+    .expect("register");
+    let x = [1.0f32, -2.5, 3.0, 4.0, 5.5, 6.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+            let as_int = net
+                .add_plugin("BaracudaRetype", "1", &[&tx], &[0])?
+                .output(0)?;
+            let back = net
+                .add_plugin("BaracudaRetype", "1", &[&as_int], &[1])?
+                .output(0)?;
+            back.set_name("out")?;
+            net.mark_output(&back)
+        },
+        &[("x", &x)],
+        "out",
+        6,
+    );
+    assert_close(&got, &x, 0.0);
+}
+
 #[test]
 fn select_on_greater_is_elementwise_max() {
     let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
