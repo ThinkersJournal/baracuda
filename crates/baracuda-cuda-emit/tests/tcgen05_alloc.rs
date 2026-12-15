@@ -67,7 +67,7 @@ fn the_tensor_memory_management_statements_lower_to_tcgen05_text() {
         "\"r\"(32u)",
         "tcgen05.relinquish_alloc_permit.cta_group::1.sync.aligned;",
         "tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, %1;",
-        "#error \"tcgen05 needs sm_100a or newer\"",
+        "#error \"tcgen05 needs sm_100a\"",
     ] {
         assert!(s.contains(want), "missing `{want}`:\n{s}");
     }
@@ -80,7 +80,7 @@ fn the_tensor_memory_management_statements_lower_to_tcgen05_text() {
     assert!(a < r && r < d, "alloc, relinquish, dealloc in order:\n{s}");
     let iface = g.interface().expect("an interface");
     assert!(
-        format!("{iface:?}").contains("tcgen05 (sm_100a or newer)"),
+        format!("{iface:?}").contains("tcgen05 (sm_100a)"),
         "{iface:?}"
     );
 }
@@ -229,7 +229,7 @@ fn tcgen05_commit_lowers_to_the_one_barrier_form_without_a_mask() {
     for want in [
         "tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0];",
         "mbarrier.init.shared::cta.b64",
-        "#error \"tcgen05 needs sm_100a or newer\"",
+        "#error \"tcgen05 needs sm_100a\"",
     ] {
         assert!(s.contains(want), "missing `{want}`:\n{s}");
     }
