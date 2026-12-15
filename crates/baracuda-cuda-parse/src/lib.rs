@@ -139,4 +139,17 @@ const CUDA_RESIDUE: &[&str] = &[
 /// `unpopped::convert::CUDA` -- byte-identical field values, so every existing
 /// CUDA lift is unaffected by the move.
 pub const CUDA: Frontend =
-    Frontend::new("cuda", "__global__", CUDA_RESIDUE, "out", "in", parse_cuda);
+    Frontend::new("cuda", "__global__", CUDA_RESIDUE, "out", "in", parse_cuda)
+        .with_intrinsics(unpopped::lift::unary_fn, cuda_binary_fn);
+
+/// CUDA's two-argument math calls: Unpopped's defaults plus C `pow`, the double-precision
+/// spelling of `powf` (the C++ overloads return the argument type, `float` or `double`; the
+/// walker converts mixed arguments to the wider type). Both lift to [`BinaryOp::Pow`], which
+/// claims C `pow` semantics and no bit-exactness against the device libm. `__powf` is not
+/// mapped: it is the fast-math spelling and stays a decline.
+pub fn cuda_binary_fn(name: &str) -> Option<unpopped::ir::BinaryOp> {
+    match name {
+        "pow" => Some(unpopped::ir::BinaryOp::Pow),
+        _ => unpopped::lift::binary_fn(name),
+    }
+}
