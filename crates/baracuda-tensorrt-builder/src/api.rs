@@ -972,6 +972,19 @@ impl Network<'_> {
         inputs: &[&Tensor<'a>],
         state: &[u8],
     ) -> Result<Layer<'a>> {
+        self.add_plugin_with_shape_inputs(name, version, inputs, &[], state)
+    }
+
+    /// [`Network::add_plugin`] with shape inputs: `Int32` shape tensors whose values the
+    /// plugin reads when it works out output sizes (`DimSource::ShapeInput`).
+    pub fn add_plugin_with_shape_inputs<'a>(
+        &'a self,
+        name: &str,
+        version: &str,
+        inputs: &[&Tensor<'a>],
+        shape_inputs: &[&Tensor<'a>],
+        state: &[u8],
+    ) -> Result<Layer<'a>> {
         let registry = baracuda_tensorrt::PluginRegistry::global()?;
         let name = nul_terminated(name)?;
         let version = nul_terminated(version)?;
@@ -993,7 +1006,15 @@ impl Network<'_> {
             .iter()
             .map(|t| self.own(t))
             .collect::<Result<Vec<_>>>()?;
-        let (Ok(n), Ok(len)) = (i32::try_from(inputs.len()), i32::try_from(state.len())) else {
+        let shape_inputs = shape_inputs
+            .iter()
+            .map(|t| self.own(t))
+            .collect::<Result<Vec<_>>>()?;
+        let (Ok(n), Ok(n_shape), Ok(len)) = (
+            i32::try_from(inputs.len()),
+            i32::try_from(shape_inputs.len()),
+            i32::try_from(state.len()),
+        ) else {
             return Err(Error::Call {
                 op: "addPluginV3: too many inputs or state bytes",
             });
@@ -1008,6 +1029,8 @@ impl Network<'_> {
                 name.as_ptr(),
                 inputs.as_ptr(),
                 n,
+                shape_inputs.as_ptr(),
+                n_shape,
                 state.as_ptr(),
                 len,
                 &mut plugin,

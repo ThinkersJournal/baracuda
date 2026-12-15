@@ -27,6 +27,14 @@ pub enum DimSource {
         /// Which of its axes.
         axis: usize,
     },
+    /// The value at `index` of shape input `input` (an `Int32` shape tensor given to
+    /// `add_plugin_with_shape_inputs`), so the output's size follows a runtime shape value.
+    ShapeInput {
+        /// Which shape input.
+        input: usize,
+        /// Which of its values.
+        index: usize,
+    },
     /// A fixed size.
     Const(i64),
 }
@@ -53,6 +61,18 @@ pub trait CustomPlugin: Send + Sync + 'static {
     /// The shape of output `output`, given the rank of each input. `None`
     /// rejects inputs the plugin cannot take.
     fn output_shape(&self, output: usize, input_ranks: &[usize]) -> Option<Vec<DimSource>>;
+
+    /// [`CustomPlugin::output_shape`] for a plugin given shape inputs: `shape_lens` holds the
+    /// number of values in each. The default ignores them. Override it to use
+    /// [`DimSource::ShapeInput`].
+    fn output_shape_with_shapes(
+        &self,
+        output: usize,
+        input_ranks: &[usize],
+        _shape_lens: &[usize],
+    ) -> Option<Vec<DimSource>> {
+        self.output_shape(output, input_ranks)
+    }
 
     /// Bytes stored in a serialized engine and handed back to the factory.
     fn state(&self) -> Vec<u8> {
@@ -190,6 +210,8 @@ unsafe extern "C" fn output_shape(
     handle: *const c_void,
     ranks: *const i32,
     inputs: i32,
+    shape_lens: *const i32,
+    shape_inputs: i32,
     output: i32,
     source: *mut i32,
     value: *mut i64,
@@ -200,9 +222,16 @@ unsafe extern "C" fn output_shape(
             .iter()
             .map(|&r| r.max(0) as usize)
             .collect();
+        // SAFETY: TensorRT gives `shape_inputs` lengths.
+        let shape_lens: Vec<usize> = unsafe { slice(shape_lens, shape_inputs) }
+            .iter()
+            .map(|&n| n.max(0) as usize)
+            .collect();
         // SAFETY: a live handle.
         let plugin = &unsafe { instance(handle) }.plugin;
-        let Some(dims) = plugin.output_shape(output.max(0) as usize, &ranks) else {
+        let Some(dims) =
+            plugin.output_shape_with_shapes(output.max(0) as usize, &ranks, &shape_lens)
+        else {
             return -1;
         };
         if dims.len() > sys::TRT_MAX_DIMS {
@@ -215,6 +244,12 @@ unsafe extern "C" fn output_shape(
                         return -1;
                     }
                     (input as i32, axis as i64)
+                }
+                DimSource::ShapeInput { input, index } => {
+                    if shape_lens.get(input).is_none_or(|&len| index >= len) {
+                        return -1;
+                    }
+                    (-2 - input as i32, index as i64)
                 }
                 DimSource::Const(n) if n >= 0 => (-1, n),
                 DimSource::Const(_) => return -1,

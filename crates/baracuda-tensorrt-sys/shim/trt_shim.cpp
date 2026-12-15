@@ -775,8 +775,11 @@ struct RustPluginVTable {
     void (*retain)(const void*);
     void (*release)(const void*);
     std::int32_t (*outputCount)(const void*);
-    std::int32_t (*outputShape)(const void*, const std::int32_t*, std::int32_t, std::int32_t,
-                                std::int32_t*, std::int64_t*);
+    // Ranks of the inputs, lengths of the shape inputs, the output; fills `source`: an input
+    // index, -1 for a constant, or -(2 + k) for a value of shape input k.
+    std::int32_t (*outputShape)(const void*, const std::int32_t*, std::int32_t,
+                                const std::int32_t*, std::int32_t, std::int32_t, std::int32_t*,
+                                std::int64_t*);
     const std::uint8_t* (*state)(const void*, std::int32_t*);
     bool (*enqueue)(const void*, const PluginTensor*, std::int32_t, const PluginTensor*,
                     std::int32_t, void*, void*);
@@ -868,7 +871,8 @@ private:
         }
 
         std::int32_t getOutputShapes(DimsExprs const* inputs, std::int32_t nbInputs,
-                                     DimsExprs const*, std::int32_t, DimsExprs* outputs,
+                                     DimsExprs const* shapeInputs, std::int32_t nbShapeInputs,
+                                     DimsExprs* outputs,
                                      std::int32_t nbOutputs,
                                      IExprBuilder& exprBuilder) noexcept override {
             try {
@@ -876,18 +880,28 @@ private:
                 for (std::int32_t i = 0; i < nbInputs; ++i) {
                     ranks[i] = inputs[i].nbDims;
                 }
+                std::vector<std::int32_t> shapeLens(nbShapeInputs);
+                for (std::int32_t i = 0; i < nbShapeInputs; ++i) {
+                    shapeLens[i] = shapeInputs[i].nbDims;
+                }
                 for (std::int32_t o = 0; o < nbOutputs; ++o) {
                     std::int32_t source[Dims::MAX_DIMS];
                     std::int64_t value[Dims::MAX_DIMS];
                     std::int32_t rank = plugin->vtable_->outputShape(
-                        plugin->instance_, ranks.data(), nbInputs, o, source, value);
+                        plugin->instance_, ranks.data(), nbInputs, shapeLens.data(), nbShapeInputs,
+                        o, source, value);
                     if (rank < 0) {
                         return 1;
                     }
                     outputs[o].nbDims = rank;
                     for (std::int32_t d = 0; d < rank; ++d) {
-                        outputs[o].d[d] = source[d] < 0 ? exprBuilder.constant(value[d])
-                                                        : inputs[source[d]].d[value[d]];
+                        if (source[d] == -1) {
+                            outputs[o].d[d] = exprBuilder.constant(value[d]);
+                        } else if (source[d] < -1) {
+                            outputs[o].d[d] = shapeInputs[-2 - source[d]].d[value[d]];
+                        } else {
+                            outputs[o].d[d] = inputs[source[d]].d[value[d]];
+                        }
                     }
                 }
                 return 0;
@@ -1068,7 +1082,8 @@ bool trtRegisterRustPlugin(void* registry, const char* name, const char* version
 // Creates a plugin from a V3 creator and adds it as a layer. The caller owns
 // `*plugin` and destroys it after the network.
 void* trtNetworkAddPlugin(void* network, void* creator, const char* name, void* const* inputs,
-                          std::int32_t nbInputs, const std::uint8_t* state,
+                          std::int32_t nbInputs, void* const* shapeInputs,
+                          std::int32_t nbShapeInputs, const std::uint8_t* state,
                           std::int32_t stateLen, void** plugin) noexcept {
     *plugin = nullptr;
     if (creator_kind(creator) != kV3One) {
@@ -1083,7 +1098,8 @@ void* trtNetworkAddPlugin(void* network, void* creator, const char* name, void* 
     }
     *plugin = created;
     return Out(asNetwork(network)->addPluginV3(reinterpret_cast<ITensor* const*>(inputs), nbInputs,
-                                               nullptr, 0, *created));
+                                               reinterpret_cast<ITensor* const*>(shapeInputs),
+                                               nbShapeInputs, *created));
 }
 
 void trtPluginDestroy(void* plugin) noexcept { delete static_cast<IPluginV3*>(plugin); }

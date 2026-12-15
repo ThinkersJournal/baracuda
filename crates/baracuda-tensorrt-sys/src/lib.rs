@@ -774,8 +774,16 @@ pub mod registry {
         pub retain: unsafe extern "C" fn(*const c_void),
         pub release: unsafe extern "C" fn(*const c_void),
         pub output_count: unsafe extern "C" fn(*const c_void) -> i32,
-        pub output_shape:
-            unsafe extern "C" fn(*const c_void, *const i32, i32, i32, *mut i32, *mut i64) -> i32,
+        pub output_shape: unsafe extern "C" fn(
+            *const c_void,
+            *const i32,
+            i32,
+            *const i32,
+            i32,
+            i32,
+            *mut i32,
+            *mut i64,
+        ) -> i32,
         pub state: unsafe extern "C" fn(*const c_void, *mut i32) -> *const u8,
         pub enqueue: unsafe extern "C" fn(
             *const c_void,
@@ -906,6 +914,8 @@ pub mod builder {
             name: *const c_char,
             inputs: *const trtITensor_t,
             nb_inputs: i32,
+            shape_inputs: *const trtITensor_t,
+            nb_shape_inputs: i32,
             state: *const u8,
             state_len: i32,
             plugin: *mut *mut c_void,
