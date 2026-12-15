@@ -65,6 +65,27 @@ pub trait CustomPlugin: Send + Sync + 'static {
         outputs: &[PluginTensor],
         stream: *mut c_void,
     ) -> bool;
+
+    /// Bytes of scratch device memory one run needs. Asked at build time with the
+    /// largest shape each tensor can take (`data` is null then); the default is none.
+    /// A panic counts as none.
+    fn workspace_bytes(&self, _inputs: &[PluginTensor], _outputs: &[PluginTensor]) -> usize {
+        0
+    }
+
+    /// [`CustomPlugin::enqueue`] with the scratch memory [`CustomPlugin::workspace_bytes`]
+    /// asked for: `workspace` is at least that many bytes on the device (null when it
+    /// asked for none), valid until the work on `stream` finishes. The default ignores
+    /// it and calls `enqueue`, so a plugin that needs none implements only that.
+    fn enqueue_with_workspace(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        _workspace: *mut c_void,
+        stream: *mut c_void,
+    ) -> bool {
+        self.enqueue(inputs, outputs, stream)
+    }
 }
 
 type Factory = dyn Fn(&[u8]) -> Option<Box<dyn CustomPlugin>> + Send + Sync;
@@ -203,25 +224,46 @@ unsafe extern "C" fn enqueue(
     n_inputs: i32,
     outputs: *const ffi::trtPluginTensor_t,
     n_outputs: i32,
+    workspace: *mut c_void,
     stream: *mut c_void,
 ) -> bool {
     guard(false, || {
-        let tensors = |ptr, len| -> Vec<PluginTensor> {
-            // SAFETY: the shim passes arrays of the stated lengths.
-            unsafe { slice::<ffi::trtPluginTensor_t>(ptr, len) }
-                .iter()
-                .map(|t| PluginTensor {
-                    data: t.data,
-                    dims: Dims::from_raw(t.dims),
-                })
-                .collect()
-        };
         // SAFETY: a live handle.
-        unsafe { instance(handle) }.plugin.enqueue(
+        unsafe { instance(handle) }.plugin.enqueue_with_workspace(
             &tensors(inputs, n_inputs),
             &tensors(outputs, n_outputs),
+            workspace,
             stream,
         )
+    })
+}
+
+/// The shim's tensor array as [`PluginTensor`]s.
+fn tensors(ptr: *const ffi::trtPluginTensor_t, len: i32) -> Vec<PluginTensor> {
+    // SAFETY: the shim passes arrays of the stated lengths.
+    unsafe { slice::<ffi::trtPluginTensor_t>(ptr, len) }
+        .iter()
+        .map(|t| PluginTensor {
+            data: t.data,
+            dims: Dims::from_raw(t.dims),
+        })
+        .collect()
+}
+
+unsafe extern "C" fn workspace_size(
+    handle: *const c_void,
+    inputs: *const ffi::trtPluginTensor_t,
+    n_inputs: i32,
+    outputs: *const ffi::trtPluginTensor_t,
+    n_outputs: i32,
+) -> i64 {
+    guard(-1, || {
+        // SAFETY: a live handle.
+        unsafe { instance(handle) }
+            .plugin
+            .workspace_bytes(&tensors(inputs, n_inputs), &tensors(outputs, n_outputs))
+            .try_into()
+            .unwrap_or(i64::MAX)
     })
 }
 
@@ -233,6 +275,7 @@ static VTABLE: ffi::trtRustPluginVTable = ffi::trtRustPluginVTable {
     output_shape,
     state,
     enqueue,
+    workspace_size,
 };
 
 /// Register a Rust plugin under `name` and `version` in the default namespace,
