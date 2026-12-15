@@ -315,6 +315,20 @@ unsafe extern "C" {
         name: *const c_char,
         data: *mut c_void,
     ) -> bool;
+    /// An output allocator over `capacity` bytes at `buffer`; null on failure.
+    pub fn trtBoundedOutputCreate(buffer: *mut c_void, capacity: u64) -> *mut c_void;
+    /// Destroy an allocator that no context still uses.
+    pub fn trtBoundedOutputDestroy(output: *mut c_void);
+    /// Forget the reported shape.
+    pub fn trtBoundedOutputReset(output: *mut c_void);
+    /// Copy the reported shape into `dims`; `false` if none was reported.
+    pub fn trtBoundedOutputShape(output: *mut c_void, dims: *mut trtDims_t) -> bool;
+    /// `setOutputAllocator`; a null `output` unsets it.
+    pub fn trtExecutionContextSetOutputAllocator(
+        ctx: trtIExecutionContext_t,
+        name: *const c_char,
+        output: *mut c_void,
+    ) -> bool;
     /// TensorRT shim: Execution Context Get Tensor Address.
     pub fn trtExecutionContextGetTensorAddress(
         ctx: trtIExecutionContext_t,
@@ -570,6 +584,51 @@ mod shim_stubs {
     ) -> bool {
         false
     }
+    /// Shim no-op; always null.
+    ///
+    /// # Safety
+    ///
+    /// `buffer` is only stored.
+    #[inline]
+    pub unsafe fn trtBoundedOutputCreate(_buffer: *mut c_void, _capacity: u64) -> *mut c_void {
+        core::ptr::null_mut()
+    }
+    /// Shim no-op.
+    ///
+    /// # Safety
+    ///
+    /// `output` must be live and unused by any context.
+    #[inline]
+    pub unsafe fn trtBoundedOutputDestroy(_output: *mut c_void) {}
+    /// Shim no-op.
+    ///
+    /// # Safety
+    ///
+    /// `output` must be live.
+    #[inline]
+    pub unsafe fn trtBoundedOutputReset(_output: *mut c_void) {}
+    /// Shim no-op; never reports a shape.
+    ///
+    /// # Safety
+    ///
+    /// `output` must be live and `dims` writable.
+    #[inline]
+    pub unsafe fn trtBoundedOutputShape(_output: *mut c_void, _dims: *mut trtDims_t) -> bool {
+        false
+    }
+    /// Shim no-op; always fails.
+    ///
+    /// # Safety
+    ///
+    /// `ctx` and `name` must be valid, `output` live or null.
+    #[inline]
+    pub unsafe fn trtExecutionContextSetOutputAllocator(
+        _ctx: trtIExecutionContext_t,
+        _name: *const c_char,
+        _output: *mut c_void,
+    ) -> bool {
+        false
+    }
     /// TensorRT shim: Execution Context Get Tensor Address.
     ///
     /// # Safety
@@ -697,9 +756,45 @@ pub use shim_stubs::*;
 pub mod registry {
     use super::*;
 
+    /// One plugin tensor as the shim hands it to Rust.
+    #[repr(C)]
+    #[derive(Copy, Clone, Debug)]
+    pub struct trtPluginTensor_t {
+        pub data: *mut c_void,
+        pub dims: trtDims_t,
+    }
+
+    /// The Rust side of a plugin; see `baracuda_tensorrt::CustomPlugin`.
+    #[repr(C)]
+    #[derive(Debug)]
+    pub struct trtRustPluginVTable {
+        pub create: unsafe extern "C" fn(*const c_void, *const u8, i32) -> *const c_void,
+        pub retain: unsafe extern "C" fn(*const c_void),
+        pub release: unsafe extern "C" fn(*const c_void),
+        pub output_count: unsafe extern "C" fn(*const c_void) -> i32,
+        pub output_shape:
+            unsafe extern "C" fn(*const c_void, *const i32, i32, i32, *mut i32, *mut i64) -> i32,
+        pub state: unsafe extern "C" fn(*const c_void, *mut i32) -> *const u8,
+        pub enqueue: unsafe extern "C" fn(
+            *const c_void,
+            *const trtPluginTensor_t,
+            i32,
+            *const trtPluginTensor_t,
+            i32,
+            *mut c_void,
+        ) -> bool,
+    }
+
     unsafe extern "C" {
         /// 1 = `IPluginCreator` (V2 / V1 interface), 2 = `IPluginCreatorV3One`, 0 = unknown.
         pub fn trtPluginCreatorKind(creator: *mut c_void) -> i32;
+        pub fn trtRegisterRustPlugin(
+            registry: trtIPluginRegistry_t,
+            name: *const c_char,
+            version: *const c_char,
+            factory: *const c_void,
+            vtable: *const trtRustPluginVTable,
+        ) -> bool;
         pub fn trtPluginCreatorName(creator: *mut c_void) -> *const c_char;
         pub fn trtPluginCreatorVersion(creator: *mut c_void) -> *const c_char;
         pub fn trtPluginCreatorNamespace(creator: *mut c_void) -> *const c_char;
@@ -792,6 +887,18 @@ pub mod builder {
     use super::*;
 
     unsafe extern "C" {
+        // Plugins
+        pub fn trtNetworkAddPlugin(
+            network: trtINetworkDefinition_t,
+            creator: *mut c_void,
+            name: *const c_char,
+            inputs: *const trtITensor_t,
+            nb_inputs: i32,
+            state: *const u8,
+            state_len: i32,
+            plugin: *mut *mut c_void,
+        ) -> trtILayer_t;
+        pub fn trtPluginDestroy(plugin: *mut c_void);
         // IBuilder
         pub fn trtBuilderDestroy(builder: trtIBuilder_t);
         pub fn trtBuilderCreateNetwork(
@@ -946,6 +1053,41 @@ pub mod builder {
             bias: trtITensor_t,
             axes: u32,
             epsilon: f32,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddOneHot(
+            network: trtINetworkDefinition_t,
+            indices: trtITensor_t,
+            values: trtITensor_t,
+            depth: trtITensor_t,
+            axis: i32,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddReverseSequence(
+            network: trtINetworkDefinition_t,
+            input: trtITensor_t,
+            lengths: trtITensor_t,
+            batch_axis: i32,
+            sequence_axis: i32,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddGridSample(
+            network: trtINetworkDefinition_t,
+            input: trtITensor_t,
+            grid: trtITensor_t,
+            interpolation: i32,
+            align_corners: bool,
+            sample_mode: i32,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddNonZero(
+            network: trtINetworkDefinition_t,
+            input: trtITensor_t,
+        ) -> trtILayer_t;
+        pub fn trtNetworkAddNms(
+            network: trtINetworkDefinition_t,
+            boxes: trtITensor_t,
+            scores: trtITensor_t,
+            max_per_class: trtITensor_t,
+            iou_threshold: trtITensor_t,
+            score_threshold: trtITensor_t,
+            format: i32,
         ) -> trtILayer_t;
         pub fn trtNetworkAddResize(
             network: trtINetworkDefinition_t,

@@ -13,10 +13,14 @@
 use std::sync::Arc;
 
 use baracuda_driver::{Context, Device, DeviceBuffer, Stream, require_optional};
-use baracuda_tensorrt::{DataType, Dims, Logger, Runtime, Severity};
+use baracuda_tensorrt::{
+    CustomPlugin, DataType, DimSource, Dims, Logger, PluginTensor, Runtime, Severity,
+    register_plugin,
+};
 use baracuda_tensorrt_builder::{
-    Activation, Builder, BuilderConfig, BuilderFlag, ElementWiseOp, InterpolationMode, MatrixOp,
-    MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, ScatterMode, TopKOp, UnaryOp,
+    Activation, BoxFormat, Builder, BuilderConfig, BuilderFlag, ElementWiseOp, InterpolationMode,
+    MatrixOp, MemoryPool, Network, NetworkFlags, PoolingType, ReduceOp, SampleMode, ScatterMode,
+    TopKOp, UnaryOp,
 };
 
 fn logger() -> Option<Arc<Logger>> {
@@ -677,6 +681,254 @@ fn normalization_over_last_axis_matches_cpu() {
         })
         .collect();
     assert_close(&got, &want, 1e-4);
+}
+
+#[test]
+fn one_hot_places_on_and_off_values() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let values = [-1.0f32, 5.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tv = net.add_input("values", DataType::Float, &Dims::new(&[2]))?;
+            let indices = net.add_constant_i32(&Dims::new(&[2]), &[2, 0])?.output(0)?;
+            let out = net.add_one_hot(&indices, &tv, 3, 1)?.output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("values", &values)],
+        "out",
+        6,
+    );
+    assert_close(&got, &[-1.0, -1.0, 5.0, 5.0, -1.0, -1.0], 1e-6);
+}
+
+#[test]
+fn reverse_sequence_reverses_each_prefix() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 4]))?;
+            let lengths = net.add_constant_i32(&Dims::new(&[2]), &[3, 2])?.output(0)?;
+            let out = net.add_reverse_sequence(&tx, &lengths, 0, 1)?.output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        8,
+    );
+    assert_close(&got, &[3.0, 2.0, 1.0, 4.0, 6.0, 5.0, 7.0, 8.0], 1e-6);
+}
+
+#[test]
+fn grid_sample_reads_corners_and_fills_outside() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let x = [1.0f32, 2.0, 3.0, 4.0];
+    // (x, y): bottom-right corner, top-right corner, the center, outside.
+    let grid = [1.0f32, 1.0, 1.0, -1.0, 0.0, 0.0, 3.0, 3.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[1, 1, 2, 2]))?;
+            let tg = net.add_input("grid", DataType::Float, &Dims::new(&[1, 1, 4, 2]))?;
+            let out = net
+                .add_grid_sample(&tx, &tg, InterpolationMode::Linear, true, SampleMode::Fill)?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x), ("grid", &grid)],
+        "out",
+        4,
+    );
+    assert_close(&got, &[4.0, 2.0, 2.5, 0.0], 1e-4);
+}
+
+/// Build a network whose output `out` has a data-dependent size, run it with
+/// `capacity` `i32`s of room, and return the reported dims and the values.
+fn run_bounded(
+    logger: Arc<Logger>,
+    define: impl for<'n> Fn(&'n Network<'_>) -> baracuda_tensorrt::Result<()>,
+    inputs: &[(&str, &[f32])],
+    capacity: usize,
+) -> baracuda_tensorrt::Result<(Vec<i32>, Vec<i32>)> {
+    let builder = Builder::new(Arc::clone(&logger))?;
+    let network = builder.create_network(NetworkFlags::STRONGLY_TYPED)?;
+    define(&network)?;
+    let config = builder.create_config()?;
+    config.set_memory_pool_limit(MemoryPool::Workspace, 64 << 20);
+    let plan = builder.build_serialized(&network, &config)?;
+
+    baracuda_driver::init().expect("cuInit");
+    let device = Device::get(0).expect("device");
+    let ctx = Context::new(&device).expect("context");
+    let stream = Stream::new(&ctx).expect("stream");
+    let runtime = Runtime::with_logger(logger)?;
+    let engine = runtime.deserialize_engine(plan.as_slice()?)?;
+    let exec = engine.create_execution_context()?;
+
+    let mut bufs = Vec::new();
+    for (name, data) in inputs {
+        let buf = DeviceBuffer::from_slice(&ctx, data).expect("upload");
+        unsafe { exec.set_tensor_address(name, buf.as_raw().0 as usize as *mut _) }?;
+        bufs.push(buf);
+    }
+    let out = DeviceBuffer::from_slice(&ctx, &vec![-1i32; capacity]).expect("out");
+    let bytes = capacity * std::mem::size_of::<i32>();
+    unsafe { exec.set_bounded_output("out", out.as_raw().0 as usize as *mut _, bytes) }?;
+    assert!(exec.bounded_output_shape("out")?.is_none());
+    let run = unsafe { exec.enqueue_v3(&stream) };
+    stream.synchronize().expect("sync");
+    run?;
+    let dims = exec.bounded_output_shape("out")?.expect("a reported shape");
+    let mut values = vec![0i32; capacity];
+    out.copy_to_host(&mut values).expect("download");
+    values.truncate(dims.as_slice().iter().product::<i64>() as usize);
+    Ok((dims.as_slice().iter().map(|&d| d as i32).collect(), values))
+}
+
+fn non_zero_positions(
+    logger: Arc<Logger>,
+    capacity: usize,
+) -> baracuda_tensorrt::Result<(Vec<i32>, Vec<i32>)> {
+    let x = [0.0f32, 1.0, 0.0, 2.0, 0.0, 3.0];
+    run_bounded(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+            let out = net.add_non_zero(&tx)?.output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        capacity,
+    )
+}
+
+#[test]
+fn non_zero_reports_its_positions_and_shape() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let got = non_zero_positions(logger, 128);
+    let (dims, values) = got.expect("run");
+    assert_eq!(dims, [2, 3]);
+    assert_eq!(values, [0, 1, 1, 1, 0, 2]);
+}
+
+#[test]
+fn a_bounded_output_that_is_too_small_fails_the_enqueue() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let got = non_zero_positions(logger, 4);
+    assert!(got.is_err(), "{got:?}");
+}
+
+#[test]
+fn nms_drops_the_overlapping_box() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    #[rustfmt::skip]
+    let boxes = [
+        0.0f32, 0.0, 1.0, 1.0,
+        0.0, 0.0, 1.0, 0.9,
+        2.0, 2.0, 3.0, 3.0,
+    ];
+    let scores = [0.9f32, 0.8, 0.7];
+    let (dims, values) = run_bounded(
+        logger,
+        |net| {
+            let tb = net.add_input("boxes", DataType::Float, &Dims::new(&[1, 3, 4]))?;
+            let ts = net.add_input("scores", DataType::Float, &Dims::new(&[1, 3, 1]))?;
+            let out = net
+                .add_nms(&tb, &ts, 3, 0.5, 0.0, BoxFormat::CornerPairs)?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("boxes", &boxes), ("scores", &scores)],
+        128,
+    )
+    .expect("run");
+    assert_eq!(dims, [2, 3]);
+    assert_eq!(values, [0, 0, 0, 0, 0, 2]);
+}
+
+/// Output 0 copies the input; output 1 has the input's sizes swapped and is
+/// filled with the `f32` carried in the plugin's state.
+struct CopyAndFill(f32);
+
+impl CustomPlugin for CopyAndFill {
+    fn output_count(&self) -> usize {
+        2
+    }
+
+    fn output_shape(&self, output: usize, input_ranks: &[usize]) -> Option<Vec<DimSource>> {
+        let axis = |axis| DimSource::Input { input: 0, axis };
+        (input_ranks == [2]).then(|| match output {
+            0 => vec![axis(0), axis(1)],
+            _ => vec![axis(1), DimSource::Const(2)],
+        })
+    }
+
+    fn state(&self) -> Vec<u8> {
+        self.0.to_le_bytes().to_vec()
+    }
+
+    fn enqueue(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        stream: *mut std::ffi::c_void,
+    ) -> bool {
+        let driver = baracuda_cuda_sys::driver().expect("driver");
+        let copy = driver.cu_memcpy_dtod_async().expect("cuMemcpyDtoDAsync");
+        let fill = driver.cu_memset_d32_async().expect("cuMemsetD32Async");
+        let len = |t: &PluginTensor| t.dims.as_slice().iter().product::<i64>() as usize;
+        let ptr = |t: &PluginTensor| baracuda_cuda_sys::CUdeviceptr(t.data as usize as u64);
+        let stream = stream.cast();
+        // SAFETY: the pointers hold the stated number of `f32`s, on this stream's context.
+        unsafe {
+            copy(
+                ptr(&outputs[0]),
+                ptr(&inputs[0]),
+                len(&inputs[0]) * 4,
+                stream,
+            )
+            .is_success()
+                && fill(ptr(&outputs[1]), self.0.to_bits(), len(&outputs[1]), stream).is_success()
+        }
+    }
+}
+
+#[test]
+fn a_rust_plugin_runs_from_a_serialized_engine() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    let factory = |state: &[u8]| -> Option<Box<dyn CustomPlugin>> {
+        let value = f32::from_le_bytes(state.try_into().ok()?);
+        Some(Box::new(CopyAndFill(value)))
+    };
+    register_plugin("BaracudaCopyAndFill", "1", factory).expect("register");
+    assert!(register_plugin("BaracudaCopyAndFill", "1", factory).is_err());
+
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let run = |output: usize| {
+        build_and_run(
+            Arc::clone(&logger),
+            |net| {
+                let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+                let layer =
+                    net.add_plugin("BaracudaCopyAndFill", "1", &[&tx], &7.5f32.to_le_bytes())?;
+                let out = layer.output(output as i32)?;
+                out.set_name("out")?;
+                net.mark_output(&out)
+            },
+            &[("x", &x)],
+            "out",
+            6,
+        )
+    };
+    assert_close(&run(0), &x, 0.0);
+    assert_close(&run(1), &[7.5; 6], 0.0);
 }
 
 #[test]

@@ -134,6 +134,7 @@ Five kernels loaded the `n x n` mixing matrix (or wrote its partial sums) with `
 kernels and the `d_M` partials kernel. Each load now loops in steps of `BLOCK_SIZE`; the changed lines are marked
 `baracuda:`. Verified against an f64 reference and central differences at `n` = 1, 2, 3, 8, 16, 17 and 31
 (`tests/hyper_connection_smoke.rs`). Re-apply after re-vendoring.
+Reported upstream: <https://github.com/AndreSlavescu/mHC.cu/issues/12>.
 
 ## Known defect in the vendored Sinkhorn-Knopp backward (found 2026-10-31)
 

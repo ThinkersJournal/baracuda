@@ -1,6 +1,6 @@
 [package]
 name = "baracuda-tensorrt-builder"
-version = "0.1.0-alpha.278"
+version = "0.1.0-alpha.279"
 description = "Safe Rust API for the NVIDIA TensorRT builder: network definition, builder config, serialized engines."
 edition.workspace = true
 license.workspace = true
@@ -32,6 +32,8 @@ baracuda-tensorrt-sys.workspace = true
 # `require_optional!` on-device-skip primitive (declare-and-report) and a device
 # to run the engines the tests build.
 baracuda-driver = { workspace = true, features = ["test-support"] }
+# A test plugin issues its own copies on the stream.
+baracuda-cuda-sys.workspace = true
 
 [lints]
 workspace = true

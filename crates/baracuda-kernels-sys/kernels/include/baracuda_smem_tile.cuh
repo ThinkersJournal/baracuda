@@ -78,6 +78,7 @@
 #define BARACUDA_SMEM_TILE_CUH
 
 #include <cstddef>
+#include <cstdint>
 #include <type_traits>
 #include <cuda_runtime.h>
 
@@ -156,7 +157,8 @@ __device__ __forceinline__ void tile_load_row_major(
     const int tid = tile_linear_tid();
 
     if constexpr (tile_can_vec4<Tile, SrcT>()) {
-        if ((src_stride_row & 3) == 0) {
+        // float4 accesses need a 16-byte aligned base as well as stride.
+        if ((src_stride_row & 3) == 0 && (reinterpret_cast<std::uintptr_t>(src) & 15) == 0) {
             constexpr int VCOLS = COLS / 4;            // float4 groups per row
             constexpr int VTOTAL = ROWS * VCOLS;
             for (int v = tid; v < VTOTAL; v += BLOCK_THREADS) {
@@ -203,7 +205,7 @@ __device__ __forceinline__ void tile_store_row_major(
     const int tid = tile_linear_tid();
 
     if constexpr (tile_can_vec4<Tile, DstT>()) {
-        if ((dst_stride_row & 3) == 0) {
+        if ((dst_stride_row & 3) == 0 && (reinterpret_cast<std::uintptr_t>(dst) & 15) == 0) {
             constexpr int VCOLS = COLS / 4;
             constexpr int VTOTAL = ROWS * VCOLS;
             for (int v = tid; v < VTOTAL; v += BLOCK_THREADS) {
