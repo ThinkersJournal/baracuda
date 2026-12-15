@@ -201,7 +201,7 @@ fn tcgen05_mma_lowers_to_the_f16_kind_with_both_descriptors() {
         let src = &g.source;
         for want in [
             "tcgen05.mma.cta_group::1.kind::f16 [%0], %1, %2, %3, p;".to_string(),
-            "#error \"tcgen05 needs sm_100a or newer\"".to_string(),
+            "#error \"tcgen05 needs sm_100a\"".to_string(),
             format!("unsigned int _id = {}u;", idesc(n, bf16, na, nb)),
             format!("| {}ull;", desc_hi()),
         ] {
