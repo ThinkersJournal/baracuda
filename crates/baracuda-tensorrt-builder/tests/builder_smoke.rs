@@ -42,6 +42,7 @@ fn build_and_run(
     define(&network).expect("define network");
     let config = builder.create_config().expect("config");
     config.set_memory_pool_limit(MemoryPool::Workspace, 64 << 20);
+    config.set_aliased_plugin_io(true);
     let plan = builder.build_serialized(&network, &config).expect("build");
 
     baracuda_driver::init().expect("cuInit");
@@ -1162,6 +1163,76 @@ fn a_rust_plugin_sizes_its_output_from_a_shape_input() {
         6,
     );
     assert_close(&got, &x, 0.0);
+}
+
+/// Overwrites its input in place with `7.5`: the output is the same memory as the input.
+struct FillInPlace;
+
+impl CustomPlugin for FillInPlace {
+    fn output_count(&self) -> usize {
+        1
+    }
+
+    fn output_shape(&self, _output: usize, input_ranks: &[usize]) -> Option<Vec<DimSource>> {
+        (input_ranks == [2]).then(|| {
+            vec![
+                DimSource::Input { input: 0, axis: 0 },
+                DimSource::Input { input: 0, axis: 1 },
+            ]
+        })
+    }
+
+    fn aliased_input(&self, output: usize) -> Option<usize> {
+        (output == 0).then_some(0)
+    }
+
+    fn enqueue(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        stream: *mut std::ffi::c_void,
+    ) -> bool {
+        if inputs[0].data != outputs[0].data {
+            return false;
+        }
+        let driver = baracuda_cuda_sys::driver().expect("driver");
+        let fill = driver.cu_memset_d32_async().expect("cuMemsetD32Async");
+        let len = outputs[0].dims.as_slice().iter().product::<i64>() as usize;
+        let ptr = baracuda_cuda_sys::CUdeviceptr(outputs[0].data as usize as u64);
+        // SAFETY: the output holds `len` `f32`s, on this stream's context.
+        unsafe { fill(ptr, 7.5f32.to_bits(), len, stream.cast()).is_success() }
+    }
+}
+
+#[test]
+fn a_rust_plugin_can_write_its_input_in_place() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    register_plugin("BaracudaFillInPlace", "1", |_| Some(Box::new(FillInPlace))).expect("register");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+            // The plugin sits between two layers, so its input and output are
+            // network-internal tensors TensorRT can place in one buffer.
+            let doubled = net
+                .add_element_wise(&tx, &tx, ElementWiseOp::Sum)?
+                .output(0)?;
+            let filled = net
+                .add_plugin("BaracudaFillInPlace", "1", &[&doubled], &[])?
+                .output(0)?;
+            let out = net
+                .add_element_wise(&filled, &tx, ElementWiseOp::Sum)?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        6,
+    );
+    let want: Vec<f32> = x.iter().map(|v| 7.5 + v).collect();
+    assert_close(&got, &want, 0.0);
 }
 
 #[test]

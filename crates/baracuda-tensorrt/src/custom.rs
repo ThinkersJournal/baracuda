@@ -105,6 +105,15 @@ pub trait CustomPlugin: Send + Sync + 'static {
         types.iter().all(|&t| t == DataType::Float)
     }
 
+    /// The input whose memory output `output` shares (read-modify-write), or `None`.
+    /// TensorRT asks only when the builder config turned on aliased plugin I/O
+    /// (`BuilderConfig::set_aliased_plugin_io`); it may copy the input first, so the
+    /// plugin sees the same pointer for both but must not rely on the input being
+    /// the network's own tensor. An input is aliased to at most one output.
+    fn aliased_input(&self, _output: usize) -> Option<usize> {
+        None
+    }
+
     /// Bytes of scratch device memory one run needs. Asked at build time with the
     /// largest shape each tensor can take (`data` is null then); the default is none.
     /// A panic counts as none.
@@ -350,6 +359,17 @@ unsafe extern "C" fn output_type(
     })
 }
 
+unsafe extern "C" fn aliased_input(handle: *const c_void, output: i32) -> i32 {
+    guard(-1, || {
+        // SAFETY: a live handle.
+        unsafe { instance(handle) }
+            .plugin
+            .aliased_input(output.max(0) as usize)
+            .and_then(|input| i32::try_from(input).ok())
+            .unwrap_or(-1)
+    })
+}
+
 unsafe extern "C" fn supports_types(handle: *const c_void, types: *const i32, n: i32) -> bool {
     guard(false, || {
         // SAFETY: TensorRT gives `n` types.
@@ -398,6 +418,7 @@ static VTABLE: ffi::trtRustPluginVTable = ffi::trtRustPluginVTable {
     workspace_size,
     output_type,
     supports_types,
+    aliased_input,
 };
 
 /// Register a Rust plugin under `name` and `version` in the default namespace,
