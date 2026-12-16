@@ -31,11 +31,6 @@ nvrtc = ["dep:baracuda-nvrtc"]
 # self-hosted device runner builds and RUNS them (`cargo gpu-test -p baracuda-cuda-emit --features nvrtc,device-tests ...`).
 # See docs/DEVICE-TESTS.md.
 device-tests = []
-# Tests that lift or emit Slang through `fishstringer-slang-*`. Off while fishstringer (Vulkane's) is not on the Unpopped line
-# this crate builds against: its 0.30.0 needs unpopped ^0.128.1, so keeping it as a dev-dependency would put two Unpopped copies in
-# the graph. To turn them back on: add `fishstringer-slang-emit` / `-parse` (the version on this Unpopped line) to
-# [dev-dependencies] and run with `--features slang-tests`.
-slang-tests = []
 # Spells one `cuda-ptx` inline-asm body of an Unpopped `ExternDecl` as a CUDA statement (`extern_asm_cuda`; ROADMAP U11).
 # Default off; adds a module only and changes no existing emitted output.
 extern_asm_cuda = []
@@ -59,6 +54,8 @@ baracuda-nvrtc = { workspace = true, optional = true }
 # Test-only: no lib code depends on them. Kept as registry deps (not path) so
 # `cargo package` ships a tree that resolves for downloaders.
 unpopped-cpu-c = "~0.139.0"
+fishstringer-slang-emit = "~0.31.0"
+fishstringer-slang-parse = "~0.31.0"
 # Runs the emitted Fma / Cast / Bitcast kernels on the device (`tests/typed_exprs.rs`).
 baracuda-driver = { workspace = true, features = ["test-support"] }
 # The CUDA `Frontend` for `tests/convert.rs` (unpopped 0.30 removed it from `unpopped::convert`).

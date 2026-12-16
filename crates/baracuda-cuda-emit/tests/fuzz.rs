@@ -42,7 +42,6 @@ use unpopped::{
 // `Cuda` moved to the sibling `baracuda-cuda-emit`; reached via the dev-dep cycle.
 use baracuda_cuda_emit::Cuda;
 // The sibling backends, published from the Unpopped extraction (test-only dev-deps).
-#[cfg(feature = "slang-tests")]
 use fishstringer_slang_emit::Slang;
 use unpopped_cpu_c::CpuC;
 use unpopped_vocab::{ArchSku, ElementKind, OpCategory, OperandDesc, StructureKey, structure_key};
@@ -466,14 +465,11 @@ fn tri_backend_scalar_emit_never_panics() {
         // merely non-empty source — every emitter writes a header comment first, so
         // `!is_empty()` would pass even for a dropped-store regression. CUDA/CpuC
         // store to `out[i]`, Slang to `output[i]`.
-        #[allow(unused_mut)]
-        let mut backends = vec![
+        for (name, src, store) in [
             ("cuda", generate(&op, &key, &Cuda).source, "out["),
             ("cpu_c", generate(&op, &key, &CpuC).source, "out["),
-        ];
-        #[cfg(feature = "slang-tests")]
-        backends.push(("slang", generate(&op, &key, &Slang).source, "output["));
-        for (name, src, store) in backends {
+            ("slang", generate(&op, &key, &Slang).source, "output["),
+        ] {
             assert!(
                 src.contains(store),
                 "{name} emitted no output store (`{store}`) for body: {:?}\n{src}",

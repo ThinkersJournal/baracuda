@@ -41,17 +41,12 @@ unpopped-convert = { workspace = true }
 tree-sitter = "0.27"
 tree-sitter-cuda = "0.21"
 
-[features]
-# Tests that lift or emit Slang through `fishstringer-slang-*`. Off while fishstringer (Vulkane's) is not on the Unpopped line
-# this crate builds against: its 0.30.0 needs unpopped ^0.128.1, so keeping it as a dev-dependency would put two Unpopped copies in
-# the graph. To turn them back on: add `fishstringer-slang-emit` / `-parse` (the version on this Unpopped line) to
-# [dev-dependencies] and run with `--features slang-tests`.
-slang-tests = []
-
 [dev-dependencies]
 # `ElementKind` for the golden-vector tests' dtype lists. Test-only: no lib
 # code depends on it.
 unpopped-vocab = { workspace = true }
+# The `SLANG` Frontend (left unpopped core in 0.36; Vulkane owns Slang) for the cross-language lift test.
+fishstringer-slang-parse = "~0.31.0"
 # The `SLANG` Frontend (left unpopped core in 0.36; Vulkane owns Slang) for the cross-language lift test.
 
 [lints]
