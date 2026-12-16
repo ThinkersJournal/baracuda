@@ -218,7 +218,10 @@ fn scatter() -> KernelFn {
             src: alloc(0),
         },
         Stmt::BulkCommit,
-        Stmt::BulkWait { pending: 0 },
+        Stmt::BulkWait {
+            pending: 0,
+            read: false,
+        },
     ]);
     k
 }
@@ -391,7 +394,10 @@ fn store(dims: usize, elem: ElementKind, reduce: Option<AtomicOp>) -> KernelFn {
                     l2: None,
                 },
                 Stmt::BulkCommit,
-                Stmt::BulkWait { pending: 0 },
+                Stmt::BulkWait {
+                    pending: 0,
+                    read: false,
+                },
             ]),
             els: Block(vec![]),
         }]),

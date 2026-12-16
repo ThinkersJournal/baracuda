@@ -46,7 +46,7 @@
 //! # What stage 2 lowers
 //!
 //! `Let`, `Load`, `Assign`, `Store`, `If`, `For`, `While`, `Break`, `Continue`, `Return` and a `Block`-scope
-//! `Barrier`; a launch shape (`blockIdx`/`threadIdx`/`blockDim`/`gridDim` for `Exec`, `__launch_bounds__`),
+//! `Barrier`; a launch shape (`blockIdx`/`threadIdx`/`blockDim`/`gridDim` for `Exec`, `__launch_bounds__`, and `__cluster_dims__` for a cluster launch),
 //! static `Shared` allocations (`__shared__`), and the expressions `Const`, `ConstInt`, `Local`, `Exec`,
 //! `Add`/`Sub`/`Mul` (wrapping on integers), float `Div`, the float `Neg`/`Abs`/`Sqrt`/`Floor`/`Ceil`/`Trunc`/`Round`, the six comparisons and `Cast`. Types: `F32`, `F64`,
 //! `I32`, `U32` and `I64` for locals and every value; buffers may have any element type of the CUDA type table
@@ -126,8 +126,8 @@
 //! by name. A launched function with a `max_depth` is declined by name.
 //!
 //! Everything else is declined by name: any other statement (named by its variant, so a new `Stmt` variant is
-//! named too), any other expression node, a `Subgroup`, `Cluster` or `Device` barrier, a cluster or multi-device
-//! launch, a dynamic allocation other than one `Shared` array per kernel (never in a launched function), a result local, a packed local, `ClusterPeer`,
+//! named too), any other expression node, a `Subgroup`, `Cluster` or `Device` barrier, a multi-device
+//! launch, a cluster launch with a fallback shape, a dynamic allocation other than one `Shared` array per kernel (never in a launched function), a result local, a packed local, `ClusterPeer`,
 //! `Peer` and `Multicast` places.
 
 use unpopped::backend::{GeneratedKernel, LowerError, Spelling};
@@ -415,6 +415,8 @@ struct Cx<'a> {
     async_used: bool,
     /// The kernel uses a `tcgen05` statement (needs sm_100a; ROADMAP S12a).
     tcgen05_used: bool,
+    /// The kernel maps a pointer into another block's `Shared` memory with `mapa` (needs sm_90).
+    mapa_used: bool,
     /// The kernel uses a `wgmma` statement (needs sm_90a; ROADMAP S3).
     wgmma_used: bool,
     /// The `D` fragments of the kernel's `Wgmma` statements: (allocation, elements).
@@ -1215,7 +1217,12 @@ impl Cx<'_> {
         let d = &self.k.locals[local as usize];
         match (d.pointer, d.array) {
             (
-                Some(s @ (MemorySpace::Global | MemorySpace::Shared | MemorySpace::Private)),
+                Some(
+                    s @ (MemorySpace::Global
+                    | MemorySpace::Shared
+                    | MemorySpace::Private
+                    | MemorySpace::ClusterShared),
+                ),
                 None,
             ) => Ok(s),
             (Some(other), None) => Err(refuse(format!(
@@ -1299,6 +1306,38 @@ impl Cx<'_> {
                 Ok(format!("((({c}) != 0) ? l{then} : l{els})"))
             }
             PtrExpr::Element { array, index } => self.ptr_array_at(*array, index),
+            // The same element in the `Shared` memory of the block of this cluster with rank `rank` (NVIDIA only, sm_90): `mapa.u64` on
+            // the generic address, as the CUDA headers' own cluster mapping does. Only a pointer into `Shared` memory, stated as such,
+            // and only into a local declared in the `ClusterShared` space; a pointer that may name any space is never mapped. The rank
+            // is the program's own operand, checked against the cluster size (a trap, as the interpreter's out-of-range rank is).
+            PtrExpr::Peer { from, rank } => {
+                if self.pointer_decl(*from)? != MemorySpace::Shared
+                    || self.pointer_decl(dst)? != MemorySpace::ClusterShared
+                {
+                    return Err(refuse(format!(
+                        "kernel `{}`: a cluster peer pointer is lowered from a `Shared` pointer into a `ClusterShared` local only (local {from} to local {dst})",
+                        self.k.name
+                    )));
+                }
+                let ty = pointer_ctype(self.k, dst, &self.ptr_const)?;
+                let r = self.ex(rank)?;
+                let (rk, size, addr) = (self.tmp("rk"), self.tmp("cn"), self.tmp("pa"));
+                self.line(&format!("long long {rk} = (long long)({r});"));
+                self.line(&format!("unsigned int {size};"));
+                self.line(&format!(
+                    "asm volatile(\"mov.u32 %0, %%cluster_nctarank;\" : \"=r\"({size}));"
+                ));
+                self.line(&format!(
+                    "if ({rk} < 0 || {rk} >= (long long){size}) __trap();"
+                ));
+                self.line(&format!("unsigned long long {addr};"));
+                self.line(&format!(
+                    "asm volatile(\"mapa.u64 %0, %1, %2;\" : \"=l\"({addr}) : \"l\"((unsigned long long)l{from}), \"r\"((unsigned int){rk}));"
+                ));
+                self.mapa_used = true;
+                self.flagged = true;
+                Ok(format!("(({ty})({addr}))"))
+            }
             PtrExpr::FromInt { value } => {
                 // The integer is the real address a `PtrToInt` produced in this launch: converted back, never looked up or reconstructed.
                 let ty = pointer_ctype(self.k, dst, &self.ptr_const)?;
@@ -1558,6 +1597,9 @@ impl Cx<'_> {
             Stmt::PrefetchTensor {
                 map, coords, l2, ..
             } => self.prefetch_tensor(map, coords, l2.is_some())?,
+            // The 1-D prefetch into L2 (NVIDIA only): a run of a global buffer from a place, no destination, no tensor map,
+            // no coordinate, completing on nothing.
+            Stmt::PrefetchBulk { src, elems } => self.prefetch_bulk(src, *elems)?,
             // ROADMAP S4: four rows of a 2-D tensor picked by the program, loaded and stored (NVIDIA only, board 625 A).
             Stmt::GatherTensor {
                 dst,
@@ -1599,12 +1641,32 @@ impl Cx<'_> {
                 self.flagged = true;
                 self.line("asm volatile(\"cp.async.bulk.commit_group;\" ::: \"memory\");");
             }
-            Stmt::BulkWait { pending } => {
+            Stmt::BulkWait { pending, read } => {
                 self.bulk_used = true;
                 self.flagged = true;
+                // `.read` ends the wait once the older groups have finished reading their `Shared` sources (NVIDIA only).
+                let qualifier = if *read { ".read" } else { "" };
                 self.line(&format!(
-                    "asm volatile(\"cp.async.bulk.wait_group %0;\" :: \"n\"({pending}) : \"memory\");"
+                    "asm volatile(\"cp.async.bulk.wait_group{qualifier} %0;\" :: \"n\"({pending}) : \"memory\");"
                 ));
+            }
+            // Union row CUDA 21: this thread's arrival counts for the phase and every later phase expects one fewer
+            // (`mbarrier.arrive_drop`, plain sm_80 spelling, CTA scope). It counts threads only. A barrier that also counts the
+            // completion of a copy, a transaction count or a commit is declined by name: the drop's effect on the arrival count a
+            // copy's completion shares is not one this lowering states.
+            Stmt::MbarArriveDrop { bar } => {
+                let addr = self.mbar_addr(bar, "MbarArriveDrop")?;
+                self.refuse_drop_on_counting_barrier(bar)?;
+                self.mbar_used = true;
+                self.line("{");
+                self.depth += 1;
+                self.line("unsigned long long _st;");
+                self.line(&format!(
+                    "asm volatile(\"mbarrier.arrive_drop.shared::cta.b64 %0, [%1];\" : \"=l\"(_st) : \"r\"({addr}) : \"memory\");"
+                ));
+                self.line("(void)_st;");
+                self.depth -= 1;
+                self.line("}");
             }
             Stmt::MbarWait { bar, parity } => {
                 let addr = self.mbar_addr(bar, "MbarWait")?;
@@ -2364,6 +2426,41 @@ impl Cx<'_> {
         Ok(())
     }
 
+    /// `cp.async.bulk.prefetch.L2.global [addr], size` (PTX ISA 9.5; sm_90 or newer): `elems` consecutive elements of a global buffer
+    /// from `src` brought into L2. It names the source and a byte count and nothing else (no destination, no tensor map, no
+    /// coordinate), changes no value and completes on nothing. The byte count is a non-zero multiple of 16, refused by name otherwise.
+    fn prefetch_bulk(&mut self, src: &Place, elems: u32) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        let Place::Logical { buffer, .. } = src else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchBulk` needs a place of a global buffer for its source"
+            )));
+        };
+        let ParamKind::Buffer { elem, .. } = &self.k.params[*buffer as usize].kind else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchBulk` source is not a buffer parameter"
+            )));
+        };
+        let esize = size_align(*elem).unwrap_or(0);
+        let bytes = u64::from(esize) * u64::from(elems);
+        if bytes == 0 || bytes % 16 != 0 || bytes > u64::from(u32::MAX) {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchBulk` of {elems} x {elem:?} is {bytes} bytes (a non-zero multiple of 16)"
+            )));
+        }
+        self.line("{");
+        self.depth += 1;
+        let lv = self.place(src)?;
+        self.line(&format!(
+            "asm volatile(\"cp.async.bulk.prefetch.L2.global [%0], %1;\" :: \"l\"(&{lv}), \"r\"((unsigned int){bytes}u) : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
     /// `cp.async.bulk.tensor.2d ... .tile::gather4` (PTX ISA 9.5 5.5.3.4): four rows of a 2-D tensor into `Shared`, completing
     /// on an `mbarrier`. The `shared::cta` destination needs sm_100 or newer.
     fn gather_tensor(
@@ -2693,6 +2790,46 @@ impl Cx<'_> {
         Ok(())
     }
 
+    /// Decline `MbarArriveDrop` on `bar` by name when that barrier also counts a copy's completion: any statement that adds a
+    /// transaction count, completes one, commits a tensor-core operation to it or is a copy that signals on it, naming the same
+    /// allocation, or one whose barrier is not a plain allocation place (it could be the same object).
+    fn refuse_drop_on_counting_barrier(&self, bar: &Place) -> Result<(), LowerError> {
+        let Place::Alloc { alloc: dropped, .. } = bar else {
+            return Ok(());
+        };
+        let mut shared = false;
+        walk_stmts(&self.k.body, &mut |s| {
+            let counted = match s {
+                Stmt::MbarArrive { bar, tx: Some(_) }
+                | Stmt::MbarCompleteTx { bar, .. }
+                | Stmt::MbarExpectTx { bar, .. }
+                | Stmt::Tcgen05Commit { bar, .. }
+                | Stmt::Tcgen05CommitMulticast { bar, .. }
+                | Stmt::CopyBulk { bar, .. }
+                | Stmt::CopyBulkMulticast { bar, .. }
+                | Stmt::CopyUnpack { bar, .. }
+                | Stmt::CopyTensor { bar, .. }
+                | Stmt::GatherTensor { bar, .. }
+                | Stmt::CopyBulkCluster { bar, .. }
+                | Stmt::StoreAsyncCluster { bar, .. }
+                | Stmt::AsyncCopyArrive { bar, .. } => Some(bar),
+                _ => None,
+            };
+            match counted {
+                Some(Place::Alloc { alloc, .. }) if alloc == dropped => shared = true,
+                Some(Place::Alloc { .. }) | None => {}
+                Some(_) => shared = true,
+            }
+        });
+        if shared {
+            return Err(refuse(format!(
+                "kernel `{}`: `MbarArriveDrop` on a barrier that also counts a copy's completion (a transaction count, a copy or a commit signals on it): not lowered by the CUDA backend",
+                self.k.name
+            )));
+        }
+        Ok(())
+    }
+
     /// The shared-memory address of the `mbarrier` object at `bar`: a place of a `Shared` allocation of 64-bit elements.
     fn mbar_addr(&mut self, bar: &Place, what: &str) -> Result<String, LowerError> {
         let name = self.k.name.clone();
@@ -2827,7 +2964,12 @@ fn pointer_ctype(k: &KernelFn, i: u32, constness: &[bool]) -> Result<String, Low
     }
     if !matches!(
         d.pointer,
-        Some(MemorySpace::Global | MemorySpace::Shared | MemorySpace::Private)
+        Some(
+            MemorySpace::Global
+                | MemorySpace::Shared
+                | MemorySpace::Private
+                | MemorySpace::ClusterShared
+        )
     ) {
         return Err(refuse(format!(
             "kernel `{}`: pointer local {i} in space {:?} is not lowered by the CUDA backend yet (a written Global, Shared or Private space only)",
@@ -3110,12 +3252,33 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         }
     }
     let mut bounds = None;
+    let mut cluster = None;
     if let Some(l) = &k.launch {
-        if l.cluster.is_some() || l.devices != 1 {
+        if l.devices != 1 {
             return Err(refuse(format!(
-                "kernel `{}`: a cluster or multi-device launch is not lowered yet (stage 2 lowers a block and a grid)",
+                "kernel `{}`: a multi-device launch is not lowered yet (stage 2 lowers a block and a grid)",
                 k.name
             )));
+        }
+        // A thread block cluster is stated at compile time (`__cluster_dims__`, sm_90 or newer): a grid of whole clusters, at most the
+        // portable 8 blocks. A fallback cluster shape and a dependent launch are not lowered.
+        if let Some(c) = l.cluster {
+            let blocks: u64 = c.iter().map(|d| u64::from(*d)).product();
+            if l.fallback_cluster.is_some() || l.dependent_launch {
+                return Err(refuse(format!(
+                    "kernel `{}`: a cluster launch with a fallback cluster shape or a dependent launch is not lowered",
+                    k.name
+                )));
+            }
+            if !(1..=8).contains(&blocks)
+                || c.iter().zip(l.grid).any(|(d, g)| *d == 0 || g % d != 0)
+            {
+                return Err(refuse(format!(
+                    "kernel `{}`: a cluster of {c:?} blocks on a grid of {:?} is not lowered (1 to 8 blocks, the grid whole clusters)",
+                    k.name, l.grid
+                )));
+            }
+            cluster = Some(c);
         }
         // ROADMAP S12a-4: a subgroup launch is lowered when the requested range contains 32, the size of an NVIDIA warp, and the block is
         // whole warps (the subgroup is the warp: the collectives and `Tcgen05Ld` already assume it).
@@ -3252,6 +3415,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         fresh: 0,
         async_used: false,
         tcgen05_used: false,
+        mapa_used: false,
         wgmma_used: false,
         wgmma_d: Vec::new(),
         mbar_used: false,
@@ -3311,6 +3475,12 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         if d.pointer.is_some() {
             let t = pointer_ctype(k, i as u32, &cx.ptr_const)?;
             match d.array {
+                // A block's shared array of native pointers (`KernelFn::shared_pointer_arrays`): one per block, in `Shared` memory, in
+                // the space its pointers state (the checker refuses `Generic` and `Private`). An element read before any store is a trap in
+                // the model, so nothing is cleared here; two threads' unordered accesses are a data race, as for any `Shared` element.
+                Some(n) if k.shared_pointer_arrays.contains(&(i as u32)) => {
+                    cx.line(&format!("__shared__ {t} l{i}[{n}];"))
+                }
                 // The kernel's own per-thread array of native pointers, all unset until a `StorePtr` writes an element.
                 Some(n) => cx.line(&format!("{t} l{i}[{n}] = {{}};")),
                 None => cx.line(&format!("{t} l{i} = nullptr;")),
@@ -3370,6 +3540,12 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     if cx.tcgen05_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tcgen05 needs sm_100a\"\n#endif\n");
     }
+    if cluster.is_some() {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \"a thread block cluster launch needs sm_90\"\n#endif\n");
+    }
+    if cx.mapa_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \"mapa (a pointer into another block's shared memory) needs sm_90\"\n#endif\n");
+    }
     if cx.wgmma_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ != 900\n#error \"wgmma needs sm_90a\"\n#endif\n");
     }
@@ -3402,10 +3578,13 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         notes.push_str("// Lowers LaunchGrid for CUDA on NVIDIA only (board 539).\n");
     }
     let bounds_attr = bounds.map_or(String::new(), |t| format!("__launch_bounds__({t}) "));
+    let cluster_attr = cluster.map_or(String::new(), |[x, y, z]| {
+        format!("__cluster_dims__({x}, {y}, {z}) ")
+    });
     let mut params = ptrs;
     params.push(format!("{sname} a"));
     let signature = format!(
-        "extern \"C\" __global__ void {bounds_attr}{name}({})",
+        "extern \"C\" __global__ void {cluster_attr}{bounds_attr}{name}({})",
         params.join(", ")
     );
 
@@ -3429,6 +3608,13 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.wgmma_used {
         iface = iface.with_requires("wgmma (sm_90a only)");
+    }
+    if cluster.is_some() {
+        iface = iface.with_requires("a thread block cluster launch (sm_90 or newer)");
+    }
+    if cx.mapa_used {
+        iface = iface
+            .with_requires("mapa, a pointer into another block's shared memory (sm_90 or newer)");
     }
     if cx.mbar_used {
         iface = iface.with_requires("mbarrier (sm_80 or newer)");

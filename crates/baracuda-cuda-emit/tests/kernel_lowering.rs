@@ -559,9 +559,32 @@ fn subgroup_collectives_lower_to_warp_intrinsics_and_the_rest_declines_by_name()
 
 #[test]
 fn a_cluster_launch_a_dynamic_allocation_and_an_ill_formed_kernel_are_declined() {
+    // A cluster launch is stated at compile time (sm_90 or newer); a shape that is not whole clusters, a fallback shape and a
+    // launch over several devices are still declined by name.
     let cluster =
         empty().with_launch(LaunchShape::new([4, 1, 1], [2, 1, 1]).with_cluster([2, 1, 1]));
-    assert!(detail(Cuda.lower_kernel(&cluster)).contains("cluster"));
+    let g = Cuda
+        .lower_kernel(&cluster)
+        .expect("a cluster launch lowers");
+    assert!(
+        g.source.contains("__cluster_dims__(2, 1, 1)"),
+        "{}",
+        g.source
+    );
+    assert!(g.source.contains("needs sm_90"), "{}", g.source);
+    let ragged =
+        empty().with_launch(LaunchShape::new([4, 1, 1], [3, 1, 1]).with_cluster([2, 1, 1]));
+    let why = detail(Cuda.lower_kernel(&ragged));
+    assert!(
+        why.contains("cluster") || why.contains("ill-formed"),
+        "{why}"
+    );
+    let fallback = empty().with_launch(
+        LaunchShape::new([4, 1, 1], [2, 1, 1])
+            .with_cluster([2, 1, 1])
+            .with_fallback_cluster([1, 1, 1]),
+    );
+    assert!(detail(Cuda.lower_kernel(&fallback)).contains("fallback"));
 
     // A scalar parameter bound to a local that was never declared is refused by the checker.
     let bad = KernelFn::new(
