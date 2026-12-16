@@ -397,7 +397,7 @@ struct Cx<'a> {
     fresh: u32,
     /// The kernel uses `cp.async` (needs sm_80 or newer).
     async_used: bool,
-    /// The kernel uses a `tcgen05` statement (needs sm_100a or newer; ROADMAP S12a).
+    /// The kernel uses a `tcgen05` statement (needs sm_100a; ROADMAP S12a).
     tcgen05_used: bool,
     /// The kernel uses a `wgmma` statement (needs sm_90a; ROADMAP S3).
     wgmma_used: bool,
@@ -411,7 +411,7 @@ struct Cx<'a> {
     bulk_used: bool,
     /// The kernel uses `GatherTensor` (needs sm_100 or newer; ROADMAP S4).
     gather_used: bool,
-    /// The kernel uses `ScatterTensor` (needs sm_100a or newer; ROADMAP S4).
+    /// The kernel uses `ScatterTensor` (needs sm_100a; ROADMAP S4).
     scatter_used: bool,
     /// The kernel replaces a tensor map's swizzle atomicity (needs sm_100 or newer; ROADMAP S4).
     atomicity_used: bool,
@@ -2987,7 +2987,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"cp.async needs sm_80 or newer\"\n#endif\n");
     }
     if cx.tcgen05_used {
-        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tcgen05 needs sm_100a or newer\"\n#endif\n");
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tcgen05 needs sm_100a\"\n#endif\n");
     }
     if cx.wgmma_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ != 900\n#error \"wgmma needs sm_90a\"\n#endif\n");
@@ -3002,7 +3002,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tile::gather4 needs sm_100 or newer\"\n#endif\n");
     }
     if cx.scatter_used {
-        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tile::scatter4 needs sm_100a or newer\"\n#endif\n");
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tile::scatter4 needs sm_100a\"\n#endif\n");
     }
     if cx.atomicity_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tensormap.replace swizzle_atomicity needs sm_100 or newer\"\n#endif\n");
@@ -3044,7 +3044,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         iface = iface.with_requires("cp.async (sm_80 or newer)");
     }
     if cx.tcgen05_used {
-        iface = iface.with_requires("tcgen05 (sm_100a or newer)");
+        iface = iface.with_requires("tcgen05 (sm_100a)");
     }
     if cx.wgmma_used {
         iface = iface.with_requires("wgmma (sm_90a only)");
@@ -3060,7 +3060,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         iface = iface.with_requires("tile::gather4 (sm_100 or newer)");
     }
     if cx.scatter_used {
-        iface = iface.with_requires("tile::scatter4 (sm_100a or newer)");
+        iface = iface.with_requires("tile::scatter4 (sm_100a)");
     }
     if cx.atomicity_used {
         iface = iface.with_requires("tensormap.replace swizzle_atomicity (sm_100 or newer)");
