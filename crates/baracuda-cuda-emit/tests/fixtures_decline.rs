@@ -44,7 +44,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("StoreLanes", PACKED),
     ("MaskedLoad", STATEMENT),
     ("MaskedStore", STATEMENT),
-    ("SetPtr", STATEMENT),
     ("StorePtr", STATEMENT),
     ("PtrToInt", LOCAL),
     ("PtrCompare", LOCAL),
@@ -157,10 +156,8 @@ fn every_statement_variant_lowers_or_is_refused_by_the_emitter() {
                 if class == STATEMENT {
                     // `AssignGroup`'s fixture declares its group with a `LetGroup` first, so the emitter
                     // refuses that statement before it reaches the assignment.
-                    // The pointer fixtures likewise set their pointer with a `SetPtr` before the statement they are named for.
                     let named = match name {
                         "AssignGroup" => "LetGroup",
-                        "StorePtr" | "PtrToInt" | "IntToPtr" | "LoadPtr" => "SetPtr",
                         other => other,
                     };
                     assert!(
