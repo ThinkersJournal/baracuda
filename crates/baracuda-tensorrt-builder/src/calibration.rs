@@ -37,12 +37,14 @@ pub trait Int8Calibrator {
     /// stay valid until the next call.
     fn next_batch(&mut self, names: &[&str]) -> Option<Vec<DeviceAddress>>;
 
-    /// A table from an earlier build to reuse (no batches are requested then), or `None` to calibrate.
+    /// A cache from an earlier build to reuse (no batches are requested then), or `None` to calibrate. The bytes are
+    /// opaque: hand back exactly what [`write_cache`](Self::write_cache) received; never parse, edit or construct one.
     fn read_cache(&mut self) -> Option<Vec<u8>> {
         None
     }
 
-    /// Receives the table TensorRT derived, for [`read_cache`](Self::read_cache) on a later build.
+    /// Receives the cache TensorRT derived, for [`read_cache`](Self::read_cache) on a later build. Opaque: store it
+    /// verbatim and do not interpret it.
     fn write_cache(&mut self, _table: &[u8]) {}
 }
 
