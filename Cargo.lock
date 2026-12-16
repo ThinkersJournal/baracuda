@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuda-emit"
-version = "0.139.0"
+version = "0.143.7"
 dependencies = [
  "baracuda-cuda-parse",
  "baracuda-driver",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuda-parse"
-version = "0.139.0"
+version = "0.143.7"
 dependencies = [
  "fishstringer-slang-parse",
  "tree-sitter",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-hip-emit"
-version = "0.139.0"
+version = "0.143.7"
 dependencies = [
  "baracuda-cuda-emit",
  "unpopped",
