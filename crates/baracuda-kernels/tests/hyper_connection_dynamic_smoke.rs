@@ -49,14 +49,26 @@ fn wave(i: usize, scale: f32, phase: f32) -> f32 {
 fn data(k: Case, alphas: [f32; 3]) -> Data {
     let nc = k.n * k.c;
     Data {
-        x: (0..k.b * nc).map(|i| wave(i, 0.4, 0.3) + 0.05 * (i % 7) as f32 - 0.1).collect(),
-        gamma: (0..k.c).map(|i| bf16::from_f32(0.9 + wave(i, 0.2, 1.1))).collect(),
-        phi_pre: (0..k.n * nc).map(|i| bf16::from_f32(wave(i, 0.08, 0.7))).collect(),
-        phi_post: (0..k.n * nc).map(|i| bf16::from_f32(wave(i, 0.08, 2.3))).collect(),
-        phi_res: (0..k.n * k.n * nc).map(|i| bf16::from_f32(wave(i, 0.08, 4.1))).collect(),
+        x: (0..k.b * nc)
+            .map(|i| wave(i, 0.4, 0.3) + 0.05 * (i % 7) as f32 - 0.1)
+            .collect(),
+        gamma: (0..k.c)
+            .map(|i| bf16::from_f32(0.9 + wave(i, 0.2, 1.1)))
+            .collect(),
+        phi_pre: (0..k.n * nc)
+            .map(|i| bf16::from_f32(wave(i, 0.08, 0.7)))
+            .collect(),
+        phi_post: (0..k.n * nc)
+            .map(|i| bf16::from_f32(wave(i, 0.08, 2.3)))
+            .collect(),
+        phi_res: (0..k.n * k.n * nc)
+            .map(|i| bf16::from_f32(wave(i, 0.08, 4.1)))
+            .collect(),
         b_pre: (0..k.n).map(|i| 0.1 * i as f32 - 0.15).collect(),
         b_post: (0..k.n).map(|i| 0.2 * i as f32 - 0.3).collect(),
-        b_res: (0..k.n * k.n).map(|i| if i % (k.n + 1) == 0 { 0.05 } else { 0.0 }).collect(),
+        b_res: (0..k.n * k.n)
+            .map(|i| if i % (k.n + 1) == 0 { 0.05 } else { 0.0 })
+            .collect(),
         alphas,
     }
 }
@@ -101,20 +113,27 @@ fn reference(k: Case, d: &Data) -> Vec<f64> {
             .map(|j| f64::from(bf16::from_f32(d.x[b * nc + j]).to_f32()))
             .collect();
         let rms = (xb.iter().map(|v| v * v).sum::<f64>() / nc as f64 + f64::from(EPS)).sqrt();
-        let dot = |w: &[bf16], r: usize| -> f64 { (0..nc).map(|j| xb[j] * phi(0, w, r, j)).sum::<f64>() / rms };
+        let dot = |w: &[bf16], r: usize| -> f64 {
+            (0..nc).map(|j| xb[j] * phi(0, w, r, j)).sum::<f64>() / rms
+        };
         let h_pre: Vec<f64> = (0..n)
             .map(|i| sigmoid(f64::from(d.alphas[0]) * dot(&d.phi_pre, i) + f64::from(d.b_pre[i])))
             .collect();
         let h_post: Vec<f64> = (0..n)
-            .map(|i| 2.0 * sigmoid(f64::from(d.alphas[1]) * dot(&d.phi_post, i) + f64::from(d.b_post[i])))
+            .map(|i| {
+                2.0 * sigmoid(f64::from(d.alphas[1]) * dot(&d.phi_post, i) + f64::from(d.b_post[i]))
+            })
             .collect();
         let mut m: Vec<f64> = (0..n * n)
             .map(|i| fast_exp(f64::from(d.alphas[2]) * dot(&d.phi_res, i) + f64::from(d.b_res[i])))
             .collect();
         sinkhorn(&mut m, n, SINKHORN_ITERS, f64::from(EPS));
         let x = |i: usize, c: usize| f64::from(d.x[(b * n + i) * k.c + c]);
-        let agg: Vec<f64> = (0..k.c).map(|c| (0..n).map(|i| h_pre[i] * x(i, c)).sum()).collect();
-        let inv = 1.0 / (agg.iter().map(|v| v * v).sum::<f64>() / k.c as f64 + f64::from(EPS)).sqrt();
+        let agg: Vec<f64> = (0..k.c)
+            .map(|c| (0..n).map(|i| h_pre[i] * x(i, c)).sum())
+            .collect();
+        let inv =
+            1.0 / (agg.iter().map(|v| v * v).sum::<f64>() / k.c as f64 + f64::from(EPS)).sqrt();
         for i in 0..n {
             for c in 0..k.c {
                 let mix: f64 = (0..n).map(|j| m[i * n + j] * x(j, c)).sum();
@@ -126,7 +145,13 @@ fn reference(k: Case, d: &Data) -> Vec<f64> {
     out
 }
 
-fn run(ctx: &Context, stream: &Stream, plan: &mut HyperConnectionDynamicPlan, k: Case, d: &Data) -> Vec<f32> {
+fn run(
+    ctx: &Context,
+    stream: &Stream,
+    plan: &mut HyperConnectionDynamicPlan,
+    k: Case,
+    d: &Data,
+) -> Vec<f32> {
     let nc = k.n * k.c;
     let up = |v: &[f32]| DeviceBuffer::from_slice(ctx, v).expect("upload");
     let upb = |v: &[bf16]| DeviceBuffer::from_slice(ctx, v).expect("upload");

@@ -199,11 +199,7 @@ impl HyperConnectionDynamicPlan {
         crate::view_check::check_fits(&args.b_post)?;
         crate::view_check::check_fits(&args.b_res)?;
         crate::view_check::check_fits(&args.out)?;
-        let (b, n, c) = (
-            self.desc.batch,
-            self.desc.n_streams,
-            self.desc.hidden_dim,
-        );
+        let (b, n, c) = (self.desc.batch, self.desc.n_streams, self.desc.hidden_dim);
         let shape = |ok: bool, what: &'static str| -> Result<()> {
             if ok {
                 Ok(())
@@ -301,7 +297,9 @@ impl Drop for HyperConnectionDynamicPlan {
             if !self.handle.is_null() {
                 // SAFETY: the handle came from `create` and is destroyed exactly once.
                 unsafe {
-                    baracuda_kernels_sys::baracuda_kernels_mhc_layer_static_bf16_destroy(self.handle);
+                    baracuda_kernels_sys::baracuda_kernels_mhc_layer_static_bf16_destroy(
+                        self.handle,
+                    );
                 }
                 self.handle = core::ptr::null_mut();
             }
