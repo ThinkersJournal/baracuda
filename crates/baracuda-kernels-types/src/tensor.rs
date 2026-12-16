@@ -384,6 +384,24 @@ pub fn required_len(shape: &[i32], stride: &[i64]) -> Option<usize> {
     usize::try_from(hi + 1).ok()
 }
 
+/// Whether `stride` is the row-major layout of `shape`: each axis steps over the product of the extents to its right. An axis of extent 1
+/// is never stepped, so its stride is not compared; a broadcast (`stride == 0`) axis of extent above 1 is not row-major. Differs from
+/// [`TensorRef::is_contiguous`] only in ignoring the stride of extent-1 axes.
+#[must_use]
+pub fn is_row_major(shape: &[i32], stride: &[i64]) -> bool {
+    if shape.len() != stride.len() {
+        return false;
+    }
+    let mut expected: i64 = 1;
+    for (&d, &s) in shape.iter().zip(stride).rev() {
+        if d != 1 && s != expected {
+            return false;
+        }
+        expected = expected.saturating_mul(i64::from(d));
+    }
+    true
+}
+
 /// Compute the row-major contiguous stride for the given `shape`.
 ///
 /// Returns `[d1·…·dN-1, d2·…·dN-1, …, dN-1, 1]`. For the rank-0 case
@@ -458,6 +476,32 @@ pub fn strides_equal(a: &[i64], b: &[i64]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- is_row_major ----
+
+    #[test]
+    fn row_major_is_judged_axis_by_axis() {
+        assert!(is_row_major(&[], &[]));
+        assert!(is_row_major(&[2, 3, 4], &[12, 4, 1]));
+        // An axis of extent 1 is never stepped, so its stride is not compared.
+        assert!(is_row_major(&[1, 4], &[99, 1]));
+        assert!(is_row_major(&[3, 1], &[1, 7]));
+        // Column-major, strided and broadcast views are not row-major.
+        assert!(!is_row_major(&[2, 3], &[1, 2]));
+        assert!(!is_row_major(&[4], &[2]));
+        assert!(!is_row_major(&[4], &[0]));
+        assert!(!is_row_major(&[2, 3], &[3]));
+    }
+
+    #[test]
+    fn a_broadcast_matrix_over_one_element_fits_but_is_not_row_major() {
+        // The reach bound alone accepts `[4, 4]` with strides `[0, 0]` over one element (it touches just that one), which is why a kernel
+        // that reads the tensor densely needs `is_row_major` as well as `required_len`.
+        assert_eq!(required_len(&[4, 4], &[0, 0]), Some(1));
+        assert!(!is_row_major(&[4, 4], &[0, 0]));
+        assert!(is_row_major(&[4, 4], &contiguous_stride([4, 4])));
+        assert_eq!(required_len(&[4, 4], &contiguous_stride([4, 4])), Some(16));
+    }
 
     // ---- contiguous_stride ----
 

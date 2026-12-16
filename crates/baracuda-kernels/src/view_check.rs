@@ -22,6 +22,8 @@ pub(crate) trait View {
     /// `Π shape` — what a stride-ignoring (dense) kernel will touch — or `None`
     /// for a negative extent / overflow.
     fn dense_len(&self) -> Option<usize>;
+    /// Whether `stride` is the row-major layout of `shape` (an axis of extent 1 may carry any stride).
+    fn is_dense_row_major(&self) -> bool;
 }
 
 fn dense_len_of(shape: &[i32]) -> Option<usize> {
@@ -44,6 +46,9 @@ impl<T: baracuda_types::DeviceRepr + Copy + 'static, const N: usize> View for Te
         dense_len_of(&self.shape())
             .map(|n| n.div_ceil(baracuda_kernels_types::elements_per_slot::<T>()))
     }
+    fn is_dense_row_major(&self) -> bool {
+        baracuda_kernels_types::is_row_major(&self.shape(), &self.stride())
+    }
 }
 
 impl<T: baracuda_types::DeviceRepr + Copy + 'static, const N: usize> View for TensorMut<'_, T, N> {
@@ -57,6 +62,9 @@ impl<T: baracuda_types::DeviceRepr + Copy + 'static, const N: usize> View for Te
     fn dense_len(&self) -> Option<usize> {
         dense_len_of(&self.shape())
             .map(|n| n.div_ceil(baracuda_kernels_types::elements_per_slot::<T>()))
+    }
+    fn is_dense_row_major(&self) -> bool {
+        baracuda_kernels_types::is_row_major(&self.shape(), &self.stride())
     }
 }
 
@@ -92,6 +100,17 @@ pub(crate) fn check_dense<V: View>(view: &V) -> Result<()> {
         }),
         Some(_) => Ok(()),
     }
+}
+
+/// For kernels that ignore `stride` and read `Π shape` contiguous elements from the slice start: the view must BE row-major contiguous
+/// (otherwise the kernel reads other elements than the view names), and its slice must hold `Π shape` ([`check_dense`]).
+pub(crate) fn check_dense_contiguous<V: View>(view: &V) -> Result<()> {
+    if !view.is_dense_row_major() {
+        return Err(Error::InvalidProblem(
+            "tensor view is not row-major contiguous, which this kernel requires",
+        ));
+    }
+    check_dense(view)
 }
 
 /// Bounds check for a matrix operand (`MatrixRef` / `MatrixMut`): `major`
@@ -194,4 +213,60 @@ pub(crate) fn check_vector<T: baracuda_types::DeviceRepr + Copy + 'static>(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host-side stand-in for a device view: the checks only read shape, stride and the backing length.
+    struct Mock {
+        shape: Vec<i32>,
+        stride: Vec<i64>,
+        backing: usize,
+    }
+
+    impl View for Mock {
+        fn reachable_len(&self) -> Option<usize> {
+            baracuda_kernels_types::required_len(&self.shape, &self.stride)
+        }
+        fn backing_len(&self) -> usize {
+            self.backing
+        }
+        fn dense_len(&self) -> Option<usize> {
+            dense_len_of(&self.shape)
+        }
+        fn is_dense_row_major(&self) -> bool {
+            baracuda_kernels_types::is_row_major(&self.shape, &self.stride)
+        }
+    }
+
+    fn mock(shape: &[i32], stride: &[i64], backing: usize) -> Mock {
+        Mock {
+            shape: shape.to_vec(),
+            stride: stride.to_vec(),
+            backing,
+        }
+    }
+
+    #[test]
+    fn a_broadcast_view_over_one_element_passes_the_reach_check_but_not_the_dense_one() {
+        // Control: the reach check alone accepts a [4, 4] view with strides [0, 0] over a single element (it touches one element), which
+        // is what a stride-ignoring kernel must never be handed.
+        let broadcast = mock(&[4, 4], &[0, 0], 1);
+        assert!(check_fits(&broadcast).is_ok());
+        assert!(matches!(
+            check_dense_contiguous(&broadcast),
+            Err(Error::InvalidProblem(_))
+        ));
+    }
+
+    #[test]
+    fn a_contiguous_view_needs_its_whole_extent_in_the_slice() {
+        assert!(matches!(
+            check_dense_contiguous(&mock(&[4, 4], &[4, 1], 1)),
+            Err(Error::BufferTooSmall { needed: 16, got: 1 })
+        ));
+        assert!(check_dense_contiguous(&mock(&[4, 4], &[4, 1], 16)).is_ok());
+    }
 }
