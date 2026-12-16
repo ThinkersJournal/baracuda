@@ -19,41 +19,14 @@ import subprocess
 import sys
 import tempfile
 
+from msvc_env import msvc_env
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CRATE = ROOT / "crates" / "baracuda-kernels-sys"
 SOURCES = CRATE / "tests" / "helper_instantiation"
 INCLUDE = CRATE / "kernels" / "include"
 DEVICE_SOURCES = CRATE / "tests" / "helper_device"
 ARCHES = ("sm_80", "sm_89")
-
-
-def msvc_env():
-    env = dict(os.environ)
-    if os.name != "nt" or shutil.which("cl"):
-        return env
-    vswhere = pathlib.Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
-    # `-latest` skips an install that vswhere reports as incomplete (`isComplete: false`, as on the self-hosted runner), and then
-    # prints nothing: an empty path made `bat` relative and `call` fail with a bare exit 1. Fall back to every instance, newest last,
-    # and take the first that actually has the VC tools.
-    bat = None
-    for query in (["-latest"], ["-all"]):
-        found = subprocess.run(
-            [str(vswhere), *query, "-products", "*", "-property", "installationPath"],
-            check=True, capture_output=True, text=True,
-        ).stdout.split("\n")
-        for install in reversed([line.strip() for line in found if line.strip()]):
-            cand = pathlib.Path(install) / "VC/Auxiliary/Build/vcvars64.bat"
-            if cand.is_file():
-                bat = cand
-                break
-        if bat:
-            break
-    if bat is None:
-        sys.exit("check-helper-instantiation: no Visual Studio install with VC/Auxiliary/Build/vcvars64.bat (vswhere found none)")
-    out = subprocess.run(
-        f'call "{bat}" >nul && set', shell=True, check=True, capture_output=True, text=True,
-    ).stdout
-    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line[1:])
 
 
 def run_on_device(nvcc, env, sources):

@@ -59,6 +59,19 @@ jobs:
           command -v cargo rustc
           cargo --version
           rustc --version
+      # nvcc needs cl.exe on PATH and the toolset's INCLUDE and LIB. The runner service does not have them (the cutlass,
+      # transformer-engine and optim builds failed with "Cannot find compiler 'cl.exe' in PATH"), and `vswhere -latest` skips the
+      # install it reports as incomplete, so the environment is found here (every install, every toolset with a cl.exe) and exported
+      # to the steps after this one.
+      - name: Visual Studio C++ environment (cl.exe, INCLUDE, LIB)
+        shell: bash
+        run: python tools/export-msvc-env.py
+      - name: check the C++ environment reached the next step
+        shell: bash
+        run: |
+          command -v cl
+          [ -n "$INCLUDE" ] && [ -n "$LIB" ] || { echo "INCLUDE or LIB is empty"; exit 1; }
+          echo "INCLUDE entries: $(echo "$INCLUDE" | tr ';' '\n' | grep -c .), LIB entries: $(echo "$LIB" | tr ';' '\n' | grep -c .)"
       # Where each step's last passing record is kept between runs (outside the checkout, which is cleaned), so a skip count that
       # ROSE is reported. Only runs of main read or write it.
       - name: skip-count baseline directory
