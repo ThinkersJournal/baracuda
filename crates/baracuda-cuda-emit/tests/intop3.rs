@@ -143,8 +143,8 @@ mod device {
     use unpopped::oracle::kernel_launch::run_launch_with_subgroup;
     use unpopped_vocab::TargetId;
 
-    /// Edge words first, then a fixed xorshift sequence; `salt` gives the three operands different orders.
-    fn operand(salt: u32) -> Vec<u32> {
+    /// Edge words first, then a fixed xorshift sequence; `order` gives the three operands different orders.
+    fn operand(order: u32) -> Vec<u32> {
         const EDGES: [u32; 16] = [
             0,
             1,
@@ -163,14 +163,14 @@ mod device {
             0xffff_fffe,
             0xffff_ffff,
         ];
-        let mut x = 0x9e37_79b9u32 ^ salt;
+        let mut x = 0x9e37_79b9u32 ^ order;
         (0..THREADS)
             .map(|i| {
                 x ^= x << 13;
                 x ^= x >> 17;
                 x ^= x << 5;
                 if i < 64 {
-                    EDGES[(i * (2 * salt as usize + 1) + i / 16 * salt as usize) % 16]
+                    EDGES[(i * (2 * order as usize + 1) + i / 16 * order as usize) % 16]
                 } else {
                     x
                 }
