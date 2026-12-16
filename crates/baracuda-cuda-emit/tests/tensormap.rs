@@ -250,7 +250,7 @@ fn a_gather_and_a_scatter_of_four_rows_lower_with_their_targets() {
             scatter(),
             [
                 "cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group [%0, {%1, %2, %3, %4, %5}], [%6];",
-                "#error \"tile::scatter4 needs sm_100a or newer\"",
+                "#error \"tile::scatter4 needs sm_100a\"",
                 "if ((_c0 | _c1 | _c2 | _c3 | _c4) < 0) __trap();",
             ],
         ),
