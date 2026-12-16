@@ -13,6 +13,12 @@ reason = "emitter for Unpopped; MAJOR.MINOR follows the unpopped release it buil
 
 [[allow]]
 check = "WSP-010"
+file = "crates/baracuda-hip-emit/Cargo.toml"
+symbol = "baracuda-hip-emit"
+reason = "HIP emitter for Unpopped; MAJOR.MINOR follows the unpopped release it builds against (CHANGELOG 'Versioning exception')"
+
+[[allow]]
+check = "WSP-010"
 file = "crates/baracuda-cuda-parse/Cargo.toml"
 symbol = "baracuda-cuda-parse"
 reason = "parser built on unpopped-vocab; MAJOR.MINOR follows the unpopped release it builds against (CHANGELOG 'Versioning exception')"
@@ -394,6 +400,10 @@ name = "baracuda-cuda-emit"
 paths = ["crates/baracuda-cuda-emit"]
 
 [[architecture.component]]
+name = "baracuda-hip-emit"
+paths = ["crates/baracuda-hip-emit"]
+
+[[architecture.component]]
 name = "baracuda-cuda-seam"
 paths = ["crates/baracuda-cuda-seam"]
 
@@ -459,7 +469,7 @@ components = ["baracuda-cublas", "baracuda-cudf", "baracuda-cudnn", "baracuda-cu
 # crates that combine several wrappers (cutlass, megatron, optim) and the kernel-generation seam
 [[architecture.layer]]
 name = "composites"
-components = ["baracuda-cuda-emit", "baracuda-cuda-seam", "baracuda-cutlass", "baracuda-megatron", "baracuda-optim", "baracuda-tensorrt-builder"]
+components = ["baracuda-cuda-emit", "baracuda-cuda-seam", "baracuda-cutlass", "baracuda-hip-emit", "baracuda-megatron", "baracuda-optim", "baracuda-tensorrt-builder"]
 
 # baracuda-kernels, the Plan-Descriptor-Args op API
 [[architecture.layer]]
