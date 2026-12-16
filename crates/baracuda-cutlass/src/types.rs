@@ -343,6 +343,9 @@ impl GemmSku {
             | ElementKind::I256
             | ElementKind::U256
             | ElementKind::F8E3M4
+            | ElementKind::F8UE5M3
+            | ElementKind::I2
+            | ElementKind::U2
             | ElementKind::F8UE4M3
             | ElementKind::Fp8E4M3FNUZ
             | ElementKind::Fp8E5M2FNUZ

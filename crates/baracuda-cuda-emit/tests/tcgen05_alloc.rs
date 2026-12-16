@@ -243,6 +243,11 @@ fn tcgen05_commit_lowers_to_the_one_barrier_form_without_a_mask() {
 /// S12a-4: alloc, a block barrier (publishing the address), `Tcgen05Ld` of `count` columns into a `Private` array on a launch of 32-lane
 /// subgroups (four warps: the four lane quadrants), then the permit and the dealloc.
 fn ld_kernel(count: u32) -> KernelFn {
+    ld_kernel_with(count, vec![])
+}
+
+/// [`ld_kernel`] with `after_ld` placed right after the load.
+fn ld_kernel_with(count: u32, after_ld: Vec<Stmt>) -> KernelFn {
     use unpopped::exec::SubgroupSize;
     KernelFn::new(
         "ld",
@@ -254,25 +259,35 @@ fn ld_kernel(count: u32) -> KernelFn {
             Some(1),
         )],
         vec![],
-        Block(vec![
-            Stmt::Tcgen05Alloc { d: 0, ncols: NCOLS },
-            Stmt::Barrier {
-                scope: Scope::Block,
-                kind: BarrierKind::Full,
-            },
-            Stmt::Tcgen05Ld {
-                src: 0,
-                col: ScalarExpr::ConstInt(0, ElementKind::U32),
-                count,
-                dst: 1,
-            },
-            Stmt::Barrier {
-                scope: Scope::Block,
-                kind: BarrierKind::Full,
-            },
-            Stmt::Tcgen05RelinquishPermit,
-            Stmt::Tcgen05Dealloc { d: 0, ncols: NCOLS },
-        ]),
+        Block({
+            let mut body = vec![
+                Stmt::Tcgen05Alloc { d: 0, ncols: NCOLS },
+                Stmt::Barrier {
+                    scope: Scope::Block,
+                    kind: BarrierKind::Full,
+                },
+                Stmt::Tcgen05Ld {
+                    src: 0,
+                    col: ScalarExpr::ConstInt(0, ElementKind::U32),
+                    count,
+                    dst: 1,
+                    shape: Default::default(),
+                    pack: false,
+                    red: None,
+                    compress: None,
+                },
+            ];
+            body.extend(after_ld);
+            body.extend([
+                Stmt::Barrier {
+                    scope: Scope::Block,
+                    kind: BarrierKind::Full,
+                },
+                Stmt::Tcgen05RelinquishPermit,
+                Stmt::Tcgen05Dealloc { d: 0, ncols: NCOLS },
+            ]);
+            body
+        }),
     )
     .with_allocs(vec![
         AllocDecl::new(
@@ -327,6 +342,46 @@ fn tcgen05_ld_lowers_to_the_32x32b_load_and_the_wait() {
     );
 }
 
+#[test]
+fn the_explicit_waits_and_fences_lower_to_their_plain_forms() {
+    let k = ld_kernel_with(
+        4,
+        vec![
+            Stmt::Tcgen05WaitLd,
+            Stmt::Tcgen05WaitSt,
+            Stmt::Tcgen05Fence { after: false },
+            Stmt::Tcgen05Fence { after: true },
+        ],
+    );
+    check_kernel(&k).unwrap_or_else(|e| panic!("well-formed: {e:?}"));
+    let g = Cuda.lower_kernel(&k).expect("lowers");
+    let s = &g.source;
+    for want in [
+        "tcgen05.wait::st.sync.aligned;",
+        "tcgen05.fence::before_thread_sync;",
+        "tcgen05.fence::after_thread_sync;",
+    ] {
+        assert_eq!(s.matches(want).count(), 1, "`{want}` once:\n{s}");
+    }
+    // The load's own wait plus the explicit one.
+    assert_eq!(
+        s.matches("tcgen05.wait::ld.sync.aligned;").count(),
+        2,
+        "{s}"
+    );
+    // Statement order is kept: the fences come after the load and before the closing barrier.
+    let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("`{t}` missing:\n{s}"));
+    assert!(at("tcgen05.ld.sync") < at("tcgen05.wait::st"), "{s}");
+    assert!(
+        at("fence::before_thread_sync") < at("fence::after_thread_sync"),
+        "{s}"
+    );
+    assert!(
+        at("fence::after_thread_sync") < at("tcgen05.relinquish_alloc_permit"),
+        "{s}"
+    );
+}
+
 #[cfg(all(feature = "nvrtc", feature = "device-tests"))]
 mod nvrtc {
     use super::*;
@@ -359,6 +414,10 @@ mod nvrtc {
                     col: ScalarExpr::ConstInt(0, ElementKind::U32),
                     count,
                     dst: 1,
+                    shape: Default::default(),
+                    pack: false,
+                    red: None,
+                    compress: None,
                 },
                 Stmt::Barrier {
                     scope: Scope::Block,

@@ -4,11 +4,11 @@
 //!
 //! Unlike the tcgen05 statements these run on the lane's box (an RTX 4070, sm_89): the device test below launches the lowered kernel and
 //! compares it with unpopped's oracle and with the spec. Not lowered, and not built (pm-kernels 2026-11-27, ROADMAP S12 (b)): an
-//! `mbarrier.arrive` with an explicit count or a `ctaMask`, an `expect_tx` multicast; `MbarArrive` with a transaction count and `MbarCompleteTx`
+//! `mbarrier.arrive` with an explicit count or a `ctaMask`, an `expect_tx` multicast; `MbarCompleteTx`
 //! are refused by name.
 
 use baracuda_cuda_emit::Cuda;
-use unpopped::backend::{Backend, LowerError};
+use unpopped::backend::Backend;
 use unpopped::exec::{AllocDecl, ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ScalarExpr};
 use unpopped::kernel::{
@@ -216,24 +216,23 @@ fn a_u64_barrier_lowers_like_an_i64_one() {
     );
 }
 
-/// Controls: an arrival that carries a transaction count, and a barrier that is not a 64-bit shared element, are refused by name, and the same
-/// kernel without those lowers (the test above).
+/// An arrival that carries a transaction count lowers to the plain `expect_tx` (sm_90), with no multicast or mask.
 #[test]
-fn an_arrive_with_a_transaction_count_and_a_bad_barrier_are_refused_by_name() {
+fn an_arrive_with_a_transaction_count_lowers_to_the_plain_expect_tx() {
     let k = kernel(Stmt::MbarArrive {
         bar: bar(),
         tx: Some(u32c(16)),
     });
     check_kernel(&k).expect("well-formed");
-    match Cuda.lower_kernel(&k) {
-        Err(LowerError::UnsupportedKernel { detail }) => {
-            assert!(
-                detail.contains("transaction count") && !detail.contains("ill-formed"),
-                "{detail}"
-            );
-        }
-        other => panic!("must be refused by the emitter: {other:?}"),
-    }
+    let g = Cuda.lower_kernel(&k).expect("lowers");
+    assert!(
+        g.source
+            .contains("mbarrier.arrive.expect_tx.shared::cta.b64 %0, [%1], %2;")
+            && g.source.contains("need sm_90 or newer")
+            && !g.source.contains("multicast"),
+        "{}",
+        g.source
+    );
 }
 
 #[cfg(all(feature = "nvrtc", feature = "device-tests"))]

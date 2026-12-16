@@ -1249,6 +1249,9 @@ mod dispatch {
             | (_, ElementKind::U64)
             | (_, ElementKind::Fp8E4M3FNUZ)
             | (_, ElementKind::Fp8E5M2FNUZ)
+            | (_, ElementKind::F8UE5M3)
+            | (_, ElementKind::I2)
+            | (_, ElementKind::U2)
             | (_, ElementKind::Fp8E4M3B15)
             | (_, ElementKind::F8E8M0)
             | (_, ElementKind::F4E2M1)
@@ -1322,6 +1325,9 @@ mod dispatch {
             | (_, ElementKind::U64)
             | (_, ElementKind::Fp8E4M3FNUZ)
             | (_, ElementKind::Fp8E5M2FNUZ)
+            | (_, ElementKind::F8UE5M3)
+            | (_, ElementKind::I2)
+            | (_, ElementKind::U2)
             | (_, ElementKind::Fp8E4M3B15)
             | (_, ElementKind::F8E8M0)
             | (_, ElementKind::F4E2M1)
@@ -1417,6 +1423,9 @@ mod dispatch {
             | (_, ElementKind::U64)
             | (_, ElementKind::Fp8E4M3FNUZ)
             | (_, ElementKind::Fp8E5M2FNUZ)
+            | (_, ElementKind::F8UE5M3)
+            | (_, ElementKind::I2)
+            | (_, ElementKind::U2)
             | (_, ElementKind::Fp8E4M3B15)
             | (_, ElementKind::F8E8M0)
             | (_, ElementKind::F4E2M1)
@@ -2083,6 +2092,9 @@ mod dispatch {
             | ElementKind::U64
             | ElementKind::Fp8E4M3FNUZ
             | ElementKind::Fp8E5M2FNUZ
+            | ElementKind::F8UE5M3
+            | ElementKind::I2
+            | ElementKind::U2
             | ElementKind::Fp8E4M3B15
             | ElementKind::F8E8M0
             | ElementKind::F4E2M1
@@ -2149,6 +2161,9 @@ mod dispatch {
             | ElementKind::U64
             | ElementKind::Fp8E4M3FNUZ
             | ElementKind::Fp8E5M2FNUZ
+            | ElementKind::F8UE5M3
+            | ElementKind::I2
+            | ElementKind::U2
             | ElementKind::Fp8E4M3B15
             | ElementKind::F8E8M0
             | ElementKind::F4E2M1
@@ -2212,6 +2227,9 @@ mod dispatch {
             | ElementKind::U64
             | ElementKind::Fp8E4M3FNUZ
             | ElementKind::Fp8E5M2FNUZ
+            | ElementKind::F8UE5M3
+            | ElementKind::I2
+            | ElementKind::U2
             | ElementKind::Fp8E4M3B15
             | ElementKind::F8E8M0
             | ElementKind::F4E2M1
@@ -2314,6 +2332,9 @@ mod dispatch {
             | ElementKind::U64
             | ElementKind::Fp8E4M3FNUZ
             | ElementKind::Fp8E5M2FNUZ
+            | ElementKind::F8UE5M3
+            | ElementKind::I2
+            | ElementKind::U2
             | ElementKind::Fp8E4M3B15
             | ElementKind::F8E8M0
             | ElementKind::F4E2M1
