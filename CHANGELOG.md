@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.297 - 2026-12-16
+
+A function reached by `Stmt::Call` from the entry of `Cuda::lower_launch_module` (or from a launched or another called function) is emitted once as a plain `__device__` function and called plainly at each site. A pointer parameter is a native `T*` function parameter of its stated `Global` space, passed by value (`const T*` when the callee only reads); scalars, structs and buffers travel in the callee argument block as for a launched function; a scalar result is an ordinary return. Nothing is cloned, overloaded, instantiated or renamed by space, no inlining hint is put on a callee, and no space is passed or recorded. A `Generic` or `Constant` pointer parameter, a callee with a launch shape, an allocation or a recursion bound, and `CallTuple` stay declined by name. NVIDIA only. Verified: tests read the emitted source, NVRTC compiles the module, and a device run (RTX 4070, sm_89, under the gpu-run lock) gives `x[t] = r[t] + 7` for `[5, 6, 7, 8]`.
+
 ## 0.1.0-alpha.296 - 2026-12-16
 
 `HyperConnectionPlan::can_implement` and `run_backward`, and `HyperConnectionDynamicPlan::can_implement`, require each tensor view to be row-major contiguous (an axis of extent 1 may carry any stride) and its backing slice to hold the whole extent. New `view_check::check_dense_contiguous` and `baracuda_kernels_types::is_row_major`, with host tests for `is_row_major` and stand-in-view tests of the check that run with the device tests.
