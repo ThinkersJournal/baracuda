@@ -378,6 +378,8 @@ fn layout(k: &KernelFn) -> Result<ArgBlock, LowerError> {
                     });
                 }
             }
+            // A pointer parameter of a called function is a native `T*` function parameter, outside the argument block.
+            ParamKind::Pointer { .. } => {}
             _ => {
                 return Err(refuse(format!(
                     "kernel `{}`: parameter `{}` is a kind this backend has not been taught",
@@ -439,10 +441,22 @@ struct Cx<'a> {
     flagged: bool,
     /// The kernels a `LaunchGrid` may start: empty outside [`lower_launch_module`].
     children: &'a [Child],
+    /// The functions this one may call (`Stmt::Call`), each emitted once as a `__device__` function.
+    devs: &'a [Dev],
+    /// Lowering a `__device__` function, not a `__global__` kernel.
+    device_fn: bool,
     /// The kernel launches a grid (needs the device runtime).
     launch_used: bool,
     /// Per local: it is a pointer that names read-only memory, so its C type is `const T*`.
     ptr_const: Vec<bool>,
+}
+
+/// A function called with `Stmt::Call`: emitted once as a plain `__device__` function, called plainly at each site.
+struct Dev {
+    callee: u32,
+    name: String,
+    sname: String,
+    kernel: KernelFn,
 }
 
 /// One launched function under one block shape, as the launching kernel names it.
@@ -1382,6 +1396,11 @@ impl Cx<'_> {
                 let v = self.ex(init)?;
                 self.line(&format!("{t} l{local} = ({t})({v});"));
             }
+            Stmt::Call {
+                callee,
+                args,
+                result,
+            } => self.call_fn(*callee, args, *result)?,
             Stmt::Assign { local, value } => {
                 if self.scalar_local[*local as usize].is_some() {
                     return Err(refuse(format!(
@@ -1501,7 +1520,10 @@ impl Cx<'_> {
             } => self.launch_grid((*callee, *block), grid, *stream, args)?,
             Stmt::Break => self.line("break;"),
             Stmt::Continue => self.line("continue;"),
-            Stmt::Return => self.line("return;"),
+            Stmt::Return => match (self.device_fn, self.k.result) {
+                (true, Some(r)) => self.line(&format!("return l{r};")),
+                _ => self.line("return;"),
+            },
             // A value fact (unpopped 0.64, U50): the IR lets an emitter use it as an optimiser hint and forbids relying on it for anything else,
             // so it is OMITTED: the emitted source of the rest of the kernel is byte-for-byte the same with or without it (a test pins that).
             Stmt::Assume { .. } => {}
@@ -1918,6 +1940,105 @@ impl Cx<'_> {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// `Call`: one plain call of the callee's one `__device__` definition. Scalars and buffers travel in the callee's argument block (as
+    /// for a launched function), a pointer argument as a native `T*` function argument by value. Nothing is cloned or specialised, no space
+    /// is spelled, passed or recorded, and no hint is put on the call.
+    fn call_fn(
+        &mut self,
+        callee: u32,
+        args: &[CallArg],
+        result: Option<u32>,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        let devs = self.devs;
+        let Some(dev) = devs.iter().find(|d| d.callee == callee) else {
+            return Err(refuse(format!(
+                "kernel `{name}`: statement `Call` is not lowered by the CUDA backend yet outside `Cuda::lower_launch_module` (the callee lives in the module)"
+            )));
+        };
+        if args.len() != dev.kernel.params.len() {
+            return Err(refuse(format!(
+                "kernel `{name}`: `Call` of `{}` with {} arguments for {} parameters",
+                dev.kernel.name,
+                args.len(),
+                dev.kernel.params.len()
+            )));
+        }
+        let rt = match (result, dev.kernel.result) {
+            (Some(l), Some(_)) => Some((l, self.local_ctype(l)?)),
+            (None, _) => None,
+            (Some(_), None) => {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `Call` asks `{}` for a result it has none of",
+                    dev.kernel.name
+                )));
+            }
+        };
+        // The statement declares its result local, in the enclosing scope.
+        if let Some((l, t)) = &rt {
+            self.line(&format!("{t} l{l};"));
+        }
+        self.line("{");
+        self.depth += 1;
+        self.line(&format!("{} _ca;", dev.sname));
+        let mut actual = Vec::new();
+        for (i, (arg, param)) in args.iter().zip(&dev.kernel.params).enumerate() {
+            match (arg, &param.kind) {
+                (CallArg::Scalar(e), ParamKind::Scalar { .. }) => {
+                    let v = self.ex(e)?;
+                    self.line(&format!("_ca.s{i} = {v};"));
+                }
+                (CallArg::Struct(es), ParamKind::Struct { fields }) if es.len() == fields.len() => {
+                    for (j, e) in es.iter().enumerate() {
+                        let v = self.ex(e)?;
+                        self.line(&format!("_ca.p{i}_f{j} = {v};"));
+                    }
+                }
+                (
+                    CallArg::Buffer(j),
+                    ParamKind::Buffer {
+                        rank: Some(rank), ..
+                    },
+                ) => {
+                    for d in 0..*rank {
+                        self.line(&format!("_ca.b{i}_shape[{d}] = a.b{j}_shape[{d}];"));
+                        self.line(&format!("_ca.b{i}_stride[{d}] = a.b{j}_stride[{d}];"));
+                    }
+                    self.line(&format!("_ca.b{i}_base = a.b{j}_base;"));
+                    actual.push(format!("p{j}"));
+                }
+                // The caller's set pointer local, by value: the same written space and pointee (the checker's), never `Generic`.
+                (CallArg::Ptr(l), ParamKind::Pointer { .. }) => {
+                    self.pointer_decl(*l)?;
+                    actual.push(format!("l{l}"));
+                }
+                _ => {
+                    return Err(refuse(format!(
+                        "kernel `{name}`: `Call` argument {i} of `{}` is not a scalar, a struct, a global buffer or a pointer",
+                        dev.kernel.name
+                    )));
+                }
+            }
+        }
+        if dev
+            .kernel
+            .params
+            .iter()
+            .all(|p| matches!(p.kind, ParamKind::Pointer { .. }))
+        {
+            self.line("_ca._unused = 0;");
+        }
+        actual.push("_ca".into());
+        let call = format!("{}({})", dev.name, actual.join(", "));
+        match rt {
+            Some((l, t)) => self.line(&format!("l{l} = ({t})({call});")),
+            None => self.line(&format!("{call};")),
+        }
+        self.depth -= 1;
+        self.line("}");
         Ok(())
     }
 
@@ -3066,7 +3187,7 @@ fn is_half_tile(e: ElementKind) -> bool {
 /// Lower `k` to a CUDA `__global__` function, or say why not. See the module docs for the contract.
 pub(crate) fn lower_kernel(k: &KernelFn) -> Result<GeneratedKernel, LowerError> {
     check_kernel(k).map_err(|e| refuse(format!("kernel `{}` is ill-formed: {e:?}", k.name)))?;
-    let l = lower_checked(k, &[])?;
+    let l = lower_checked(k, &[], &[], false)?;
     let mut src = String::new();
     src.push_str("// Generated by baracuda-cuda-emit (kernel-layer lowering), do not edit.\n");
     src.push_str(&format!("// kernel: {}\n", k.name));
@@ -3077,6 +3198,14 @@ pub(crate) fn lower_kernel(k: &KernelFn) -> Result<GeneratedKernel, LowerError> 
     Ok(GeneratedKernel::new(l.name, src).with_interface(l.interface))
 }
 
+/// The name a called function's `__device__` definition and argument block take.
+fn fn_symbols(ident_name: &str) -> (String, String) {
+    (
+        format!("baracuda_cuda_fn_{ident_name}"),
+        format!("Args_fn_{ident_name}"),
+    )
+}
+
 /// The name a function's `__global__` and argument block take.
 fn symbols(ident_name: &str) -> (String, String) {
     (
@@ -3085,7 +3214,7 @@ fn symbols(ident_name: &str) -> (String, String) {
     )
 }
 
-/// Lower the `entry` function of `m` together with every grid it launches (ROADMAP U49). A `Call` is still declined.
+/// Lower the `entry` function of `m` together with every grid it launches (ROADMAP U49), and every function it reaches with `Call`, each as one plain `__device__` function.
 pub(crate) fn lower_launch_module(m: &Module, entry: u32) -> Result<GeneratedKernel, LowerError> {
     check_module(m, entry).map_err(|e| refuse(format!("module is ill-formed: {e:?}")))?;
     let root = &m.fns[entry as usize];
@@ -3145,26 +3274,67 @@ pub(crate) fn lower_launch_module(m: &Module, entry: u32) -> Result<GeneratedKer
         });
     }
 
-    let top = lower_checked(root, &children)?;
+    // Every function reached by `Call` from the entry, a launched function or another called function, each emitted once.
+    let mut called: Vec<u32> = Vec::new();
+    collect_calls(&root.body, &mut called);
+    for c in &children {
+        collect_calls(&c.kernel.body, &mut called);
+    }
+    let mut next = 0;
+    while next < called.len() {
+        let callee = called[next];
+        let Some(f) = m.fns.get(callee as usize) else {
+            return Err(refuse(format!(
+                "module: a call names function {callee}, which does not exist"
+            )));
+        };
+        collect_calls(&f.body, &mut called);
+        next += 1;
+    }
+    let mut devs = Vec::with_capacity(called.len());
+    for &callee in &called {
+        let mut kernel = m.fns[callee as usize].clone();
+        let id = ident(&kernel.name);
+        let (name, sname) = fn_symbols(&id);
+        if devs.iter().any(|d: &Dev| d.name == name) {
+            return Err(refuse(format!(
+                "module: two called functions would both be named `{name}`"
+            )));
+        }
+        kernel.name = id;
+        devs.push(Dev {
+            callee,
+            name,
+            sname,
+            kernel,
+        });
+    }
+
+    let top = lower_checked(root, &children, &devs, false)?;
+    let lowered_devs = devs
+        .iter()
+        .map(|d| lower_checked(&d.kernel, &children, &devs, true))
+        .collect::<Result<Vec<_>, _>>()?;
     let lowered = children
         .iter()
-        .map(|c| lower_checked(&c.kernel, &children))
+        .map(|c| lower_checked(&c.kernel, &children, &devs, false))
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut src = String::new();
     src.push_str("// Generated by baracuda-cuda-emit (kernel-layer lowering), do not edit.\n");
     src.push_str(&format!("// kernel: {}\n", root.name));
-    let texts: Vec<&str> = lowered
+    let texts: Vec<&str> = lowered_devs
         .iter()
+        .chain(&lowered)
         .chain([&top])
         .flat_map(|l| [l.signature.as_str(), l.body.as_str()])
         .collect();
     src.push_str(half_includes(&texts));
-    for l in lowered.iter().chain([&top]) {
+    for l in lowered_devs.iter().chain(&lowered).chain([&top]) {
         src.push_str(&l.types);
     }
     let mut notes: Vec<&str> = Vec::new();
-    for l in lowered.iter().chain([&top]) {
+    for l in lowered_devs.iter().chain(&lowered).chain([&top]) {
         for n in l.notes.split_inclusive("#endif\n") {
             if !n.is_empty() && !notes.contains(&n) {
                 notes.push(n);
@@ -3172,14 +3342,14 @@ pub(crate) fn lower_launch_module(m: &Module, entry: u32) -> Result<GeneratedKer
         }
     }
     src.extend(notes);
-    for l in &lowered {
+    for l in lowered_devs.iter().chain(&lowered) {
         src.push_str(&format!("{};\n", l.signature));
     }
-    for l in lowered.iter().chain([&top]) {
+    for l in lowered_devs.iter().chain(&lowered).chain([&top]) {
         src.push_str(&format!("{} {{\n{}}}\n", l.signature, l.body));
     }
     let mut interface = top.interface;
-    for l in &lowered {
+    for l in lowered_devs.iter().chain(&lowered) {
         for r in &l.interface.requires {
             if !interface.requires.contains(r) {
                 interface = interface.with_requires(r.clone());
@@ -3187,6 +3357,25 @@ pub(crate) fn lower_launch_module(m: &Module, entry: u32) -> Result<GeneratedKer
         }
     }
     Ok(GeneratedKernel::new(top.name, src).with_interface(interface))
+}
+
+/// Every function a body calls with `Stmt::Call`, each once, in source order.
+fn collect_calls(b: &Block, out: &mut Vec<u32>) {
+    for st in &b.0 {
+        match st {
+            Stmt::Call { callee, .. } | Stmt::CallTuple { callee, .. } => {
+                if !out.contains(callee) {
+                    out.push(*callee);
+                }
+            }
+            Stmt::If { then, els, .. } => {
+                collect_calls(then, out);
+                collect_calls(els, out);
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } => collect_calls(body, out),
+            _ => {}
+        }
+    }
 }
 
 /// Every `(callee, block)` a body launches, each once, in source order.
@@ -3220,10 +3409,26 @@ struct Lowered {
     interface: KernelInterface,
 }
 
-fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError> {
-    if k.result.is_some() || !k.results.is_empty() {
+fn lower_checked(
+    k: &KernelFn,
+    children: &[Child],
+    devs: &[Dev],
+    device_fn: bool,
+) -> Result<Lowered, LowerError> {
+    if !k.results.is_empty() || (k.result.is_some() && !device_fn) {
         return Err(refuse(format!(
-            "kernel `{}`: a callee (a result local) is not lowered by the CUDA backend yet",
+            "kernel `{}`: a callee with a result local is lowered only as a called function of a module (`Cuda::lower_launch_module`), and not with several results",
+            k.name
+        )));
+    }
+    if device_fn
+        && (k.launch.is_some()
+            || !k.allocs.is_empty()
+            || !k.shared_pointer_arrays.is_empty()
+            || k.max_depth.is_some())
+    {
+        return Err(refuse(format!(
+            "kernel `{}`: a called function with a launch shape, an allocation, a shared pointer array or a recursion bound is not lowered by the CUDA backend yet",
             k.name
         )));
     }
@@ -3385,9 +3590,34 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         )));
     }
 
-    // Pointers, in parameter order.
+    // What each pointer local may name: read-only memory, or a parameter whose callee-side role is `Read`.
+    let mut ptr_const = pointer_constness(k);
+    for p in &k.params {
+        if let ParamKind::Pointer {
+            role: BufferRole::Read,
+            local,
+            ..
+        } = &p.kind
+        {
+            ptr_const[*local as usize] = true;
+        }
+    }
+    // Pointers, in parameter order: a buffer's `p<i>`, a pointer parameter's native `T* l<local>`.
     let mut ptrs = Vec::new();
+    let mut pointer_param_locals = Vec::new();
     for (i, p) in k.params.iter().enumerate() {
+        if let ParamKind::Pointer { local, space, .. } = &p.kind {
+            // A launched entry function has none (the host supplies no pointer); a called one takes a stated `Global` pointer by value.
+            if !device_fn || !matches!(space, MemorySpace::Global) {
+                return Err(refuse(format!(
+                    "kernel `{}`: pointer parameter `{}` in space {space:?} is lowered only on a called function, in the `Global` space (not `Generic`, not `Constant`)",
+                    k.name, p.name
+                )));
+            }
+            let t = pointer_ctype(k, *local, &ptr_const)?;
+            ptrs.push(format!("{t} l{local}"));
+            pointer_param_locals.push(*local);
+        }
         if let ParamKind::Buffer { elem, role, .. } = &p.kind {
             let t = alloc_ctype(*elem)
                 .or_else(|| value_ctype(*elem))
@@ -3428,7 +3658,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         flagged: false,
         children,
         launch_used: false,
-        ptr_const: pointer_constness(k),
+        ptr_const,
+        devs,
+        device_fn,
     };
     for (i, p) in k.params.iter().enumerate() {
         match &p.kind {
@@ -3472,7 +3704,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     // Pointer locals (ROADMAP U9c): each is a native C pointer in its written space, declared up front and only ever assigned by a
     // `SetPtr`. No address, tag or bounds travels with it.
     for (i, d) in k.locals.iter().enumerate() {
-        if d.pointer.is_some() {
+        if d.pointer.is_some() && !pointer_param_locals.contains(&(i as u32)) {
             let t = pointer_ctype(k, i as u32, &cx.ptr_const)?;
             match d.array {
                 // A block's shared array of native pointers (`KernelFn::shared_pointer_arrays`): one per block, in `Shared` memory, in
@@ -3487,11 +3719,53 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
             }
         }
     }
-    if k.launch.is_none() {
+    // A called function's result local is declared once, here, and its `Let` assigns.
+    if let (true, Some(r)) = (device_fn, k.result) {
+        let t = cx.local_ctype(r)?;
+        cx.line(&format!("{t} l{r} = ({t})0;"));
+    }
+    if k.launch.is_none() && !device_fn {
         // No launch shape: one logical thread. Whatever grid a launcher uses, only thread 0 of block 0 runs the body.
         cx.line("if ((threadIdx.x | threadIdx.y | threadIdx.z | blockIdx.x | blockIdx.y | blockIdx.z) != 0u) return;");
     }
     cx.block(&k.body)?;
+    if let (true, Some(r)) = (device_fn, k.result) {
+        // The result local is declared once, at the top, so that a `return` anywhere can name it: its first top-level declaring statement
+        // (a `Let`, a `Load`, ...) becomes an assignment. One declared only inside a nested scope is refused by name.
+        let t = cx.local_ctype(r)?;
+        let top = "    ".repeat(cx.depth);
+        let start = cx.out.find(&format!("{t} l{r} = ({t})0;\n")).unwrap_or(0);
+        let tail = &cx.out[start..];
+        let mut found = None;
+        let mut at = 0;
+        for (n, line) in tail.split_inclusive('\n').enumerate() {
+            if n > 0
+                && let Some(rest) = line.strip_prefix(&format!("{top}{t} l{r}"))
+                && (rest.starts_with(" =") || rest.starts_with(";\n"))
+            {
+                found = Some((start + at, line.len(), rest.starts_with(";\n")));
+                break;
+            }
+            at += line.len();
+        }
+        match found {
+            Some((pos, len, bare)) => {
+                let new = if bare {
+                    String::new()
+                } else {
+                    cx.out[pos..pos + len].replacen(&format!("{t} l{r}"), &format!("l{r}"), 1)
+                };
+                cx.out.replace_range(pos..pos + len, &new);
+            }
+            None => {
+                return Err(refuse(format!(
+                    "kernel `{}`: the result local {r} is declared only inside a nested scope: not lowered by the CUDA backend yet",
+                    k.name
+                )));
+            }
+        }
+        cx.line(&format!("return l{r};"));
+    }
 
     // After a wait the compiler must not have read a `D` register early: an empty `asm` on every fragment register pins them.
     if cx.wgmma_used {
@@ -3523,7 +3797,11 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         }
     }
 
-    let (name, sname) = symbols(&ident(&k.name));
+    let (name, sname) = if device_fn {
+        fn_symbols(&ident(&k.name))
+    } else {
+        symbols(&ident(&k.name))
+    };
     let mut types = format!("struct {sname} {{\n");
     for f in &block.fields {
         types.push_str(&format!("    {}\n", f.decl));
@@ -3583,10 +3861,18 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     });
     let mut params = ptrs;
     params.push(format!("{sname} a"));
-    let signature = format!(
-        "extern \"C\" __global__ void {cluster_attr}{bounds_attr}{name}({})",
-        params.join(", ")
-    );
+    let signature = if device_fn {
+        let ret = match k.result {
+            Some(r) => cx.local_ctype(r)?,
+            None => "void".to_string(),
+        };
+        format!("__device__ {ret} {name}({})", params.join(", "))
+    } else {
+        format!(
+            "extern \"C\" __global__ void {cluster_attr}{bounds_attr}{name}({})",
+            params.join(", ")
+        )
+    };
 
     let mut pb = ParamsBlock::new(block.size, block.align);
     for f in &block.fields {
