@@ -15,6 +15,8 @@
 //! ```
 //!
 //! `x_expanded` and `out` are f32, `rmsnorm_weight` and the three `phi` blocks are bf16, the biases are f32.
+//! Every activation goes through the vendored `fast_exp`, which clamps its argument to at most 20, so a logit above 20 saturates
+//! (`h_res` entries cap at `e^20` before Sinkhorn; `sigmoid` of a very negative logit is not exactly 0).
 //! **Shapes**: `n_streams` must be even and below 32, and `n_streams * hidden_dim` a multiple of 8: the projection is a
 //! cuBLAS-Lt matmul whose rows must be 16-byte aligned, and the vendored code exits the process when Lt finds no algorithm,
 //! so every other shape is declined before a handle is made. Forward only.

@@ -61,8 +61,14 @@ fn data(k: Case, alphas: [f32; 3]) -> Data {
     }
 }
 
+/// The vendored `fast_exp`: the argument is clamped to 20 before `exp` (an overflow guard). Every activation goes through it, so
+/// a logit above 20 saturates; the projections here are large enough to reach it at the higher alphas.
+fn fast_exp(v: f64) -> f64 {
+    v.min(20.0).exp()
+}
+
 fn sigmoid(v: f64) -> f64 {
-    1.0 / (1.0 + (-v).exp())
+    1.0 / (1.0 + fast_exp(-v))
 }
 
 fn sinkhorn(m: &mut [f64], n: usize, iters: i32, eps: f64) {
@@ -103,7 +109,7 @@ fn reference(k: Case, d: &Data) -> Vec<f64> {
             .map(|i| 2.0 * sigmoid(f64::from(d.alphas[1]) * dot(&d.phi_post, i) + f64::from(d.b_post[i])))
             .collect();
         let mut m: Vec<f64> = (0..n * n)
-            .map(|i| (f64::from(d.alphas[2]) * dot(&d.phi_res, i) + f64::from(d.b_res[i])).exp())
+            .map(|i| fast_exp(f64::from(d.alphas[2]) * dot(&d.phi_res, i) + f64::from(d.b_res[i])))
             .collect();
         sinkhorn(&mut m, n, SINKHORN_ITERS, f64::from(EPS));
         let x = |i: usize, c: usize| f64::from(d.x[(b * n + i) * k.c + c]);
