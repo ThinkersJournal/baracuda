@@ -99,7 +99,7 @@ mod device {
         assert!(block.size as usize <= BLOCK_WORDS * 8, "{name}: block size");
         let mut bytes = vec![0u8; block.size as usize];
         for f in &block.fields {
-            let value = field_value(&f.name, args);
+            let value = field_value(&f.name, f.ty, args);
             let (at, n) = (f.offset as usize, width(f.ty));
             bytes[at..at + n].copy_from_slice(&value.to_le_bytes()[..n]);
         }
@@ -116,7 +116,8 @@ mod device {
                     let d = DeviceBuffer::<u8>::from_slice(&g.ctx, &b.bytes).expect("upload");
                     buffers.push((p, d, b.bytes.len()));
                 }
-                (ParamKind::Scalar { .. }, KernelArg::Int(_)) => {}
+                (ParamKind::Scalar { .. }, KernelArg::Int(_))
+                | (ParamKind::Struct { .. }, KernelArg::Struct(_)) => {}
                 other => panic!("{name}: parameter {p}: the runner does not pass {other:?}"),
             }
         }
@@ -155,13 +156,26 @@ mod device {
             .collect()
     }
 
-    /// The value of block field `name`: `b<i>_shape<d>`, `b<i>_stride<d>`, `b<i>_base` or `s<i>`.
-    fn field_value(name: &str, args: &[KernelArg]) -> i128 {
+    /// The value of block field `name`: `b<i>_shape<d>`, `b<i>_stride<d>`, `b<i>_base`, `s<i>` or
+    /// `p<i>_f<j>` (field `j` of struct parameter `i`), as the integer whose low bytes fill the field.
+    fn field_value(name: &str, ty: ElementKind, args: &[KernelArg]) -> i128 {
         let (kind, rest) = name.split_at(1);
         let (index, member) = rest.split_once('_').unwrap_or((rest, ""));
         let p: usize = index.parse().unwrap_or_else(|_| panic!("field {name}"));
         match (kind, &args[p]) {
             ("s", KernelArg::Int(v)) if member.is_empty() => *v,
+            ("p", KernelArg::Struct(fields)) => {
+                let j: usize = member
+                    .strip_prefix('f')
+                    .and_then(|d| d.parse().ok())
+                    .unwrap_or_else(|| panic!("field {name}"));
+                match (&fields[j], ty) {
+                    (KernelArg::Int(v), _) => *v,
+                    (KernelArg::Float(x), ElementKind::F32) => i128::from((*x as f32).to_bits()),
+                    (KernelArg::Float(x), ElementKind::F64) => i128::from(x.to_bits()),
+                    other => panic!("field {name}: {other:?}"),
+                }
+            }
             ("b", KernelArg::Buffer(b)) => {
                 let axis = |prefix: &str| -> Option<usize> {
                     member.strip_prefix(prefix).and_then(|d| d.parse().ok())
