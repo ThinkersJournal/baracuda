@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.289 - 2026-12-16
+
+`baracuda-cuda-parse`: `CUDA` now carries its own binary math table (`cuda_binary_fn`): Unpopped's defaults plus `pow`, so a kernel calling `pow(double, double)` (the U19 census wall, `acc_pow(double, double)`) lifts instead of declining. `__powf` stays a decline (fast-math). Test: `cuda_pow_and_powf_lift_to_pow_and_fast_powf_refuses`.
+
 ## 0.1.0-alpha.288 - 2026-12-16
 
 `baracuda-kernels`: `tests/conv2d_bwd_measure.rs` (features `cudnn`, `device-tests`) times every cuDNN backward-data and backward-filter algorithm 0..5 against the pinned `ALGO_1` over 10 shapes in f32 and f16, and asserts agreement with it. Results from one run on an RTX 4070 Laptop (sm_89, driver 621.47) are in `docs/conv2d-picker-measurements.md`: `ALGO_1` is not the fastest on most shapes. No default changes.
