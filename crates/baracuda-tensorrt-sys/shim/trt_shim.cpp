@@ -94,6 +94,38 @@ private:
     void* user_;
 };
 
+// An INT8 calibrator whose four callbacks are Rust functions. `Base` picks the algorithm
+// (entropy-2 or min-max); TensorRT reads `getAlgorithm()` from it.
+struct CalibratorCallbacks {
+    std::int32_t (*batch_size)(void* user);
+    // Fills `bindings[0..n)` with device pointers for `names[0..n)`; false ends calibration.
+    bool (*get_batch)(void* user, void* bindings[], const char* names[], std::int32_t n);
+    // The cached table, or null (length 0) when there is none.
+    const void* (*read_cache)(void* user, std::size_t* length);
+    void (*write_cache)(void* user, const void* data, std::size_t length);
+};
+
+template <class Base>
+class RustCalibrator final : public Base {
+public:
+    RustCalibrator(CalibratorCallbacks cb, void* user) noexcept : cb_(cb), user_(user) {}
+
+    std::int32_t getBatchSize() const noexcept override { return cb_.batch_size(user_); }
+    bool getBatch(void* bindings[], const char* names[], std::int32_t n) noexcept override {
+        return cb_.get_batch(user_, bindings, names, n);
+    }
+    const void* readCalibrationCache(std::size_t& length) noexcept override {
+        return cb_.read_cache(user_, &length);
+    }
+    void writeCalibrationCache(const void* data, std::size_t length) noexcept override {
+        cb_.write_cache(user_, data, length);
+    }
+
+private:
+    CalibratorCallbacks cb_;
+    void* user_;
+};
+
 }  // namespace
 
 // Handles cross the boundary as opaque `void*`; `cudaStream_t` is itself a
@@ -1125,6 +1157,34 @@ void* const* trtPluginRegistryGetAllCreators(void* registry, std::int32_t* count
 void* trtPluginRegistryGetCreator(
     void* registry, const char* name, const char* version, const char* ns) noexcept {
     return static_cast<IPluginRegistry*>(registry)->getCreator(name, version, ns);
+}
+
+// `algorithm`: 0 = entropy (`IInt8EntropyCalibrator2`), 1 = min-max (`IInt8MinMaxCalibrator`).
+// The result is an `IInt8Calibrator*` for `trtConfigSetInt8Calibrator`; free with
+// `trtCalibratorDestroy` after the config and every build that used it are gone.
+void* trtCalibratorCreate(std::int32_t algorithm, CalibratorCallbacks cb, void* user) noexcept {
+    if (algorithm == 1) {
+        return static_cast<IInt8Calibrator*>(
+            new (std::nothrow) RustCalibrator<IInt8MinMaxCalibrator>(cb, user));
+    }
+    return static_cast<IInt8Calibrator*>(
+        new (std::nothrow) RustCalibrator<IInt8EntropyCalibrator2>(cb, user));
+}
+
+void trtCalibratorDestroy(void* calibrator) noexcept {
+    delete static_cast<IInt8Calibrator*>(calibrator);
+}
+
+// Implicit INT8 quantization is deprecated since TensorRT 10.1 but is still the way to calibrate.
+void trtConfigSetInt8Calibrator(void* config, void* calibrator) noexcept {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+    asConfig(config)->setInt8Calibrator(static_cast<IInt8Calibrator*>(calibrator));
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 }
 
 // Returns an opaque library handle, or null if the library could not be loaded.

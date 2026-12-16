@@ -338,6 +338,7 @@ impl Builder {
         Ok(BuilderConfig {
             builder: self.raw,
             raw: non_null(raw, "createBuilderConfig")?,
+            calibrator: RefCell::new(None),
             _builder: PhantomData,
         })
     }
@@ -397,6 +398,8 @@ pub struct BuilderConfig<'b> {
     /// The `IBuilder*` that created this, to reject mixing builders.
     builder: sys::trtIBuilder_t,
     raw: sys::trtIBuilderConfig_t,
+    /// The INT8 calibrator, kept alive until after `raw` is destroyed (fields drop after `Drop::drop`).
+    calibrator: RefCell<Option<crate::calibration::Installed>>,
     _builder: PhantomData<&'b Builder>,
 }
 
@@ -424,6 +427,23 @@ impl BuilderConfig<'_> {
     pub fn set_flag(&self, flag: BuilderFlag, on: bool) {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
         unsafe { ffi::trtConfigSetFlag(self.raw, flag as i32, on) };
+    }
+
+    /// Calibrate INT8 with `calibrator`: turns [`BuilderFlag::Int8`] on and installs it. The network has to be weakly
+    /// typed (not [`NetworkFlags::STRONGLY_TYPED`]); give an input data type of `Float`. A second call replaces the first.
+    ///
+    /// The config keeps the calibrator until it is dropped, so build with this config while it is alive.
+    pub fn set_int8_calibrator(
+        &self,
+        calibrator: Box<dyn crate::calibration::Int8Calibrator>,
+        algorithm: crate::calibration::CalibrationAlgorithm,
+    ) -> Result<()> {
+        let installed = crate::calibration::Installed::new(calibrator, algorithm)?;
+        self.set_flag(BuilderFlag::Int8, true);
+        // SAFETY: `self.raw` is a live config and `installed.raw()` a live calibrator kept in `self.calibrator` until after the config is destroyed.
+        unsafe { ffi::trtConfigSetInt8Calibrator(self.raw, installed.raw()) };
+        *self.calibrator.borrow_mut() = Some(installed);
+        Ok(())
     }
 
     /// Whether a builder flag is on.
