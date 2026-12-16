@@ -11,7 +11,6 @@
 //! `lift.rs` / `fuzz.rs` / `convert.rs`; the CpuC×Slang pair is owned by
 //! `unpopped-conformance`. This file adds the refusal contracts, not that coverage.
 
-#[cfg(feature = "slang-tests")]
 use fishstringer_slang_emit::Slang;
 use unpopped::backend::LowerError;
 use unpopped::ir::BinaryOp;
@@ -84,7 +83,6 @@ fn cpuc_emits_halves_and_f32_and_declines_vectorized_schedule() {
 
 /// Slang emits `Pow`, `Copysign` and `Nextafter` (fishstringer-slang-emit 0.6.0; `Copysign` / `Nextafter` were typed declines,
 /// `LowerError::UnsupportedOp` naming the op, on 0.4.3). Each is asserted to emit ITS lowering, with `Pow` as the positive control.
-#[cfg(feature = "slang-tests")]
 #[test]
 fn slang_emits_pow_copysign_and_nextafter() {
     let a = OperandDesc::new(1, &[1 << 16], &[1], ElementKind::F32, 4);
