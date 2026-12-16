@@ -73,6 +73,6 @@ pub use matrix::{MatrixMut, MatrixRef, VectorRef};
 pub use operand_desc_ext::OperandDescExt;
 pub use plan::Workspace;
 pub use tensor::{
-    TensorMut, TensorRef, ViewError, contiguous_stride, elements_per_slot, is_row_major, required_len,
-    strides_equal,
+    TensorMut, TensorRef, ViewError, contiguous_stride, elements_per_slot, is_row_major,
+    required_len, strides_equal,
 };
