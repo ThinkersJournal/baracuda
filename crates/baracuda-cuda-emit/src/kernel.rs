@@ -32,7 +32,7 @@
 //! `Let`, `Load`, `Assign`, `Store`, `If`, `For`, `While`, `Break`, `Continue`, `Return` and a `Block`-scope
 //! `Barrier`; a launch shape (`blockIdx`/`threadIdx`/`blockDim`/`gridDim` for `Exec`, `__launch_bounds__`),
 //! static `Shared` allocations (`__shared__`), and the expressions `Const`, `ConstInt`, `Local`, `Exec`,
-//! `Add`/`Sub`/`Mul` (wrapping on integers), float `Div`, the six comparisons and `Cast`. Types: `F32`, `F64`,
+//! `Add`/`Sub`/`Mul` (wrapping on integers), float `Div`, the float `Neg`/`Abs`/`Sqrt`/`Floor`/`Ceil`/`Trunc`/`Round`, the six comparisons and `Cast`. Types: `F32`, `F64`,
 //! `I32`, `U32` and `I64` for locals and every value; buffers may have any element type of the CUDA type table
 //! but only the five above are loaded or stored. An out-of-bounds coordinate or `Shared` index, or a zero `For`
 //! step, executes `__trap()`, as the IR's semantics trap.
@@ -116,7 +116,7 @@
 
 use unpopped::backend::{GeneratedKernel, LowerError, Spelling};
 use unpopped::exec::{ExecId, Extent, LaunchShape, MemorySpace, Scope};
-use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr};
+use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr, UnaryOp};
 use unpopped::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CacheHint, CallArg, CollectiveKind, KernelFn,
     LaunchStream, Major, Module, OperandLayout, ParamKind, Place, ShuffleMode, Stmt, Swizzle,
@@ -529,6 +529,10 @@ impl Cx<'_> {
                     )));
                 }
                 format!("({} / {})", self.ex(a)?, self.ex(b)?)
+            }
+            ScalarExpr::Unary(op, x) if float_unary(*op, t).is_some() => {
+                let f = float_unary(*op, t).unwrap_or_default();
+                format!("({f}({}))", self.ex(x)?)
             }
             ScalarExpr::Binary(op, a, b) if op.is_cmp() => {
                 for x in [a, b] {
@@ -2477,6 +2481,26 @@ fn alloc_ctype(elem: ElementKind) -> Option<String> {
     match elem {
         ElementKind::U64 => Some("unsigned long long".to_string()),
         other => type_name(other),
+    }
+}
+/// The CUDA spelling of a float `Unary` whose result is fixed bit for bit (ROADMAP S7): the sign-bit operations, the
+/// correctly rounded square root and the roundings to an integer (`Round` is ties-to-even, `rint`). Every other
+/// operator, and every integer operand, is declined by node name.
+fn float_unary(op: UnaryOp, t: ElementKind) -> Option<&'static str> {
+    let (single, double) = match op {
+        UnaryOp::Neg => ("-", "-"),
+        UnaryOp::Abs => ("fabsf", "fabs"),
+        UnaryOp::Sqrt => ("sqrtf", "sqrt"),
+        UnaryOp::Floor => ("floorf", "floor"),
+        UnaryOp::Ceil => ("ceilf", "ceil"),
+        UnaryOp::Trunc => ("truncf", "trunc"),
+        UnaryOp::Round => ("rintf", "rint"),
+        _ => return None,
+    };
+    match t {
+        ElementKind::F32 => Some(single),
+        ElementKind::F64 => Some(double),
+        _ => None,
     }
 }
 

@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.284 - 2026-12-15
+
+`baracuda-cuda-emit` gains `tests/conformance.rs` (ROADMAP S7): one command lowers each `unpopped::launch_cases` kernel, runs it on the GPU and compares every buffer with the interpreter's bytes. The kernel layer now lowers `Neg`, `Abs`, `Sqrt`, `Floor`, `Ceil`, `Trunc` and `Round` (ties to even) on `F32` and `F64`; the other unary operators and integer operands are still refused by name. Run on an sm_89 GPU: all 11 cases and the seven operators agree.
+
 ## 0.1.0-alpha.283 - 2026-12-15
 
 `baracuda-cuda-emit` lowers a `Shared` allocation with `Extent::Param` to `extern __shared__` (ROADMAP S5, first slice): one per kernel, bounds-checked against its parameter; the launcher passes `count * element size` as the dynamic shared bytes, and `KernelInterface::dynamic_shared` names the parameter. A second one, one in a launched function and a tensor-map access to one are refused by name. Run on an sm_89 GPU against the interpreter. `ScalarExpr::IntOp3` also lowers in a kernel body to its PTX instruction (the DPX forms to the CUDA intrinsics), checked against the interpreter on an sm_89 GPU.
