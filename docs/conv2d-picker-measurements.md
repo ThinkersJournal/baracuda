@@ -245,3 +245,57 @@ process wrote one row per second (133 and 129 rows; 127 and 126 with GPU utiliza
 | 3x3 s1 depthwise 128ch 28x28 | 0.163 / 0.111 | 0.209 / 0.122 | **0.78x** / 0.91x |
 | 3x3 s1 d2 128ch 28x28 | 0.234 / 0.228 | 1.166 / 0.961 | **0.20x** / **0.24x** |
 | 3x3 s1 d4 64ch 56x56 | 0.373 / 0.373 | 1.115 / 1.145 | **0.33x** / **0.33x** |
+
+## Backward (SA-49): cuDNN backward algorithms 0..5 vs the pinned `ALGO_1`
+
+Measured with `tests/conv2d_bwd_measure.rs` on an NVIDIA GeForce RTX 4070 Laptop GPU (sm_89), driver 621.47, cuDNN 9.23, one run of 281.7 s: min/median of 3 repeats of 20 iterations after a 500 ms warm-up, clocks not locked, 10 shapes, f32 and f16, backward-data  (algorithms 0..5) and backward-filter (algorithms 0..5). Every algorithm that ran agreed with `ALGO_1` (rel diff <= 2e-3, the test asserts 1e-2 f32 / 5e-2 f16); "unsupported" means cuDNN refused that algorithm for the shape. One device, one run: this is a measurement, not a default flip; no code selects an algorithm from it yet. bf16 backward was not measured.
+
+#### f32
+
+| pass | shape | pinned ALGO_1 ms (med) | fastest other: algo, ms, speedup |
+| --- | --- | --- | --- |
+| bwd-data | 3x3 s1 64ch 56x56 | 0.266 | 4, 0.186, **1.43x** |
+| bwd-filter | 3x3 s1 64ch 56x56 | 0.317 | none faster (best 5 at 0.72x) |
+| bwd-data | 3x3 s1 128ch 28x28 | 0.273 | 4, 0.232, **1.18x** |
+| bwd-filter | 3x3 s1 128ch 28x28 | 0.321 | 5, 0.296, **1.08x** |
+| bwd-data | 3x3 s1 256ch 14x14 | 0.250 | 4, 0.223, **1.12x** |
+| bwd-filter | 3x3 s1 256ch 14x14 | 0.289 | none faster (best 5 at 0.85x) |
+| bwd-data | 1x1 s1 256->64 56x56 | 0.254 | none faster (best 0 at 0.53x) |
+| bwd-filter | 1x1 s1 256->64 56x56 | 0.332 | none faster (best 0 at 0.81x) |
+| bwd-data | 7x7 s2 3->64 224x224 | 1.445 | 0, 0.861, **1.68x** |
+| bwd-filter | 7x7 s2 3->64 224x224 | 0.755 | 3, 0.651, **1.16x** |
+| bwd-data | 1x1 s1 64->256 56x56 | 0.302 | 0, 0.192, **1.58x** |
+| bwd-filter | 1x1 s1 64->256 56x56 | 0.333 | 3, 0.188, **1.77x** |
+| bwd-data | 1x1 s2 256->512 56x56 | 0.926 | 0, 0.567, **1.63x** |
+| bwd-filter | 1x1 s2 256->512 56x56 | 0.601 | 3, 0.392, **1.53x** |
+| bwd-data | 3x3 s1 g32 256ch 14x14 | 0.121 | 0, 0.119, **1.02x** |
+| bwd-filter | 3x3 s1 g32 256ch 14x14 | 0.186 | 0, 0.185, **1.01x** |
+| bwd-data | 3x3 s1 d2 128ch 28x28 | 0.248 | none faster (best 0 at 0.47x) |
+| bwd-filter | 3x3 s1 d2 128ch 28x28 | 0.316 | none faster (best 0 at 0.54x) |
+| bwd-data | 3x3 s2 64ch 56x56 | 0.267 | none faster (best 0 at 0.95x) |
+| bwd-filter | 3x3 s2 64ch 56x56 | 0.340 | 0, 0.142, **2.40x** |
+
+#### f16
+
+| pass | shape | pinned ALGO_1 ms (med) | fastest other: algo, ms, speedup |
+| --- | --- | --- | --- |
+| bwd-data | 3x3 s1 64ch 56x56 | 0.590 | 4, 0.303, **1.95x** |
+| bwd-filter | 3x3 s1 64ch 56x56 | 0.701 | 5, 0.370, **1.90x** |
+| bwd-data | 3x3 s1 128ch 28x28 | 0.540 | 4, 0.288, **1.88x** |
+| bwd-filter | 3x3 s1 128ch 28x28 | 0.490 | 5, 0.346, **1.42x** |
+| bwd-data | 3x3 s1 256ch 14x14 | 0.576 | 4, 0.305, **1.89x** |
+| bwd-filter | 3x3 s1 256ch 14x14 | 0.493 | 5, 0.331, **1.49x** |
+| bwd-data | 1x1 s1 256->64 56x56 | 0.465 | 0, 0.418, **1.11x** |
+| bwd-filter | 1x1 s1 256->64 56x56 | 0.753 | 3, 0.408, **1.85x** |
+| bwd-data | 7x7 s2 3->64 224x224 | 37.694 | 0, 2.423, **15.56x** |
+| bwd-filter | 7x7 s2 3->64 224x224 | 7.806 | 3, 7.641, **1.02x** |
+| bwd-data | 1x1 s1 64->256 56x56 | 0.752 | 0, 0.191, **3.93x** |
+| bwd-filter | 1x1 s1 64->256 56x56 | 0.665 | 0, 0.405, **1.64x** |
+| bwd-data | 1x1 s2 256->512 56x56 | 1.395 | 0, 0.447, **3.12x** |
+| bwd-filter | 1x1 s2 256->512 56x56 | 0.761 | none faster (best 3 at 0.92x) |
+| bwd-data | 3x3 s1 g32 256ch 14x14 | 2.012 | 0, 0.118, **17.09x** |
+| bwd-filter | 3x3 s1 g32 256ch 14x14 | 0.184 | none faster (best 3 at 0.95x) |
+| bwd-data | 3x3 s1 d2 128ch 28x28 | 0.561 | none faster (best 0 at 0.35x) |
+| bwd-filter | 3x3 s1 d2 128ch 28x28 | 0.584 | 0, 0.471, **1.24x** |
+| bwd-data | 3x3 s2 64ch 56x56 | 0.889 | 0, 0.489, **1.82x** |
+| bwd-filter | 3x3 s2 64ch 56x56 | 0.446 | 3, 0.165, **2.71x** |
