@@ -44,8 +44,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("StoreLanes", PACKED),
     ("MaskedLoad", STATEMENT),
     ("MaskedStore", STATEMENT),
-    ("StorePtr", STATEMENT),
-    ("PtrToInt", LOCAL),
     ("PtrCompare", LOCAL),
     ("AtomicRmw", STATEMENT),
     ("AtomicCas", STATEMENT),
