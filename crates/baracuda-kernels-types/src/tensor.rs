@@ -494,9 +494,8 @@ mod tests {
     }
 
     #[test]
-    fn a_broadcast_matrix_over_one_element_fits_but_is_not_row_major() {
-        // The reach bound alone accepts `[4, 4]` with strides `[0, 0]` over one element (it touches just that one), which is why a kernel
-        // that reads the tensor densely needs `is_row_major` as well as `required_len`.
+    fn a_broadcast_matrix_reaches_one_element_and_is_not_row_major() {
+        // A `[4, 4]` view with strides `[0, 0]` over one element reaches one element and is not row-major: both predicates are needed.
         assert_eq!(required_len(&[4, 4], &[0, 0]), Some(1));
         assert!(!is_row_major(&[4, 4], &[0, 0]));
         assert!(is_row_major(&[4, 4], &contiguous_stride([4, 4])));

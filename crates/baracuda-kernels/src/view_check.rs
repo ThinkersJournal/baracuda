@@ -102,8 +102,8 @@ pub(crate) fn check_dense<V: View>(view: &V) -> Result<()> {
     }
 }
 
-/// For kernels that ignore `stride` and read `Π shape` contiguous elements from the slice start: the view must BE row-major contiguous
-/// (otherwise the kernel reads other elements than the view names), and its slice must hold `Π shape` ([`check_dense`]).
+/// For kernels that read `Π shape` contiguous elements from the slice start: the view must be row-major contiguous and its slice must
+/// hold `Π shape` ([`check_dense`]).
 pub(crate) fn check_dense_contiguous<V: View>(view: &V) -> Result<()> {
     if !view.is_dense_row_major() {
         return Err(Error::InvalidProblem(
@@ -250,9 +250,8 @@ mod tests {
     }
 
     #[test]
-    fn a_broadcast_view_over_one_element_passes_the_reach_check_but_not_the_dense_one() {
-        // Control: the reach check alone accepts a [4, 4] view with strides [0, 0] over a single element (it touches one element), which
-        // is what a stride-ignoring kernel must never be handed.
+    fn a_broadcast_view_is_refused_as_not_row_major() {
+        // A `[4, 4]` view with strides `[0, 0]` over one element fits its slice but is not row-major.
         let broadcast = mock(&[4, 4], &[0, 0], 1);
         assert!(check_fits(&broadcast).is_ok());
         assert!(matches!(
