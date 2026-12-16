@@ -27,6 +27,13 @@
 //! The pointers plus the block must fit the classic 4 KB kernel-parameter limit and every buffer's rank must be
 //! declared and at most [`MAX_RANK`]; otherwise the kernel is declined by name.
 //!
+//! # Pointer locals (ROADMAP U9c)
+//!
+//! A pointer local is a native C pointer (`T*`, `const T*` if it can name a `Read` buffer) in the space its declaration writes
+//! (`Global`, `Shared` or `Private`). `SetPtr` (`Base`, `Offset`, `Select`) assigns an address expression and `Place::Ptr` is an
+//! indexed access through it. No tag, base id, bounds or array of pointers exists in the output, and a space is never inferred or
+//! tested at run time: a `Generic` space, `StorePtr`, `PtrExpr::Element`, `FromInt`, `FromArray` and `PtrToInt` are refused by name.
+//!
 //! # What stage 2 lowers
 //!
 //! `Let`, `Load`, `Assign`, `Store`, `If`, `For`, `While`, `Break`, `Continue`, `Return` and a `Block`-scope
@@ -119,8 +126,8 @@ use unpopped::exec::{ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr, UnaryOp};
 use unpopped::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CacheHint, CallArg, CollectiveKind, KernelFn,
-    LaunchStream, Major, Module, OperandLayout, ParamKind, Place, ShuffleMode, Stmt, Swizzle,
-    TensorMapField, VoteKind, check_kernel, check_module,
+    LaunchStream, Major, Module, OperandLayout, ParamKind, Place, PtrBase, PtrExpr, ShuffleMode,
+    Stmt, Swizzle, TensorMapField, VoteKind, check_kernel, check_module,
 };
 use unpopped::kernel_interface::{KernelInterface, LaunchBounds, ParamsBlock, ParamsBlockField};
 use unpopped::types::{Ty, infer_ty_in};
@@ -423,6 +430,8 @@ struct Cx<'a> {
     children: &'a [Child],
     /// The kernel launches a grid (needs the device runtime).
     launch_used: bool,
+    /// Per local: it is a pointer that names read-only memory, so its C type is `const T*`.
+    ptr_const: Vec<bool>,
 }
 
 /// One launched function under one block shape, as the launching kernel names it.
@@ -650,6 +659,11 @@ impl Cx<'_> {
                 self.line(&format!("long long {o} = (long long)({v});"));
                 self.line(&format!("if ({o} < 0 || {o} >= {n}) __trap();"));
                 Ok(format!("{prefix}{alloc}[{o}]"))
+            }
+            Place::Ptr { local, offset } => {
+                self.pointer_decl(*local)?;
+                let v = self.ex(offset)?;
+                Ok(format!("l{local}[(long long)({v})]"))
             }
             other => Err(refuse(format!(
                 "kernel `{}`: place `{}` is not lowered yet",
@@ -1074,6 +1088,78 @@ impl Cx<'_> {
         self.depth -= 1;
         self.line("}");
         Ok(())
+    }
+
+    /// A pointer local of a space this lowering writes: `Global`, `Shared` or `Private`, one pointer (not an array of them).
+    fn pointer_decl(&self, local: u32) -> Result<MemorySpace, LowerError> {
+        let d = &self.k.locals[local as usize];
+        match (d.pointer, d.array) {
+            (
+                Some(s @ (MemorySpace::Global | MemorySpace::Shared | MemorySpace::Private)),
+                None,
+            ) => Ok(s),
+            (Some(other), None) => Err(refuse(format!(
+                "kernel `{}`: pointer local {local} in space {other:?} is not lowered by the CUDA backend yet (a written Global, Shared or Private space only)",
+                self.k.name
+            ))),
+            (_, Some(_)) => Err(refuse(format!(
+                "kernel `{}`: pointer local {local} is an array of pointers: not lowered by the CUDA backend yet",
+                self.k.name
+            ))),
+            (None, None) => Err(refuse(format!(
+                "kernel `{}`: local {local} is not a pointer",
+                self.k.name
+            ))),
+        }
+    }
+
+    /// The C spelling of a `PtrExpr`: always a native address expression of the local's declared type.
+    fn ptr_expr(&mut self, e: &PtrExpr) -> Result<String, LowerError> {
+        match e {
+            PtrExpr::Base { base, index } => {
+                let i = self.ex(index)?;
+                match base {
+                    PtrBase::Buffer(b) => {
+                        // Element 0 is the view origin and strides are ignored, as for the interpreter's raw access.
+                        Ok(format!("(p{b} + a.b{b}_base + (long long)({i}))"))
+                    }
+                    PtrBase::Alloc(a) => {
+                        let decl = &self.k.allocs[*a as usize];
+                        let prefix = match decl.space {
+                            MemorySpace::Shared => "sh",
+                            MemorySpace::Private => "pv",
+                            other => {
+                                return Err(refuse(format!(
+                                    "kernel `{}`: a pointer into allocation `{}` ({other:?}) is not lowered",
+                                    self.k.name, decl.name
+                                )));
+                            }
+                        };
+                        Ok(format!("({prefix}{a} + (long long)({i}))"))
+                    }
+                    other => Err(refuse(format!(
+                        "kernel `{}`: pointer base `{other:?}` is not lowered",
+                        self.k.name
+                    ))),
+                }
+            }
+            PtrExpr::Offset { from, by } => {
+                self.pointer_decl(*from)?;
+                let b = self.ex(by)?;
+                Ok(format!("(l{from} + (long long)({b}))"))
+            }
+            PtrExpr::Select { cond, then, els } => {
+                self.pointer_decl(*then)?;
+                self.pointer_decl(*els)?;
+                let c = self.ex(cond)?;
+                Ok(format!("((({c}) != 0) ? l{then} : l{els})"))
+            }
+            other => Err(refuse(format!(
+                "kernel `{}`: statement `SetPtr` with the pointer expression `{}` is not lowered by the CUDA backend yet (a host pointer array, an array element and an integer-to-pointer conversion)",
+                self.k.name,
+                variant_name(&format!("{other:?}"))
+            ))),
+        }
     }
 
     fn block(&mut self, b: &Block) -> Result<(), LowerError> {
@@ -1574,6 +1660,10 @@ impl Cx<'_> {
                 }
                 self.depth -= 1;
                 self.line("}");
+            }
+            Stmt::SetPtr { local, value } => {
+                let v = self.ptr_expr(value)?;
+                self.line(&format!("l{local} = {v};"));
             }
             other => {
                 return Err(refuse(format!(
@@ -2477,6 +2567,81 @@ const WGMMA_REGISTER_BARRIER: &str = "// wgmma register barrier";
 
 /// The C type of an allocation's element: the typed table, plus `U64` (an `mbarrier` object is a 64-bit word, and the published
 /// `unpopped::fixtures` declare it `U64`; it is spelled only for allocations, never loaded or stored as a value).
+/// Which pointer locals name read-only memory: one set from a `Read` buffer, or from a local that is (a `Select` is read-only if
+/// either arm is, so the C type admits both). Settled by iterating, as a local can be set from one set later in the body.
+fn pointer_constness(k: &KernelFn) -> Vec<bool> {
+    fn walk(b: &Block, f: &mut dyn FnMut(&Stmt)) {
+        for s in &b.0 {
+            f(s);
+            match s {
+                Stmt::If { then, els, .. } => {
+                    walk(then, f);
+                    walk(els, f);
+                }
+                Stmt::For { body, .. } | Stmt::While { body, .. } => walk(body, f),
+                _ => {}
+            }
+        }
+    }
+    let mut c = vec![false; k.locals.len()];
+    loop {
+        let before = c.clone();
+        walk(&k.body, &mut |s| {
+            if let Stmt::SetPtr { local, value } = s {
+                let ro = match value {
+                    PtrExpr::Base {
+                        base: PtrBase::Buffer(b),
+                        ..
+                    } => matches!(
+                        k.params.get(*b as usize).map(|p| &p.kind),
+                        Some(ParamKind::Buffer {
+                            role: BufferRole::Read,
+                            ..
+                        })
+                    ),
+                    PtrExpr::Offset { from, .. } => c[*from as usize],
+                    PtrExpr::Select { then, els, .. } => c[*then as usize] || c[*els as usize],
+                    _ => false,
+                };
+                if ro {
+                    c[*local as usize] = true;
+                }
+            }
+        });
+        if c == before {
+            return c;
+        }
+    }
+}
+
+/// The C type of pointer local `i`: `T*`, or `const T*` when `constness` says it can name read-only memory.
+fn pointer_ctype(k: &KernelFn, i: u32, constness: &[bool]) -> Result<String, LowerError> {
+    let d = &k.locals[i as usize];
+    if d.array.is_some() || d.lanes != 1 {
+        return Err(refuse(format!(
+            "kernel `{}`: pointer local {i} is an array of pointers or a packed pointer: not lowered by the CUDA backend yet",
+            k.name
+        )));
+    }
+    if !matches!(
+        d.pointer,
+        Some(MemorySpace::Global | MemorySpace::Shared | MemorySpace::Private)
+    ) {
+        return Err(refuse(format!(
+            "kernel `{}`: pointer local {i} in space {:?} is not lowered by the CUDA backend yet (a written Global, Shared or Private space only)",
+            k.name, d.pointer
+        )));
+    }
+    let t = alloc_ctype(d.elem).ok_or_else(|| {
+        refuse(format!(
+            "kernel `{}`: no CUDA spelling for the pointee of local {i}",
+            k.name
+        ))
+    })?;
+    let q = if constness[i as usize] { "const " } else { "" };
+    Ok(format!("{q}{t}*"))
+}
+
 fn alloc_ctype(elem: ElementKind) -> Option<String> {
     match elem {
         ElementKind::U64 => Some("unsigned long long".to_string()),
@@ -2896,6 +3061,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         flagged: false,
         children,
         launch_used: false,
+        ptr_const: pointer_constness(k),
     };
     for (i, p) in k.params.iter().enumerate() {
         match &p.kind {
@@ -2934,6 +3100,14 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
                 let t = alloc_ctype(a.elem).unwrap_or_default();
                 cx.line(&format!("__shared__ {t} sh{i}[{n}];"));
             }
+        }
+    }
+    // Pointer locals (ROADMAP U9c): each is a native C pointer in its written space, declared up front and only ever assigned by a
+    // `SetPtr`. No address, tag or bounds travels with it.
+    for (i, d) in k.locals.iter().enumerate() {
+        if d.pointer.is_some() && d.array.is_none() {
+            let t = pointer_ctype(k, i as u32, &cx.ptr_const)?;
+            cx.line(&format!("{t} l{i} = nullptr;"));
         }
     }
     if k.launch.is_none() {
