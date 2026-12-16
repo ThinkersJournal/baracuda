@@ -1265,9 +1265,6 @@ mod dispatch {
             | (_, ElementKind::U256)
             | (_, ElementKind::F8E3M4)
             | (_, ElementKind::F8UE4M3)
-            | (_, ElementKind::F8UE5M3)
-            | (_, ElementKind::I2)
-            | (_, ElementKind::U2)
             | (_, ElementKind::Complex64)
             | (_, ElementKind::Complex128) => 3,
         }
@@ -1344,9 +1341,6 @@ mod dispatch {
             | (_, ElementKind::U256)
             | (_, ElementKind::F8E3M4)
             | (_, ElementKind::F8UE4M3)
-            | (_, ElementKind::F8UE5M3)
-            | (_, ElementKind::I2)
-            | (_, ElementKind::U2)
             | (_, ElementKind::Complex64)
             | (_, ElementKind::Complex128) => 0,
         }
@@ -1445,9 +1439,6 @@ mod dispatch {
             | (_, ElementKind::U256)
             | (_, ElementKind::F8E3M4)
             | (_, ElementKind::F8UE4M3)
-            | (_, ElementKind::F8UE5M3)
-            | (_, ElementKind::I2)
-            | (_, ElementKind::U2)
             | (_, ElementKind::Complex64)
             | (_, ElementKind::Complex128) => 3,
         }
@@ -2117,9 +2108,6 @@ mod dispatch {
             | ElementKind::U256
             | ElementKind::F8E3M4
             | ElementKind::F8UE4M3
-            | ElementKind::F8UE5M3
-            | ElementKind::I2
-            | ElementKind::U2
             | ElementKind::Complex64
             | ElementKind::Complex128 => 0,
         }
@@ -2189,9 +2177,6 @@ mod dispatch {
             | ElementKind::U256
             | ElementKind::F8E3M4
             | ElementKind::F8UE4M3
-            | ElementKind::F8UE5M3
-            | ElementKind::I2
-            | ElementKind::U2
             | ElementKind::Complex64
             | ElementKind::Complex128 => 0,
         }
@@ -2258,9 +2243,6 @@ mod dispatch {
             | ElementKind::U256
             | ElementKind::F8E3M4
             | ElementKind::F8UE4M3
-            | ElementKind::F8UE5M3
-            | ElementKind::I2
-            | ElementKind::U2
             | ElementKind::Complex64
             | ElementKind::Complex128 => 3,
         }
@@ -2366,9 +2348,6 @@ mod dispatch {
             | ElementKind::U256
             | ElementKind::F8E3M4
             | ElementKind::F8UE4M3
-            | ElementKind::F8UE5M3
-            | ElementKind::I2
-            | ElementKind::U2
             | ElementKind::Complex64
             | ElementKind::Complex128 => 3,
         }
