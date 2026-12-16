@@ -71,6 +71,8 @@ jobs:
         run: |
           command -v cl
           [ -n "$INCLUDE" ] && [ -n "$LIB" ] || { echo "INCLUDE or LIB is empty"; exit 1; }
+          [ -f "$CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER" ] || { echo "the MSVC linker is not named"; exit 1; }
+          echo "linker: $CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"
           echo "INCLUDE entries: $(echo "$INCLUDE" | tr ';' '\n' | grep -c .), LIB entries: $(echo "$LIB" | tr ';' '\n' | grep -c .)"
       # Where each step's last passing record is kept between runs (outside the checkout, which is cleaned), so a skip count that
       # ROSE is reported. Only runs of main read or write it.
