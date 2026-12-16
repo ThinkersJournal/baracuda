@@ -111,7 +111,7 @@
 //!
 //! Everything else is declined by name: any other statement (named by its variant, so a new `Stmt` variant is
 //! named too), any other expression node, a `Subgroup`, `Cluster` or `Device` barrier, a cluster or multi-device
-//! launch, a dynamic or non-`Shared` allocation, a result local (a callee), a packed local, `ClusterPeer`,
+//! launch, a dynamic allocation other than one `Shared` array per kernel (never in a launched function), a result local, a packed local, `ClusterPeer`,
 //! `Peer` and `Multicast` places.
 
 use unpopped::backend::{GeneratedKernel, LowerError, Spelling};
@@ -560,6 +560,9 @@ impl Cx<'_> {
                 let from = self.scalar_ty(x)?;
                 spelled(typed::cast(self.ex(x)?, from, *spec))?
             }
+            ScalarExpr::IntOp3(op, a, b, c) => {
+                crate::int_op3::spell(*op, &self.ex(a)?, &self.ex(b)?, &self.ex(c)?)
+            }
             other => {
                 return Err(refuse(format!(
                     "kernel `{}`: expression node `{}` is not lowered by the CUDA backend yet",
@@ -615,11 +618,17 @@ impl Cx<'_> {
             }
             Place::Alloc { alloc, index } => {
                 let decl = &self.k.allocs[*alloc as usize];
-                let Extent::Static(n) = decl.extent else {
-                    return Err(refuse(format!(
-                        "kernel `{}`: allocation `{}` has a dynamic extent (not lowered yet)",
-                        self.k.name, decl.name
-                    )));
+                let n = match decl.extent {
+                    Extent::Static(n) => n.to_string(),
+                    Extent::Param(local) if matches!(decl.space, MemorySpace::Shared) => {
+                        format!("(long long)({})", self.local_name(local))
+                    }
+                    _ => {
+                        return Err(refuse(format!(
+                            "kernel `{}`: allocation `{}` has a dynamic extent (not lowered yet)",
+                            self.k.name, decl.name
+                        )));
+                    }
                 };
                 let prefix = match decl.space {
                     MemorySpace::Shared => "sh",
@@ -2568,6 +2577,17 @@ pub(crate) fn lower_launch_module(m: &Module, entry: u32) -> Result<GeneratedKer
                 kernel.name
             )));
         }
+        // A device-side launch passes no dynamic shared size.
+        if kernel
+            .allocs
+            .iter()
+            .any(|a| matches!(a.extent, Extent::Param(_)))
+        {
+            return Err(refuse(format!(
+                "kernel `{}`: a launched function with a dynamic allocation is not lowered by the CUDA backend yet",
+                kernel.name
+            )));
+        }
         kernel.launch = Some(LaunchShape::new(block, [1, 1, 1]));
         let mut id = ident(&kernel.name);
         if shapes.iter().filter(|s| s.0 == callee).count() > 1 {
@@ -2735,6 +2755,17 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
                     )));
                 }
             }
+            // Shared memory sized at launch (`Extent::Param`) is `extern __shared__`: one region, so one such allocation per kernel. The
+            // launcher passes `count * element size` as the dynamic shared bytes ([`KernelInterface::dynamic_shared`] names the parameter);
+            // the bounds check trusts that count.
+            (MemorySpace::Shared, Extent::Param(_)) => {
+                if alloc_ctype(a.elem).is_none() {
+                    return Err(refuse(format!(
+                        "kernel `{}`: dynamic allocation `{}` of element type {:?} has no CUDA spelling",
+                        k.name, a.name, a.elem
+                    )));
+                }
+            }
             // A `Private` allocation is a per-thread register array (`pv<i>`), declared at the top of the kernel (ROADMAP S12a-4).
             (MemorySpace::Private, Extent::Static(_)) => {
                 if alloc_ctype(a.elem).is_none() && half_ctype(a.elem).is_none() {
@@ -2766,11 +2797,23 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
             }
             (space, extent) => {
                 return Err(refuse(format!(
-                    "kernel `{}`: allocation `{}` ({space:?}, {extent:?}) is not lowered yet (static `Shared` and `Private` arrays and `Tensor` allocations only)",
+                    "kernel `{}`: allocation `{}` ({space:?}, {extent:?}) is not lowered yet (`Shared` arrays, static `Private` arrays and `Tensor` allocations only)",
                     k.name, a.name
                 )));
             }
         }
+    }
+
+    if k.allocs
+        .iter()
+        .filter(|a| matches!(a.extent, Extent::Param(_)))
+        .count()
+        > 1
+    {
+        return Err(refuse(format!(
+            "kernel `{}`: more than one dynamic allocation is not lowered (CUDA has one dynamic shared region)",
+            k.name
+        )));
     }
 
     let block = layout(k)?;
@@ -2844,6 +2887,10 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         }
     }
     for (i, a) in k.allocs.iter().enumerate() {
+        if let Extent::Param(_) = a.extent {
+            let t = alloc_ctype(a.elem).unwrap_or_default();
+            cx.line(&format!("extern __shared__ {t} sh{i}[];"));
+        }
         if let Extent::Static(n) = a.extent {
             if matches!(a.space, MemorySpace::Tensor) {
                 // The tensor-memory address `tcgen05.alloc` writes (one word per block); an ordinary access to it is refused.
@@ -2886,6 +2933,13 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     // A tensor-map copy's shared tile is declared 128-byte aligned (a half tile already is).
     for &d in &cx.tile_allocs {
         let decl = &k.allocs[d as usize];
+        // An alignment cannot be stated on the dynamic region.
+        if matches!(decl.extent, Extent::Param(_)) {
+            return Err(refuse(format!(
+                "kernel `{}`: a tensor-map access to dynamic allocation `{}` is not lowered",
+                k.name, decl.name
+            )));
+        }
         if let Some(t) = alloc_ctype(decl.elem) {
             cx.out = cx.out.replace(
                 &format!("__shared__ {t} sh{d}["),
@@ -2928,6 +2982,10 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.atomicity_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tensormap.replace swizzle_atomicity needs sm_100 or newer\"\n#endif\n");
+    }
+    let dp4a_used = cx.out.contains("\"dp4a.");
+    if dp4a_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 610\n#error \"dp4a needs sm_61 or newer\"\n#endif\n");
     }
     if cx.mma_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mma.sync needs sm_80 or newer\"\n#endif\n");
@@ -2982,6 +3040,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.atomicity_used {
         iface = iface.with_requires("tensormap.replace swizzle_atomicity (sm_100 or newer)");
+    }
+    if dp4a_used {
+        iface = iface.with_requires("dp4a (sm_61 or newer)");
     }
     if cx.mma_used {
         iface = iface.with_requires("mma.sync (sm_80 or newer)");
