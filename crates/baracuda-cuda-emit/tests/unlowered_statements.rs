@@ -114,14 +114,16 @@ fn a_subgroup_launch_without_32_and_a_cluster_launch_are_refused_by_the_emitter(
     check_kernel(&k).expect("well-formed");
     Cuda.lower_kernel(&k)
         .expect("a 32-lane subgroup launch lowers");
-    // A cluster launch is still refused.
+    // A cluster launch is stated at compile time (sm_90 or newer); one that is not whole clusters is refused.
     let k = kernel(vec![Stmt::Return]).with_launch({
         let mut l = LaunchShape::new([128, 1, 1], [2, 1, 1]);
         l.cluster = Some([2, 1, 1]);
         l
     });
-    if check_kernel(&k).is_ok() {
-        let d = format!("{:?}", Cuda.lower_kernel(&k).expect_err("a cluster launch"));
-        assert!(d.contains("cluster") && !d.contains("ill-formed"), "{d}");
-    }
+    check_kernel(&k).expect("well-formed");
+    let src = Cuda
+        .lower_kernel(&k)
+        .expect("a cluster launch lowers")
+        .source;
+    assert!(src.contains("__cluster_dims__(2, 1, 1)"), "{src}");
 }
