@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.280 - 2026-12-15
+
+`baracuda-cuda-emit`: `WgmmaFence`, `Wgmma`, `WgmmaCommit` and `WgmmaWait` lower (ROADMAP S3): `m64nNk16` for `F16` / `Bf16` operands in unswizzled `Canonical` layouts, K-major or MN-major, with an `F32` accumulator and matrix descriptors derived from the allocation and layout. Other forms are refused by name. NVRTC and `ptxas -arch=sm_90a` accept the output; it has not run on hardware (none here).
+
 ## 0.1.0-alpha.279 - 2026-12-14
 
 `baracuda-nvimagecodec`: `Image::new_planar_rgb8` decodes into three planes, R then G then B (ROADMAP SA-34).
