@@ -190,15 +190,15 @@ impl HyperConnectionDynamicPlan {
 
     /// Check `args` against the descriptor (shapes, contiguity, buffer sizes).
     pub fn can_implement(&self, args: &HyperConnectionDynamicArgs<'_>) -> Result<()> {
-        crate::view_check::check_fits(&args.x_expanded)?;
-        crate::view_check::check_fits(&args.rmsnorm_weight)?;
-        crate::view_check::check_fits(&args.phi_pre)?;
-        crate::view_check::check_fits(&args.phi_post)?;
-        crate::view_check::check_fits(&args.phi_res)?;
-        crate::view_check::check_fits(&args.b_pre)?;
-        crate::view_check::check_fits(&args.b_post)?;
-        crate::view_check::check_fits(&args.b_res)?;
-        crate::view_check::check_fits(&args.out)?;
+        crate::view_check::check_dense_contiguous(&args.x_expanded)?;
+        crate::view_check::check_dense_contiguous(&args.rmsnorm_weight)?;
+        crate::view_check::check_dense_contiguous(&args.phi_pre)?;
+        crate::view_check::check_dense_contiguous(&args.phi_post)?;
+        crate::view_check::check_dense_contiguous(&args.phi_res)?;
+        crate::view_check::check_dense_contiguous(&args.b_pre)?;
+        crate::view_check::check_dense_contiguous(&args.b_post)?;
+        crate::view_check::check_dense_contiguous(&args.b_res)?;
+        crate::view_check::check_dense_contiguous(&args.out)?;
         let (b, n, c) = (self.desc.batch, self.desc.n_streams, self.desc.hidden_dim);
         let shape = |ok: bool, what: &'static str| -> Result<()> {
             if ok {

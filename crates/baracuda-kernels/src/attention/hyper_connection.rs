@@ -584,12 +584,12 @@ impl<T: Element> HyperConnectionPlan<T> {
 
     /// Validate args against the descriptor.
     pub fn can_implement(&self, args: &HyperConnectionArgs<'_, T>) -> Result<()> {
-        crate::view_check::check_fits(&args.x_expanded)?;
-        crate::view_check::check_fits(&args.rmsnorm_weight)?;
-        crate::view_check::check_fits(&args.h_pre)?;
-        crate::view_check::check_fits(&args.h_post)?;
-        crate::view_check::check_fits(&args.h_res)?;
-        crate::view_check::check_fits(&args.out)?;
+        crate::view_check::check_dense_contiguous(&args.x_expanded)?;
+        crate::view_check::check_dense_contiguous(&args.rmsnorm_weight)?;
+        crate::view_check::check_dense_contiguous(&args.h_pre)?;
+        crate::view_check::check_dense_contiguous(&args.h_post)?;
+        crate::view_check::check_dense_contiguous(&args.h_res)?;
+        crate::view_check::check_dense_contiguous(&args.out)?;
         let b = self.desc.batch;
         let n = self.desc.n_streams;
         let c = self.desc.hidden_dim;
@@ -772,12 +772,12 @@ impl<T: Element> HyperConnectionPlan<T> {
     }
 
     fn check_backward_fits(args: &HyperConnectionBackwardArgs<'_, T>) -> Result<()> {
-        crate::view_check::check_fits(&args.d_out)?;
-        crate::view_check::check_fits(&args.d_x_expanded)?;
-        crate::view_check::check_fits(&args.d_rmsnorm_weight)?;
-        crate::view_check::check_fits(&args.d_h_pre)?;
-        crate::view_check::check_fits(&args.d_h_post)?;
-        crate::view_check::check_fits(&args.d_h_res)
+        crate::view_check::check_dense_contiguous(&args.d_out)?;
+        crate::view_check::check_dense_contiguous(&args.d_x_expanded)?;
+        crate::view_check::check_dense_contiguous(&args.d_rmsnorm_weight)?;
+        crate::view_check::check_dense_contiguous(&args.d_h_pre)?;
+        crate::view_check::check_dense_contiguous(&args.d_h_post)?;
+        crate::view_check::check_dense_contiguous(&args.d_h_res)
     }
 
     /// Static-H backward (Tier 2). The plan must come from

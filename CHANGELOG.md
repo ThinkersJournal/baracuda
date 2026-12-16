@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.296 - 2026-12-16
+
+`HyperConnectionPlan::can_implement` and `run_backward`, and `HyperConnectionDynamicPlan::can_implement`, require each tensor view to be row-major contiguous (an axis of extent 1 may carry any stride) and its backing slice to hold the whole extent. New `view_check::check_dense_contiguous` and `baracuda_kernels_types::is_row_major`, with host tests for `is_row_major` and stand-in-view tests of the check that run with the device tests.
+
 ## 0.1.0-alpha.295 - 2026-12-16
 
 The CUDA emitter now lowers the Unpopped 0.143 forms it declined, NVIDIA only. `MbarArriveDrop` lowers to `mbarrier.arrive_drop` and is declined by name where the same barrier also counts a copy's completion (a transaction count). `BulkWait` with `read` lowers to `cp.async.bulk.wait_group.read`. `PrefetchBulk` lowers to `cp.async.bulk.prefetch.L2.global` with no destination, tensor map or coordinate (a byte count that is a non-zero multiple of 16). A pointer array listed in `shared_pointer_arrays` is declared `__shared__`. A launch with cluster dimensions lowers with `__cluster_dims__` (sm_90; whole clusters of at most 8 blocks; a fallback shape and a multi-device launch stay declined), and `PtrExpr::Peer` lowers to `mapa.u64` from a `Shared` pointer into a local declared in the `ClusterShared` space, with a trap when the rank is outside the cluster; a pointer that may name any space is never mapped. Unpopped is pinned to 0.143.7. Pointer parameters and pointer call arguments need `Stmt::Call`, which this emitter does not lower, so they stay declined. Verified: the new tests (lowered source read, declines by name, and NVRTC compiles every new spelling for sm_90); not run on a device (the box is sm_89).
