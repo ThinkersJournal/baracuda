@@ -32,11 +32,24 @@ def msvc_env():
     if os.name != "nt" or shutil.which("cl"):
         return env
     vswhere = pathlib.Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
-    install = subprocess.run(
-        [str(vswhere), "-latest", "-products", "*", "-property", "installationPath"],
-        check=True, capture_output=True, text=True,
-    ).stdout.strip()
-    bat = pathlib.Path(install) / "VC/Auxiliary/Build/vcvars64.bat"
+    # `-latest` skips an install that vswhere reports as incomplete (`isComplete: false`, as on the self-hosted runner), and then
+    # prints nothing: an empty path made `bat` relative and `call` fail with a bare exit 1. Fall back to every instance, newest last,
+    # and take the first that actually has the VC tools.
+    bat = None
+    for query in (["-latest"], ["-all"]):
+        found = subprocess.run(
+            [str(vswhere), *query, "-products", "*", "-property", "installationPath"],
+            check=True, capture_output=True, text=True,
+        ).stdout.split("\n")
+        for install in reversed([line.strip() for line in found if line.strip()]):
+            cand = pathlib.Path(install) / "VC/Auxiliary/Build/vcvars64.bat"
+            if cand.is_file():
+                bat = cand
+                break
+        if bat:
+            break
+    if bat is None:
+        sys.exit("check-helper-instantiation: no Visual Studio install with VC/Auxiliary/Build/vcvars64.bat (vswhere found none)")
     out = subprocess.run(
         f'call "{bat}" >nul && set', shell=True, check=True, capture_output=True, text=True,
     ).stdout
