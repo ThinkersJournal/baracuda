@@ -85,18 +85,17 @@ fn arrive_and_drop_lowers_to_the_plain_spelling() {
 fn arrive_and_drop_is_declined_where_the_barrier_counts_a_copy() {
     // `MbarExpectTx` and `MbarCompleteTx` are themselves not lowered yet, so the kernel is declined before the drop is reached: only the
     // arrival that adds a transaction count gets this far.
-    for counting in [Stmt::MbarArrive {
+    let counting = Stmt::MbarArrive {
         bar: bar(),
         tx: Some(u(16)),
-    }] {
-        let k = kernel(
-            "drop_counting",
-            vec![],
-            vec![init(), counting, Stmt::MbarArriveDrop { bar: bar() }],
-        );
-        let why = declined(&k);
-        assert!(why.contains("MbarArriveDrop"), "{why}");
-    }
+    };
+    let k = kernel(
+        "drop_counting",
+        vec![],
+        vec![init(), counting, Stmt::MbarArriveDrop { bar: bar() }],
+    );
+    let why = declined(&k);
+    assert!(why.contains("MbarArriveDrop"), "{why}");
 }
 
 #[test]
