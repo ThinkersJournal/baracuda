@@ -151,7 +151,7 @@ pub struct Cuda;
 
 impl Cuda {
     /// Lower the `entry` function of `module` with every grid it launches by `LaunchGrid` (CUDA dynamic parallelism, ROADMAP U49):
-    /// one source, the entry's symbol and interface. A `Call` is still declined. NVIDIA only.
+    /// one source, the entry's symbol and interface. A function reached by `Call` is emitted once as a plain `__device__` function and called plainly at each site. NVIDIA only.
     ///
     /// # Errors
     /// [`LowerError::UnsupportedKernel`] by name, as for [`Backend::lower_kernel`].
