@@ -144,7 +144,7 @@ pub const CUDA: Frontend =
 
 /// CUDA's two-argument math calls: Unpopped's defaults plus C `pow`, the double-precision
 /// spelling of `powf` (the C++ overloads return the argument type, `float` or `double`; the
-/// walker converts mixed arguments to the wider type). Both lift to [`BinaryOp::Pow`], which
+/// walker converts mixed arguments to the wider type). Both lift to `BinaryOp::Pow`, which
 /// claims C `pow` semantics and no bit-exactness against the device libm. `__powf` is not
 /// mapped: it is the fast-math spelling and stays a decline.
 pub fn cuda_binary_fn(name: &str) -> Option<unpopped::ir::BinaryOp> {
