@@ -46,7 +46,7 @@
 //! # What stage 2 lowers
 //!
 //! `Let`, `Load`, `Assign`, `Store`, `If`, `For`, `While`, `Break`, `Continue`, `Return` and a `Block`-scope
-//! `Barrier`; a launch shape (`blockIdx`/`threadIdx`/`blockDim`/`gridDim` for `Exec`, `__launch_bounds__`),
+//! `Barrier`; a launch shape (`blockIdx`/`threadIdx`/`blockDim`/`gridDim` for `Exec`, `__launch_bounds__`, and `__cluster_dims__` for a cluster launch),
 //! static `Shared` allocations (`__shared__`), and the expressions `Const`, `ConstInt`, `Local`, `Exec`,
 //! `Add`/`Sub`/`Mul` (wrapping on integers), float `Div`, the float `Neg`/`Abs`/`Sqrt`/`Floor`/`Ceil`/`Trunc`/`Round`, the six comparisons and `Cast`. Types: `F32`, `F64`,
 //! `I32`, `U32` and `I64` for locals and every value; buffers may have any element type of the CUDA type table
@@ -3252,12 +3252,33 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         }
     }
     let mut bounds = None;
+    let mut cluster = None;
     if let Some(l) = &k.launch {
-        if l.cluster.is_some() || l.devices != 1 {
+        if l.devices != 1 {
             return Err(refuse(format!(
-                "kernel `{}`: a cluster or multi-device launch is not lowered yet (stage 2 lowers a block and a grid)",
+                "kernel `{}`: a multi-device launch is not lowered yet (stage 2 lowers a block and a grid)",
                 k.name
             )));
+        }
+        // A thread block cluster is stated at compile time (`__cluster_dims__`, sm_90 or newer): a grid of whole clusters, at most the
+        // portable 8 blocks. A fallback cluster shape and a dependent launch are not lowered.
+        if let Some(c) = l.cluster {
+            let blocks: u64 = c.iter().map(|d| u64::from(*d)).product();
+            if l.fallback_cluster.is_some() || l.dependent_launch {
+                return Err(refuse(format!(
+                    "kernel `{}`: a cluster launch with a fallback cluster shape or a dependent launch is not lowered",
+                    k.name
+                )));
+            }
+            if !(1..=8).contains(&blocks)
+                || c.iter().zip(l.grid).any(|(d, g)| *d == 0 || g % d != 0)
+            {
+                return Err(refuse(format!(
+                    "kernel `{}`: a cluster of {c:?} blocks on a grid of {:?} is not lowered (1 to 8 blocks, the grid whole clusters)",
+                    k.name, l.grid
+                )));
+            }
+            cluster = Some(c);
         }
         // ROADMAP S12a-4: a subgroup launch is lowered when the requested range contains 32, the size of an NVIDIA warp, and the block is
         // whole warps (the subgroup is the warp: the collectives and `Tcgen05Ld` already assume it).
@@ -3519,6 +3540,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     if cx.tcgen05_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tcgen05 needs sm_100a\"\n#endif\n");
     }
+    if cluster.is_some() {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \"a thread block cluster launch needs sm_90\"\n#endif\n");
+    }
     if cx.mapa_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \"mapa (a pointer into another block's shared memory) needs sm_90\"\n#endif\n");
     }
@@ -3554,10 +3578,13 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         notes.push_str("// Lowers LaunchGrid for CUDA on NVIDIA only (board 539).\n");
     }
     let bounds_attr = bounds.map_or(String::new(), |t| format!("__launch_bounds__({t}) "));
+    let cluster_attr = cluster.map_or(String::new(), |[x, y, z]| {
+        format!("__cluster_dims__({x}, {y}, {z}) ")
+    });
     let mut params = ptrs;
     params.push(format!("{sname} a"));
     let signature = format!(
-        "extern \"C\" __global__ void {bounds_attr}{name}({})",
+        "extern \"C\" __global__ void {cluster_attr}{bounds_attr}{name}({})",
         params.join(", ")
     );
 
@@ -3581,6 +3608,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.wgmma_used {
         iface = iface.with_requires("wgmma (sm_90a only)");
+    }
+    if cluster.is_some() {
+        iface = iface.with_requires("a thread block cluster launch (sm_90 or newer)");
     }
     if cx.mapa_used {
         iface = iface
