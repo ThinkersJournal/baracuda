@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.286 - 2026-12-15
+
+`Hip` implements the neutral generator's `Backend` for AMD (HIP C++). Stage 1 lowers the kernel-layer memory and control subset (`Let`, `Load`, `Assign`, `Store`, `If`, `For`, `While`, `Break`, `Continue`, `Return`, a block `Barrier` as `__syncthreads()`, static `__shared__` arrays, thread/block builtins, `__launch_bounds__`) with the same argument block (ABI B) as `baracuda-cuda-emit`. Everything NVIDIA-specific (`cp.async`, `Mbar*`, `CopyBulk`, `GridDep*`, `Wgmma*`, `Tcgen05*`, `ldmatrix`/`stmatrix`, named and cluster barriers) and everything whose AMD semantics are unchecked (warp collectives, `Cast`/`Fma`/`Bitcast`, a subgroup size) is declined by name with the reason; a HIP emitter declines the NVIDIA-specific statements, it does not translate them. The crate keeps the Unpopped version it works with (one-version exception), is `publish = false` until the PM allocates a release, and joins the driver-free CI lists (build, clippy, test, doc, and the 1.88 MSRV set). A kernel that sets a field this stage does not read (an allocation's alignment or layout, a pointer or array local, a dependent launch, another program model) is declined, not lowered without it. **Not compiled with `hipcc`** (no ROCm here): tests pin the source shape, and the `nvrtc-syntax-check` feature compiles the text with NVRTC as a C++ syntax check only.
+
 ## 0.1.0-alpha.285 - 2026-12-15
 
 `GgufMmvqIndexedPlan` computes `output[r, i] = sum_k weights[ids[r], i, k] * activations[r, k]` on the GPU: every input row
