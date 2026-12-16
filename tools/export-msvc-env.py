@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Make the Visual Studio C++ environment (cl.exe, INCLUDE, LIB, ...) visible to the later steps of a GitHub Actions job.
+
+nvcc needs `cl.exe` on PATH and the INCLUDE / LIB of the toolset, not PATH alone. Writes every variable the toolset changed to
+`$GITHUB_ENV` and prints what it found. Exit 1 when no toolset with cl.exe exists, or when INCLUDE or LIB is empty.
+"""
+import os
+import shutil
+import sys
+
+from msvc_env import msvc_env
+
+
+def main():
+    before = dict(os.environ)
+    env = msvc_env()
+    keys = {k.upper(): k for k in env}
+    for need in ("INCLUDE", "LIB"):
+        if not env.get(keys.get(need, need)):
+            sys.exit(f"export-msvc-env: {need} is empty after loading the toolset")
+    path = env[keys["PATH"]]
+    cl = shutil.which("cl", path=path)
+    if cl is None:
+        sys.exit("export-msvc-env: cl.exe is not on the toolset PATH")
+    changed = {k: v for k, v in env.items() if before.get(k) != v and "\n" not in v and not k.startswith("=")}
+    target = os.environ.get("GITHUB_ENV")
+    if target:
+        with open(target, "a", encoding="utf-8") as f:
+            for k, v in changed.items():
+                f.write(f"{k}={v}\n")
+    print(f"cl: {cl}")
+    print(f"INCLUDE entries: {len(env[keys['INCLUDE']].split(';'))}, LIB entries: {len(env[keys['LIB']].split(';'))}")
+    print(f"exported {len(changed)} variables to {'GITHUB_ENV' if target else '(GITHUB_ENV unset: nothing written)'}")
+
+
+if __name__ == "__main__":
+    main()
