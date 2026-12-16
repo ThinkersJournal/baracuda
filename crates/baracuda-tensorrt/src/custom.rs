@@ -3,7 +3,8 @@
 //! with [`register_plugin`], and add it to a network with
 //! `baracuda_tensorrt_builder::Network::add_plugin`.
 //!
-//! All inputs and outputs are `Float` tensors in linear layout. Register before
+//! All inputs and outputs are in linear layout, `Float` unless the plugin says
+//! otherwise ([`CustomPlugin::output_type`], [`CustomPlugin::supports_types`]). Register before
 //! deserializing an engine that uses the plugin: TensorRT recreates it from the
 //! bytes [`CustomPlugin::state`] returned when the engine was built.
 
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use baracuda_tensorrt_sys::{self as sys, registry as ffi};
 
-use crate::{Dims, Error, PluginRegistry, Result};
+use crate::{DataType, Dims, Error, PluginRegistry, Result};
 
 /// The size of one output dimension.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -25,6 +26,14 @@ pub enum DimSource {
         input: usize,
         /// Which of its axes.
         axis: usize,
+    },
+    /// The value at `index` of shape input `input` (an `Int32` shape tensor given to
+    /// `add_plugin_with_shape_inputs`), so the output's size follows a runtime shape value.
+    ShapeInput {
+        /// Which shape input.
+        input: usize,
+        /// Which of its values.
+        index: usize,
     },
     /// A fixed size.
     Const(i64),
@@ -37,6 +46,8 @@ pub struct PluginTensor {
     pub data: *mut c_void,
     /// The shape for this run.
     pub dims: Dims,
+    /// The element type.
+    pub dtype: DataType,
 }
 
 /// A TensorRT layer implemented in Rust.
@@ -50,6 +61,18 @@ pub trait CustomPlugin: Send + Sync + 'static {
     /// The shape of output `output`, given the rank of each input. `None`
     /// rejects inputs the plugin cannot take.
     fn output_shape(&self, output: usize, input_ranks: &[usize]) -> Option<Vec<DimSource>>;
+
+    /// [`CustomPlugin::output_shape`] for a plugin given shape inputs: `shape_lens` holds the
+    /// number of values in each. The default ignores them. Override it to use
+    /// [`DimSource::ShapeInput`].
+    fn output_shape_with_shapes(
+        &self,
+        output: usize,
+        input_ranks: &[usize],
+        _shape_lens: &[usize],
+    ) -> Option<Vec<DimSource>> {
+        self.output_shape(output, input_ranks)
+    }
 
     /// Bytes stored in a serialized engine and handed back to the factory.
     fn state(&self) -> Vec<u8> {
@@ -65,6 +88,52 @@ pub trait CustomPlugin: Send + Sync + 'static {
         outputs: &[PluginTensor],
         stream: *mut c_void,
     ) -> bool;
+
+    /// The element type of output `output`, given the type of each input, or `None`
+    /// to reject the inputs. The default takes only `Float` inputs and gives `Float`.
+    fn output_type(&self, _output: usize, input_types: &[DataType]) -> Option<DataType> {
+        input_types
+            .iter()
+            .all(|&t| t == DataType::Float)
+            .then_some(DataType::Float)
+    }
+
+    /// Whether these element types can go together: `types` holds the types of the
+    /// first inputs, then outputs, up to the position TensorRT is asking about (so
+    /// the last entry is the one being decided). The default accepts `Float` only.
+    fn supports_types(&self, types: &[DataType]) -> bool {
+        types.iter().all(|&t| t == DataType::Float)
+    }
+
+    /// The input whose memory output `output` shares (read-modify-write), or `None`.
+    /// TensorRT asks only when the builder config turned on aliased plugin I/O
+    /// (`BuilderConfig::set_aliased_plugin_io`); it may copy the input first, so the
+    /// plugin sees the same pointer for both but must not rely on the input being
+    /// the network's own tensor. An input is aliased to at most one output.
+    fn aliased_input(&self, _output: usize) -> Option<usize> {
+        None
+    }
+
+    /// Bytes of scratch device memory one run needs. Asked at build time with the
+    /// largest shape each tensor can take (`data` is null then); the default is none.
+    /// A panic counts as none.
+    fn workspace_bytes(&self, _inputs: &[PluginTensor], _outputs: &[PluginTensor]) -> usize {
+        0
+    }
+
+    /// [`CustomPlugin::enqueue`] with the scratch memory [`CustomPlugin::workspace_bytes`]
+    /// asked for: `workspace` is at least that many bytes on the device (null when it
+    /// asked for none), valid until the work on `stream` finishes. The default ignores
+    /// it and calls `enqueue`, so a plugin that needs none implements only that.
+    fn enqueue_with_workspace(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        _workspace: *mut c_void,
+        stream: *mut c_void,
+    ) -> bool {
+        self.enqueue(inputs, outputs, stream)
+    }
 }
 
 type Factory = dyn Fn(&[u8]) -> Option<Box<dyn CustomPlugin>> + Send + Sync;
@@ -150,6 +219,8 @@ unsafe extern "C" fn output_shape(
     handle: *const c_void,
     ranks: *const i32,
     inputs: i32,
+    shape_lens: *const i32,
+    shape_inputs: i32,
     output: i32,
     source: *mut i32,
     value: *mut i64,
@@ -160,9 +231,16 @@ unsafe extern "C" fn output_shape(
             .iter()
             .map(|&r| r.max(0) as usize)
             .collect();
+        // SAFETY: TensorRT gives `shape_inputs` lengths.
+        let shape_lens: Vec<usize> = unsafe { slice(shape_lens, shape_inputs) }
+            .iter()
+            .map(|&n| n.max(0) as usize)
+            .collect();
         // SAFETY: a live handle.
         let plugin = &unsafe { instance(handle) }.plugin;
-        let Some(dims) = plugin.output_shape(output.max(0) as usize, &ranks) else {
+        let Some(dims) =
+            plugin.output_shape_with_shapes(output.max(0) as usize, &ranks, &shape_lens)
+        else {
             return -1;
         };
         if dims.len() > sys::TRT_MAX_DIMS {
@@ -175,6 +253,12 @@ unsafe extern "C" fn output_shape(
                         return -1;
                     }
                     (input as i32, axis as i64)
+                }
+                DimSource::ShapeInput { input, index } => {
+                    if shape_lens.get(input).is_none_or(|&len| index >= len) {
+                        return -1;
+                    }
+                    (-2 - input as i32, index as i64)
                 }
                 DimSource::Const(n) if n >= 0 => (-1, n),
                 DimSource::Const(_) => return -1,
@@ -203,25 +287,123 @@ unsafe extern "C" fn enqueue(
     n_inputs: i32,
     outputs: *const ffi::trtPluginTensor_t,
     n_outputs: i32,
+    workspace: *mut c_void,
     stream: *mut c_void,
 ) -> bool {
     guard(false, || {
-        let tensors = |ptr, len| -> Vec<PluginTensor> {
-            // SAFETY: the shim passes arrays of the stated lengths.
-            unsafe { slice::<ffi::trtPluginTensor_t>(ptr, len) }
-                .iter()
-                .map(|t| PluginTensor {
-                    data: t.data,
-                    dims: Dims::from_raw(t.dims),
-                })
-                .collect()
+        let (Some(inputs), Some(outputs)) =
+            (tensors(inputs, n_inputs), tensors(outputs, n_outputs))
+        else {
+            return false;
         };
         // SAFETY: a live handle.
-        unsafe { instance(handle) }.plugin.enqueue(
-            &tensors(inputs, n_inputs),
-            &tensors(outputs, n_outputs),
-            stream,
-        )
+        unsafe { instance(handle) }
+            .plugin
+            .enqueue_with_workspace(&inputs, &outputs, workspace, stream)
+    })
+}
+
+/// An element type from the value TensorRT uses, or `None` for one this crate does not name.
+fn data_type(raw: i32) -> Option<DataType> {
+    Some(match raw {
+        0 => DataType::Float,
+        1 => DataType::Half,
+        2 => DataType::Int8,
+        3 => DataType::Int32,
+        4 => DataType::Bool,
+        5 => DataType::Uint8,
+        6 => DataType::Fp8,
+        7 => DataType::BFloat16,
+        8 => DataType::Int64,
+        9 => DataType::Int4,
+        10 => DataType::Fp4,
+        _ => return None,
+    })
+}
+
+/// The shim's tensor array as [`PluginTensor`]s, or `None` if one has a type this crate does not name.
+fn tensors(ptr: *const ffi::trtPluginTensor_t, len: i32) -> Option<Vec<PluginTensor>> {
+    // SAFETY: the shim passes arrays of the stated lengths.
+    unsafe { slice::<ffi::trtPluginTensor_t>(ptr, len) }
+        .iter()
+        .map(|t| {
+            Some(PluginTensor {
+                data: t.data,
+                dims: Dims::from_raw(t.dims),
+                dtype: data_type(t.dtype)?,
+            })
+        })
+        .collect()
+}
+
+unsafe extern "C" fn output_type(
+    handle: *const c_void,
+    output: i32,
+    inputs: *const i32,
+    n_inputs: i32,
+) -> i32 {
+    guard(-1, || {
+        // SAFETY: TensorRT gives `n_inputs` types.
+        let Some(types) = unsafe { slice(inputs, n_inputs) }
+            .iter()
+            .map(|&t| data_type(t))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return -1;
+        };
+        // SAFETY: a live handle.
+        unsafe { instance(handle) }
+            .plugin
+            .output_type(output.max(0) as usize, &types)
+            .map_or(-1, |t| t as i32)
+    })
+}
+
+unsafe extern "C" fn aliased_input(handle: *const c_void, output: i32) -> i32 {
+    guard(-1, || {
+        // SAFETY: a live handle.
+        unsafe { instance(handle) }
+            .plugin
+            .aliased_input(output.max(0) as usize)
+            .and_then(|input| i32::try_from(input).ok())
+            .unwrap_or(-1)
+    })
+}
+
+unsafe extern "C" fn supports_types(handle: *const c_void, types: *const i32, n: i32) -> bool {
+    guard(false, || {
+        // SAFETY: TensorRT gives `n` types.
+        let Some(types) = unsafe { slice(types, n) }
+            .iter()
+            .map(|&t| data_type(t))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        // SAFETY: a live handle.
+        unsafe { instance(handle) }.plugin.supports_types(&types)
+    })
+}
+
+unsafe extern "C" fn workspace_size(
+    handle: *const c_void,
+    inputs: *const ffi::trtPluginTensor_t,
+    n_inputs: i32,
+    outputs: *const ffi::trtPluginTensor_t,
+    n_outputs: i32,
+) -> i64 {
+    guard(-1, || {
+        let (Some(inputs), Some(outputs)) =
+            (tensors(inputs, n_inputs), tensors(outputs, n_outputs))
+        else {
+            return 0;
+        };
+        // SAFETY: a live handle.
+        unsafe { instance(handle) }
+            .plugin
+            .workspace_bytes(&inputs, &outputs)
+            .try_into()
+            .unwrap_or(i64::MAX)
     })
 }
 
@@ -233,6 +415,10 @@ static VTABLE: ffi::trtRustPluginVTable = ffi::trtRustPluginVTable {
     output_shape,
     state,
     enqueue,
+    workspace_size,
+    output_type,
+    supports_types,
+    aliased_input,
 };
 
 /// Register a Rust plugin under `name` and `version` in the default namespace,

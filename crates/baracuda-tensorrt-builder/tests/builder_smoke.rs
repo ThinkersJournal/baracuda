@@ -42,6 +42,7 @@ fn build_and_run(
     define(&network).expect("define network");
     let config = builder.create_config().expect("config");
     config.set_memory_pool_limit(MemoryPool::Workspace, 64 << 20);
+    config.set_aliased_plugin_io(true);
     let plan = builder.build_serialized(&network, &config).expect("build");
 
     baracuda_driver::init().expect("cuInit");
@@ -929,6 +930,309 @@ fn a_rust_plugin_runs_from_a_serialized_engine() {
     };
     assert_close(&run(0), &x, 0.0);
     assert_close(&run(1), &[7.5; 6], 0.0);
+}
+
+/// Copies the input to the output through the scratch memory it asked for, so the
+/// result is right only if TensorRT gave it a buffer of the declared size.
+struct ThroughWorkspace;
+
+impl CustomPlugin for ThroughWorkspace {
+    fn output_count(&self) -> usize {
+        1
+    }
+
+    fn output_shape(&self, _output: usize, input_ranks: &[usize]) -> Option<Vec<DimSource>> {
+        (input_ranks == [2]).then(|| {
+            vec![
+                DimSource::Input { input: 0, axis: 0 },
+                DimSource::Input { input: 0, axis: 1 },
+            ]
+        })
+    }
+
+    fn workspace_bytes(&self, inputs: &[PluginTensor], _outputs: &[PluginTensor]) -> usize {
+        inputs[0].dims.as_slice().iter().product::<i64>() as usize * 4
+    }
+
+    fn enqueue(&self, _: &[PluginTensor], _: &[PluginTensor], _: *mut std::ffi::c_void) -> bool {
+        false
+    }
+
+    fn enqueue_with_workspace(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        workspace: *mut std::ffi::c_void,
+        stream: *mut std::ffi::c_void,
+    ) -> bool {
+        let driver = baracuda_cuda_sys::driver().expect("driver");
+        let copy = driver.cu_memcpy_dtod_async().expect("cuMemcpyDtoDAsync");
+        let bytes = inputs[0].dims.as_slice().iter().product::<i64>() as usize * 4;
+        let ptr = |p: *mut std::ffi::c_void| baracuda_cuda_sys::CUdeviceptr(p as usize as u64);
+        if workspace.is_null() {
+            return false;
+        }
+        let stream = stream.cast();
+        // SAFETY: the pointers hold `bytes` bytes, on this stream's context.
+        unsafe {
+            copy(ptr(workspace), ptr(inputs[0].data), bytes, stream).is_success()
+                && copy(ptr(outputs[0].data), ptr(workspace), bytes, stream).is_success()
+        }
+    }
+}
+
+#[test]
+fn a_rust_plugin_gets_the_workspace_it_asked_for() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    register_plugin("BaracudaThroughWorkspace", "1", |_| {
+        Some(Box::new(ThroughWorkspace))
+    })
+    .expect("register");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+            let layer = net.add_plugin("BaracudaThroughWorkspace", "1", &[&tx], &[])?;
+            let out = layer.output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        6,
+    );
+    assert_close(&got, &x, 0.0);
+}
+
+/// Reinterprets the bits of its input as the other of `Float` and `Int32`: state byte 0
+/// is `Float` in, `Int32` out; 1 is the reverse.
+struct Retype(bool);
+
+impl Retype {
+    fn types(&self) -> (DataType, DataType) {
+        if self.0 {
+            (DataType::Int32, DataType::Float)
+        } else {
+            (DataType::Float, DataType::Int32)
+        }
+    }
+}
+
+impl CustomPlugin for Retype {
+    fn output_count(&self) -> usize {
+        1
+    }
+
+    fn output_shape(&self, _output: usize, input_ranks: &[usize]) -> Option<Vec<DimSource>> {
+        (input_ranks == [2]).then(|| {
+            vec![
+                DimSource::Input { input: 0, axis: 0 },
+                DimSource::Input { input: 0, axis: 1 },
+            ]
+        })
+    }
+
+    fn state(&self) -> Vec<u8> {
+        vec![u8::from(self.0)]
+    }
+
+    fn output_type(&self, _output: usize, input_types: &[DataType]) -> Option<DataType> {
+        (input_types == [self.types().0]).then_some(self.types().1)
+    }
+
+    fn supports_types(&self, types: &[DataType]) -> bool {
+        let (from, to) = self.types();
+        types
+            .iter()
+            .enumerate()
+            .all(|(i, &t)| t == if i == 0 { from } else { to })
+    }
+
+    fn enqueue(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        stream: *mut std::ffi::c_void,
+    ) -> bool {
+        let (from, to) = self.types();
+        if inputs[0].dtype != from || outputs[0].dtype != to {
+            return false;
+        }
+        let driver = baracuda_cuda_sys::driver().expect("driver");
+        let copy = driver.cu_memcpy_dtod_async().expect("cuMemcpyDtoDAsync");
+        let bytes = inputs[0].dims.as_slice().iter().product::<i64>() as usize * 4;
+        let ptr = |t: &PluginTensor| baracuda_cuda_sys::CUdeviceptr(t.data as usize as u64);
+        // SAFETY: both tensors hold `bytes` bytes, on this stream's context.
+        unsafe { copy(ptr(&outputs[0]), ptr(&inputs[0]), bytes, stream.cast()).is_success() }
+    }
+}
+
+#[test]
+fn a_rust_plugin_can_change_the_element_type_and_back() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    register_plugin("BaracudaRetype", "1", |state| {
+        Some(Box::new(Retype(*state.first()? == 1)))
+    })
+    .expect("register");
+    let x = [1.0f32, -2.5, 3.0, 4.0, 5.5, 6.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+            let as_int = net
+                .add_plugin("BaracudaRetype", "1", &[&tx], &[0])?
+                .output(0)?;
+            let back = net
+                .add_plugin("BaracudaRetype", "1", &[&as_int], &[1])?
+                .output(0)?;
+            back.set_name("out")?;
+            net.mark_output(&back)
+        },
+        &[("x", &x)],
+        "out",
+        6,
+    );
+    assert_close(&got, &x, 0.0);
+}
+
+/// Copies a `[2, 3]` input into an output whose two sizes are the values of a shape input.
+struct ShapedByInput;
+
+impl CustomPlugin for ShapedByInput {
+    fn output_count(&self) -> usize {
+        1
+    }
+
+    fn output_shape(&self, _output: usize, _input_ranks: &[usize]) -> Option<Vec<DimSource>> {
+        None
+    }
+
+    fn output_shape_with_shapes(
+        &self,
+        _output: usize,
+        input_ranks: &[usize],
+        shape_lens: &[usize],
+    ) -> Option<Vec<DimSource>> {
+        (input_ranks == [2] && shape_lens == [2]).then(|| {
+            vec![
+                DimSource::ShapeInput { input: 0, index: 0 },
+                DimSource::ShapeInput { input: 0, index: 1 },
+            ]
+        })
+    }
+
+    fn enqueue(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        stream: *mut std::ffi::c_void,
+    ) -> bool {
+        if outputs[0].dims.as_slice() != [3, 2] {
+            return false;
+        }
+        let driver = baracuda_cuda_sys::driver().expect("driver");
+        let copy = driver.cu_memcpy_dtod_async().expect("cuMemcpyDtoDAsync");
+        let ptr = |t: &PluginTensor| baracuda_cuda_sys::CUdeviceptr(t.data as usize as u64);
+        // SAFETY: both tensors hold six `f32`s, on this stream's context.
+        unsafe { copy(ptr(&outputs[0]), ptr(&inputs[0]), 24, stream.cast()).is_success() }
+    }
+}
+
+#[test]
+fn a_rust_plugin_sizes_its_output_from_a_shape_input() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    register_plugin("BaracudaShapedByInput", "1", |_| {
+        Some(Box::new(ShapedByInput))
+    })
+    .expect("register");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+            let shape = net.add_constant_i32(&Dims::new(&[2]), &[3, 2])?.output(0)?;
+            let out = net
+                .add_plugin_with_shape_inputs("BaracudaShapedByInput", "1", &[&tx], &[&shape], &[])?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        6,
+    );
+    assert_close(&got, &x, 0.0);
+}
+
+/// Overwrites its input in place with `7.5`: the output is the same memory as the input.
+struct FillInPlace;
+
+impl CustomPlugin for FillInPlace {
+    fn output_count(&self) -> usize {
+        1
+    }
+
+    fn output_shape(&self, _output: usize, input_ranks: &[usize]) -> Option<Vec<DimSource>> {
+        (input_ranks == [2]).then(|| {
+            vec![
+                DimSource::Input { input: 0, axis: 0 },
+                DimSource::Input { input: 0, axis: 1 },
+            ]
+        })
+    }
+
+    fn aliased_input(&self, output: usize) -> Option<usize> {
+        (output == 0).then_some(0)
+    }
+
+    fn enqueue(
+        &self,
+        inputs: &[PluginTensor],
+        outputs: &[PluginTensor],
+        stream: *mut std::ffi::c_void,
+    ) -> bool {
+        if inputs[0].data != outputs[0].data {
+            return false;
+        }
+        let driver = baracuda_cuda_sys::driver().expect("driver");
+        let fill = driver.cu_memset_d32_async().expect("cuMemsetD32Async");
+        let len = outputs[0].dims.as_slice().iter().product::<i64>() as usize;
+        let ptr = baracuda_cuda_sys::CUdeviceptr(outputs[0].data as usize as u64);
+        // SAFETY: the output holds `len` `f32`s, on this stream's context.
+        unsafe { fill(ptr, 7.5f32.to_bits(), len, stream.cast()).is_success() }
+    }
+}
+
+#[test]
+fn a_rust_plugin_can_write_its_input_in_place() {
+    let logger = require_optional!(logger(), "C-ABI shim (Logger::new)");
+    register_plugin("BaracudaFillInPlace", "1", |_| Some(Box::new(FillInPlace))).expect("register");
+    let x = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let got = build_and_run(
+        logger,
+        |net| {
+            let tx = net.add_input("x", DataType::Float, &Dims::new(&[2, 3]))?;
+            // The plugin sits between two layers, so its input and output are
+            // network-internal tensors TensorRT can place in one buffer.
+            let doubled = net
+                .add_element_wise(&tx, &tx, ElementWiseOp::Sum)?
+                .output(0)?;
+            let filled = net
+                .add_plugin("BaracudaFillInPlace", "1", &[&doubled], &[])?
+                .output(0)?;
+            let out = net
+                .add_element_wise(&filled, &tx, ElementWiseOp::Sum)?
+                .output(0)?;
+            out.set_name("out")?;
+            net.mark_output(&out)
+        },
+        &[("x", &x)],
+        "out",
+        6,
+    );
+    let want: Vec<f32> = x.iter().map(|v| 7.5 + v).collect();
+    assert_close(&got, &want, 0.0);
 }
 
 #[test]
