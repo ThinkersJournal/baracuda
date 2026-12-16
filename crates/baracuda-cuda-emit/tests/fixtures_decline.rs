@@ -99,20 +99,11 @@ const REFUSED: &[(&str, &str)] = &[
     ("CopyBulkMulticast", LAUNCH),
     ("CopyUnpack", ALLOC),
     ("CopyTensor", STATEMENT),
-    ("PrefetchTensor", STATEMENT),
-    ("CopyTensorStore", STATEMENT),
-    ("GatherTensor", STATEMENT),
-    ("ScatterTensor", STATEMENT),
-    ("TensorMapReplace", STATEMENT),
-    ("TensorMapFence", STATEMENT),
-    ("TensorMapCopyFence", STATEMENT),
     ("CopyBulkStore", STATEMENT),
     ("CopyBulkReduce", STATEMENT),
     ("CopyBulkCluster", LAUNCH),
     ("StoreAsyncCluster", LAUNCH),
     ("AsyncCopyArrive", STATEMENT),
-    ("BulkCommit", STATEMENT),
-    ("BulkWait", STATEMENT),
 ];
 
 /// Fixtures that are modules (a `Call` to a callee, a combining collective): not reachable through `lower_kernel`, see the test.

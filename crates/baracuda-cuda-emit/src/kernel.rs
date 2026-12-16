@@ -47,7 +47,14 @@
 //!
 //! `CopyTensor` (the tile load) lowers to `cp.async.bulk.tensor.{1d..5d}.shared::cluster.global.mbarrier::complete_tx::bytes`,
 //! with the address of the host-built `CUtensorMap` in a global buffer; `MbarArrive` with a transaction count lowers to
-//! `mbarrier.arrive.expect_tx`. NVIDIA only (board 619 A). The im2col mode and cache policies are refused by name.
+//! `mbarrier.arrive.expect_tx`. NVIDIA only (board 619 A). `CopyTensorStore` lowers to the `.bulk_group` forms of
+//! `cp.async.bulk.tensor` and `cp.reduce.async.bulk.tensor`, with `BulkCommit` and `BulkWait` as `commit_group` and
+//! `wait_group`; a float `Min` or `Max` reduction is refused. `PrefetchTensor` lowers to
+//! `cp.async.bulk.prefetch.tensor.{1d..5d}.L2.global`, which completes on nothing. `GatherTensor` and `ScatterTensor` lower to the
+//! `.tile::gather4` load (`shared::cta`; `sm_100` or newer) and `.tile::scatter4` store (`sm_100a`), trapping on a negative
+//! column or row. `TensorMapReplace` lowers to `tensormap.replace.tile.*`, `TensorMapFence` to
+//! `fence.proxy.tensormap::generic`, and `TensorMapCopyFence` to `tensormap.cp_fenceproxy`. The im2col mode and cache
+//! policies are refused by name.
 //!
 //! # Tensor memory (ROADMAP S12a-1; runtime unverified, ptxas for `sm_100a` only)
 //!
@@ -111,9 +118,9 @@ use unpopped::backend::{GeneratedKernel, LowerError, Spelling};
 use unpopped::exec::{ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr};
 use unpopped::kernel::{
-    BarrierKind, Block, BufferRole, CacheHint, CallArg, CollectiveKind, KernelFn, LaunchStream,
-    Major, Module, OperandLayout, ParamKind, Place, ShuffleMode, Stmt, Swizzle, VoteKind,
-    check_kernel, check_module,
+    AtomicOp, BarrierKind, Block, BufferRole, CacheHint, CallArg, CollectiveKind, KernelFn,
+    LaunchStream, Major, Module, OperandLayout, ParamKind, Place, ShuffleMode, Stmt, Swizzle,
+    TensorMapField, VoteKind, check_kernel, check_module,
 };
 use unpopped::kernel_interface::{KernelInterface, LaunchBounds, ParamsBlock, ParamsBlockField};
 use unpopped::types::{Ty, infer_ty_in};
@@ -402,8 +409,14 @@ struct Cx<'a> {
     mma_used: bool,
     /// The kernel uses a tensor-map copy or an `mbarrier` arrive with a transaction count (needs sm_90 or newer; ROADMAP S4).
     bulk_used: bool,
-    /// The `Shared` allocations a tensor-map copy writes into: declared 128-byte aligned.
-    tile_dsts: Vec<u32>,
+    /// The kernel uses `GatherTensor` (needs sm_100 or newer; ROADMAP S4).
+    gather_used: bool,
+    /// The kernel uses `ScatterTensor` (needs sm_100a or newer; ROADMAP S4).
+    scatter_used: bool,
+    /// The kernel replaces a tensor map's swizzle atomicity (needs sm_100 or newer; ROADMAP S4).
+    atomicity_used: bool,
+    /// The `Shared` allocations a tensor-map copy reads or writes: declared 128-byte aligned.
+    tile_allocs: Vec<u32>,
     /// The kernel lowers a statement restricted to NVIDIA targets (board 434 C).
     flagged: bool,
     /// The kernels a `LaunchGrid` may start: empty outside [`lower_launch_module`].
@@ -1282,6 +1295,58 @@ impl Cx<'_> {
                 !im2col_offsets.is_empty(),
                 l2.is_some(),
             )?,
+            // ROADMAP S4: the tile prefetch into L2 (NVIDIA only). It names the map and the coordinates and nothing to wait on.
+            Stmt::PrefetchTensor {
+                map, coords, l2, ..
+            } => self.prefetch_tensor(map, coords, l2.is_some())?,
+            // ROADMAP S4: four rows of a 2-D tensor picked by the program, loaded and stored (NVIDIA only, board 625 A).
+            Stmt::GatherTensor {
+                dst,
+                map,
+                col,
+                rows,
+                bar,
+                ..
+            } => self.gather_tensor(dst, map, col, rows, bar)?,
+            Stmt::ScatterTensor {
+                map,
+                col,
+                rows,
+                src,
+                ..
+            } => self.scatter_tensor(map, col, rows, src)?,
+            // ROADMAP S4: changing a tensor map on the device and ordering that change against the tensormap proxy (NVIDIA only).
+            Stmt::TensorMapReplace { map, field } => self.tensor_map_replace(map, field)?,
+            Stmt::TensorMapFence { scope, acquire } => {
+                self.tensor_map_fence(*scope, acquire.as_ref())?
+            }
+            Stmt::TensorMapCopyFence { dst, src, scope } => {
+                self.tensor_map_copy_fence(dst, src, *scope)?
+            }
+            // ROADMAP S4: the tile store and the reducing store, which complete in this thread's bulk groups (NVIDIA only).
+            Stmt::CopyTensorStore {
+                dst,
+                map,
+                coords,
+                src,
+                reduce,
+                im2col,
+                l2,
+            } => {
+                self.copy_tensor_store(*dst, map, coords, src, *reduce, *im2col || l2.is_some())?
+            }
+            Stmt::BulkCommit => {
+                self.bulk_used = true;
+                self.flagged = true;
+                self.line("asm volatile(\"cp.async.bulk.commit_group;\" ::: \"memory\");");
+            }
+            Stmt::BulkWait { pending } => {
+                self.bulk_used = true;
+                self.flagged = true;
+                self.line(&format!(
+                    "asm volatile(\"cp.async.bulk.wait_group %0;\" :: \"n\"({pending}) : \"memory\");"
+                ));
+            }
             Stmt::MbarWait { bar, parity } => {
                 let addr = self.mbar_addr(bar, "MbarWait")?;
                 let q = self.ex(parity)?;
@@ -1948,13 +2013,7 @@ impl Cx<'_> {
         let map_lv = self.place(map)?;
         self.line("{");
         self.depth += 1;
-        for (d, c) in coords.iter().enumerate() {
-            let v = self.ex(c)?;
-            self.line(&format!("long long _c{d} = (long long)({v});"));
-            self.line(&format!(
-                "if (_c{d} < -2147483648ll || _c{d} > 2147483647ll) __trap();"
-            ));
-        }
+        self.tile_coords(coords)?;
         // Operands: %0 the destination, %1 the map, %2.. the coordinates, then the barrier.
         let list = (0..dims)
             .map(|d| format!("%{}", d + 2))
@@ -1967,10 +2026,384 @@ impl Cx<'_> {
         ));
         self.depth -= 1;
         self.line("}");
-        self.tile_dsts.push(*alloc);
+        self.tile_allocs.push(*alloc);
         self.mbar_used = true;
         self.bulk_used = true;
         self.flagged = true;
+        Ok(())
+    }
+
+    /// `cp.async.bulk.prefetch.tensor.{1d..5d}.L2.global` (PTX ISA 9.5; sm_90 or newer): one tile brought into L2 through the
+    /// map in a global buffer. It has no destination and no completion. The `cache_policy` operand is not built.
+    fn prefetch_tensor(
+        &mut self,
+        map: &Place,
+        coords: &[ScalarExpr],
+        l2: bool,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        if l2 {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchTensor` with an L2 eviction priority is not lowered by the CUDA backend yet"
+            )));
+        }
+        let Place::Logical { .. } = map else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchTensor` needs a tensor map in a global buffer"
+            )));
+        };
+        let dims = coords.len();
+        if !(1..=5).contains(&dims) {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchTensor` with {dims} coordinates (1 to 5)"
+            )));
+        }
+        let map_lv = self.place(map)?;
+        self.line("{");
+        self.depth += 1;
+        self.tile_coords(coords)?;
+        // Operands: %0 the map, %1.. the coordinates.
+        let list = (0..dims)
+            .map(|d| format!("%{}", d + 1))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let inputs: String = (0..dims).map(|d| format!(", \"r\"((int)_c{d})")).collect();
+        self.line(&format!(
+            "asm volatile(\"cp.async.bulk.prefetch.tensor.{dims}d.L2.global [%0, {{{list}}}];\" :: \"l\"(&{map_lv}){inputs} : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    /// `cp.async.bulk.tensor.2d ... .tile::gather4` (PTX ISA 9.5 5.5.3.4): four rows of a 2-D tensor into `Shared`, completing
+    /// on an `mbarrier`. The `shared::cta` destination needs sm_100 or newer.
+    fn gather_tensor(
+        &mut self,
+        dst: &Place,
+        map: &Place,
+        col: &ScalarExpr,
+        rows: &[ScalarExpr; 4],
+        bar: &Place,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        let (Place::Alloc { alloc, .. }, Place::Logical { .. }) = (dst, map) else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `GatherTensor` needs a `Shared` allocation destination and a tensor map in a global buffer"
+            )));
+        };
+        let bar_addr = self.mbar_addr(bar, "GatherTensor")?;
+        let lv = self.place(dst)?;
+        let dst_addr = format!("(unsigned int)__cvta_generic_to_shared(&{lv})");
+        let map_lv = self.place(map)?;
+        self.line("{");
+        self.depth += 1;
+        let inputs = self.row4_coords(col, rows)?;
+        // Operands: %0 the destination, %1 the map, %2..%6 the column and rows, %7 the barrier.
+        self.line(&format!(
+            "asm volatile(\"cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes [%0], [%1, {{%2, %3, %4, %5, %6}}], [%7];\" :: \"r\"({dst_addr}), \"l\"(&{map_lv}), {inputs}, \"r\"({bar_addr}) : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        self.tile_allocs.push(*alloc);
+        self.gather_used = true;
+        self.mbar_used = true;
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    /// `cp.async.bulk.tensor.2d ... .tile::scatter4` (PTX ISA 9.5 5.5.3.4; sm_100a): four rows from `Shared` into four rows of a
+    /// 2-D tensor, in the thread's open bulk group. PTX has no reducing form.
+    fn scatter_tensor(
+        &mut self,
+        map: &Place,
+        col: &ScalarExpr,
+        rows: &[ScalarExpr; 4],
+        src: &Place,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        let (Place::Alloc { alloc, .. }, Place::Logical { .. }) = (src, map) else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `ScatterTensor` needs a `Shared` allocation source and a tensor map in a global buffer"
+            )));
+        };
+        let lv = self.place(src)?;
+        let src_addr = format!("(unsigned int)__cvta_generic_to_shared(&{lv})");
+        let map_lv = self.place(map)?;
+        self.line("{");
+        self.depth += 1;
+        let inputs = self.row4_coords(col, rows)?;
+        // Operands: %0 the map, %1..%5 the column and rows, %6 the source.
+        self.line(&format!(
+            "asm volatile(\"cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group [%0, {{%1, %2, %3, %4, %5}}], [%6];\" :: \"l\"(&{map_lv}), {inputs}, \"r\"({src_addr}) : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        self.tile_allocs.push(*alloc);
+        self.scatter_used = true;
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    /// The column and four rows of a gather or scatter as `_c0`..`_c4`, trapping when one is negative or past 32 bits, and the
+    /// asm inputs that pass them.
+    fn row4_coords(
+        &mut self,
+        col: &ScalarExpr,
+        rows: &[ScalarExpr; 4],
+    ) -> Result<String, LowerError> {
+        let coords: Vec<ScalarExpr> = std::iter::once(col).chain(rows).cloned().collect();
+        self.tile_coords(&coords)?;
+        self.line("if ((_c0 | _c1 | _c2 | _c3 | _c4) < 0) __trap();");
+        Ok((0..5)
+            .map(|d| format!("\"r\"((int)_c{d})"))
+            .collect::<Vec<_>>()
+            .join(", "))
+    }
+
+    /// The address of the tensor map at `map` with its state space and asm constraint: a 64-bit address in a global buffer,
+    /// or the 32-bit address of a `Shared` array, which is then declared 128-byte aligned.
+    fn tensor_map_addr(
+        &mut self,
+        map: &Place,
+        what: &str,
+    ) -> Result<(&'static str, &'static str, String), LowerError> {
+        match map {
+            Place::Logical { .. } => {
+                let lv = self.place(map)?;
+                Ok(("global", "l", format!("&{lv}")))
+            }
+            Place::Alloc { alloc, .. }
+                if matches!(self.k.allocs[*alloc as usize].space, MemorySpace::Shared) =>
+            {
+                let lv = self.place(map)?;
+                self.tile_allocs.push(*alloc);
+                Ok((
+                    "shared::cta",
+                    "r",
+                    format!("(unsigned int)__cvta_generic_to_shared(&{lv})"),
+                ))
+            }
+            _ => Err(refuse(format!(
+                "kernel `{}`: `{what}` needs a tensor map in a global buffer or a `Shared` array",
+                self.k.name
+            ))),
+        }
+    }
+
+    /// `tensormap.replace.tile.{field}.{global,shared::cta}.b1024.{b32,b64}` (PTX ISA 9.5 9.7.10.29; sm_90 or newer,
+    /// `swizzle_atomicity` sm_100).
+    fn tensor_map_replace(
+        &mut self,
+        map: &Place,
+        field: &TensorMapField,
+    ) -> Result<(), LowerError> {
+        let (space, map_c, map_addr) = self.tensor_map_addr(map, "TensorMapReplace")?;
+        // The field's name, its dimension where it takes one, and the new value as (constraint, C expression).
+        let (name, ord, constraint, value) = match field {
+            TensorMapField::Rank(v) => ("rank", None, "r", self.u32_value(v)?),
+            TensorMapField::BoxDim { ord, value } => {
+                ("box_dim", Some(*ord), "r", self.u32_value(value)?)
+            }
+            TensorMapField::GlobalDim { ord, value } => {
+                ("global_dim", Some(*ord), "r", self.u32_value(value)?)
+            }
+            TensorMapField::GlobalStride { ord, value } => {
+                let v = self.ex(value)?;
+                (
+                    "global_stride",
+                    Some(*ord),
+                    "l",
+                    format!("(unsigned long long)({v})"),
+                )
+            }
+            TensorMapField::ElementStride { ord, value } => {
+                ("element_stride", Some(*ord), "r", self.u32_value(value)?)
+            }
+            TensorMapField::GlobalAddress { buffer, offset } => {
+                let lv = self.place(&Place::Logical {
+                    buffer: *buffer,
+                    coords: vec![offset.clone()],
+                })?;
+                ("global_address", None, "l", format!("&{lv}"))
+            }
+            TensorMapField::ElemType(v) => ("elemtype", None, "n", v.to_string()),
+            TensorMapField::InterleaveLayout(v) => ("interleave_layout", None, "n", v.to_string()),
+            TensorMapField::SwizzleMode(v) => ("swizzle_mode", None, "n", v.to_string()),
+            TensorMapField::SwizzleAtomicity(v) => ("swizzle_atomicity", None, "n", v.to_string()),
+            TensorMapField::FillMode(v) => ("fill_mode", None, "n", v.to_string()),
+        };
+        let ord = ord.map_or(String::new(), |d| format!(" {d},"));
+        self.atomicity_used |= matches!(field, TensorMapField::SwizzleAtomicity(_));
+        let width = if constraint == "l" { "b64" } else { "b32" };
+        self.line(&format!(
+            "asm volatile(\"tensormap.replace.tile.{name}.{space}.b1024.{width} [%0],{ord} %1;\" :: \"{map_c}\"({map_addr}), \"{constraint}\"({value}) : \"memory\");"
+        ));
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    fn u32_value(&mut self, v: &ScalarExpr) -> Result<String, LowerError> {
+        let v = self.ex(v)?;
+        Ok(format!("(unsigned int)({v})"))
+    }
+
+    /// `fence.proxy.tensormap::generic.{release,acquire}.{scope}` (PTX ISA 9.5 9.7.15.4; sm_90 or newer).
+    fn tensor_map_fence(
+        &mut self,
+        scope: Scope,
+        acquire: Option<&Place>,
+    ) -> Result<(), LowerError> {
+        let scope = self.proxy_scope(scope, "TensorMapFence")?;
+        match acquire {
+            None => self.line(&format!(
+                "asm volatile(\"fence.proxy.tensormap::generic.release.{scope};\" ::: \"memory\");"
+            )),
+            Some(map) => {
+                let lv = self.place(map)?;
+                self.line(&format!(
+                    "asm volatile(\"fence.proxy.tensormap::generic.acquire.{scope} [%0], 128;\" :: \"l\"(&{lv}) : \"memory\");"
+                ));
+            }
+        }
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    /// `tensormap.cp_fenceproxy.global.shared::cta.tensormap::generic.release.{scope}.sync.aligned` (PTX ISA 9.5 9.7.15;
+    /// sm_90 or newer): the 128 bytes of a map built in `Shared`, copied out and released.
+    fn tensor_map_copy_fence(
+        &mut self,
+        dst: &Place,
+        src: &Place,
+        scope: Scope,
+    ) -> Result<(), LowerError> {
+        let scope = self.proxy_scope(scope, "TensorMapCopyFence")?;
+        let (Place::Logical { .. }, Place::Alloc { .. }) = (dst, src) else {
+            return Err(refuse(format!(
+                "kernel `{}`: `TensorMapCopyFence` needs a `Shared` source map and a global destination",
+                self.k.name
+            )));
+        };
+        let (_, _, src_addr) = self.tensor_map_addr(src, "TensorMapCopyFence")?;
+        let lv = self.place(dst)?;
+        self.line(&format!(
+            "asm volatile(\"tensormap.cp_fenceproxy.global.shared::cta.tensormap::generic.release.{scope}.sync.aligned [%0], [%1], 128;\" :: \"l\"(&{lv}), \"r\"({src_addr}) : \"memory\");"
+        ));
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    /// The PTX spelling of a proxy fence's scope.
+    fn proxy_scope(&self, scope: Scope, what: &str) -> Result<&'static str, LowerError> {
+        match scope {
+            Scope::Block => Ok("cta"),
+            Scope::Cluster => Ok("cluster"),
+            Scope::Device => Ok("gpu"),
+            Scope::System => Ok("sys"),
+            other => Err(refuse(format!(
+                "kernel `{}`: `{what}` with scope {other:?} is not lowered by the CUDA backend yet",
+                self.k.name
+            ))),
+        }
+    }
+
+    /// `cp.async.bulk.tensor` from `Shared` to global memory, or `cp.reduce.async.bulk.tensor` when the statement reduces, both
+    /// completing in the thread's open bulk group (PTX ISA 9.5 5.5.4; sm_90 or newer). A float `Min` or `Max` is refused: the IR's
+    /// rule propagates NaN and the hardware reduction is not shown to.
+    fn copy_tensor_store(
+        &mut self,
+        dst: u32,
+        map: &Place,
+        coords: &[ScalarExpr],
+        src: &Place,
+        reduce: Option<AtomicOp>,
+        unbuilt: bool,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        if unbuilt {
+            return Err(refuse(format!(
+                "kernel `{name}`: `CopyTensorStore` in the im2col mode or with an L2 eviction priority is not lowered by the CUDA backend yet"
+            )));
+        }
+        let (Place::Alloc { alloc, .. }, Place::Logical { .. }) = (src, map) else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `CopyTensorStore` needs a `Shared` allocation source and a tensor map in a global buffer"
+            )));
+        };
+        let dims = coords.len();
+        if !(1..=5).contains(&dims) {
+            return Err(refuse(format!(
+                "kernel `{name}`: `CopyTensorStore` with {dims} coordinates (1 to 5)"
+            )));
+        }
+        let float = !matches!(
+            &self.k.params[dst as usize].kind,
+            ParamKind::Buffer { elem, .. } if matches!(
+                elem,
+                ElementKind::I32 | ElementKind::U32 | ElementKind::I64 | ElementKind::U64
+            )
+        );
+        let op = match reduce {
+            None => None,
+            Some(AtomicOp::Add) => Some("add"),
+            Some(AtomicOp::Min) if !float => Some("min"),
+            Some(AtomicOp::Max) if !float => Some("max"),
+            Some(AtomicOp::And) => Some("and"),
+            Some(AtomicOp::Or) => Some("or"),
+            Some(AtomicOp::Xor) => Some("xor"),
+            Some(AtomicOp::Inc) => Some("inc"),
+            Some(AtomicOp::Dec) => Some("dec"),
+            Some(other) => {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `CopyTensorStore` reducing with {other:?} on this element type is not lowered by the CUDA backend yet"
+                )));
+            }
+        };
+        let lv = self.place(src)?;
+        let src_addr = format!("(unsigned int)__cvta_generic_to_shared(&{lv})");
+        let map_lv = self.place(map)?;
+        self.line("{");
+        self.depth += 1;
+        self.tile_coords(coords)?;
+        // Operands: %0 the map, %1.. the coordinates, then the source.
+        let list = (0..dims)
+            .map(|d| format!("%{}", d + 1))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let src_op = dims + 1;
+        let inputs: String = (0..dims).map(|d| format!("\"r\"((int)_c{d}), ")).collect();
+        let (head, red) = match op {
+            None => ("cp.async.bulk.tensor", String::new()),
+            Some(op) => ("cp.reduce.async.bulk.tensor", format!(".{op}")),
+        };
+        self.line(&format!(
+            "asm volatile(\"{head}.{dims}d.global.shared::cta{red}.bulk_group [%0, {{{list}}}], [%{src_op}];\" :: \"l\"(&{map_lv}), {inputs}\"r\"({src_addr}) : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        self.tile_allocs.push(*alloc);
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
+    /// The tile coordinates of a tensor-map copy as `_c<d>`, each trapping outside the 32-bit signed range the instruction takes.
+    fn tile_coords(&mut self, coords: &[ScalarExpr]) -> Result<(), LowerError> {
+        for (d, c) in coords.iter().enumerate() {
+            let v = self.ex(c)?;
+            self.line(&format!("long long _c{d} = (long long)({v});"));
+            self.line(&format!(
+                "if (_c{d} < -2147483648ll || _c{d} > 2147483647ll) __trap();"
+            ));
+        }
         Ok(())
     }
 
@@ -2389,7 +2822,10 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         mbar_used: false,
         mma_used: false,
         bulk_used: false,
-        tile_dsts: Vec::new(),
+        gather_used: false,
+        scatter_used: false,
+        atomicity_used: false,
+        tile_allocs: Vec::new(),
         flagged: false,
         children,
         launch_used: false,
@@ -2447,8 +2883,8 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         cx.out = cx.out.replace(WGMMA_REGISTER_BARRIER, barrier.trim_end());
     }
 
-    // A tensor-map copy's destination is declared 128-byte aligned (a half tile already is).
-    for &d in &cx.tile_dsts {
+    // A tensor-map copy's shared tile is declared 128-byte aligned (a half tile already is).
+    for &d in &cx.tile_allocs {
         let decl = &k.allocs[d as usize];
         if let Some(t) = alloc_ctype(decl.elem) {
             cx.out = cx.out.replace(
@@ -2483,6 +2919,15 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.bulk_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \"tensor-map copies and expect_tx need sm_90 or newer\"\n#endif\n");
+    }
+    if cx.gather_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tile::gather4 needs sm_100 or newer\"\n#endif\n");
+    }
+    if cx.scatter_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tile::scatter4 needs sm_100a or newer\"\n#endif\n");
+    }
+    if cx.atomicity_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tensormap.replace swizzle_atomicity needs sm_100 or newer\"\n#endif\n");
     }
     if cx.mma_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800\n#error \"mma.sync needs sm_80 or newer\"\n#endif\n");
@@ -2528,6 +2973,15 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     if cx.bulk_used {
         iface = iface
             .with_requires("tensor-map copies and mbarrier transaction counts (sm_90 or newer)");
+    }
+    if cx.gather_used {
+        iface = iface.with_requires("tile::gather4 (sm_100 or newer)");
+    }
+    if cx.scatter_used {
+        iface = iface.with_requires("tile::scatter4 (sm_100a or newer)");
+    }
+    if cx.atomicity_used {
+        iface = iface.with_requires("tensormap.replace swizzle_atomicity (sm_100 or newer)");
     }
     if cx.mma_used {
         iface = iface.with_requires("mma.sync (sm_80 or newer)");
