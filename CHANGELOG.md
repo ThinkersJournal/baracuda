@@ -16,6 +16,12 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.281 - 2026-12-15
+
+First, the move through 0.128 (S4 first slice): `baracuda-cuda-emit`, `-parse` and `-seam` are now 0.128.0 and build against `unpopped` 0.128.1. New: `CopyTensor` lowers to `cp.async.bulk.tensor.{1d..5d}` through a host-built tensor map in a global `U64` buffer (ROADMAP S4, first slice; NVIDIA only; sm_90 or newer), and `MbarArrive` with a transaction count lowers to `mbarrier.arrive.expect_tx`. The im2col mode, cache policies, `ScalarExpr::IntOp3`, `View::Nested` and the other statements added since 0.116 are refused by name. NVRTC and `ptxas -arch=sm_90a` accept the tile loads; they have not run on hardware (none here).
+
+Then 0.139: `baracuda-cuda-emit`, `baracuda-cuda-parse`, `baracuda-cuda-seam`, `baracuda-hip-emit` move to unpopped 0.139.0 (`unpopped`, `-vocab`, `-convert`, `-cpu-c`). Lowered: the explicit `tcgen05.wait::ld`, `wait::st` and `fence::{before,after}_thread_sync` (plain forms; NVIDIA only; ptxas for `sm_100a` only, no hardware run), and `ParamKind::Struct` (one argument-block member per field, `p<i>_f<j>`). Refused by name: `Tcgen05Ld` with a shape other than `.32x32b`, `.pack::16b`, `.red` or `.spcompress`; `LoadLanes`, `StoreLanes`, `PtrCompare`, `AtomicCasWeak`. Takes `fishstringer-slang-*` 0.31.0 and `fireline-*` 0.25.0.
+
 ## 0.1.0-alpha.280 - 2026-12-15
 
 `baracuda-cuda-emit`: `WgmmaFence`, `Wgmma`, `WgmmaCommit` and `WgmmaWait` lower (ROADMAP S3): `m64nNk16` for `F16` / `Bf16` operands in unswizzled `Canonical` layouts, K-major or MN-major, with an `F32` accumulator and matrix descriptors derived from the allocation and layout. Other forms are refused by name. NVRTC and `ptxas -arch=sm_90a` accept the output; it has not run on hardware (none here).
