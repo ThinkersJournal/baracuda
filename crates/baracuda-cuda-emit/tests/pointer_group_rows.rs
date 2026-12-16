@@ -195,6 +195,69 @@ fn a_shared_pointer_array_is_declared_in_shared_memory_not_per_thread() {
     assert!(private.contains("= {}"), "{private}");
 }
 
+fn peer_kernel(from_space: MemorySpace, into: MemorySpace) -> KernelFn {
+    let mut launch = LaunchShape::new([32, 1, 1], [2, 1, 1]);
+    launch.cluster = Some([2, 1, 1]);
+    KernelFn::new(
+        "peer",
+        U32,
+        vec![Param::buffer("data", U32, BufferRole::ReadWrite, Some(1))],
+        vec![
+            LocalDecl::pointer(U32, from_space),
+            LocalDecl::pointer(U32, into),
+        ],
+        Block(vec![
+            Stmt::SetPtr {
+                local: 0,
+                value: PtrExpr::Base {
+                    base: PtrBase::Alloc(0),
+                    index: u(0),
+                },
+            },
+            Stmt::SetPtr {
+                local: 1,
+                value: PtrExpr::Peer {
+                    from: 0,
+                    rank: u(1),
+                },
+            },
+        ]),
+    )
+    .with_allocs(vec![AllocDecl::new(
+        "tile",
+        MemorySpace::Shared,
+        U32,
+        Extent::Static(4),
+    )])
+    .with_launch(launch)
+}
+
+#[test]
+fn a_cluster_peer_pointer_is_mapped_from_a_stated_shared_pointer_with_a_checked_rank() {
+    let src = lowered(&peer_kernel(
+        MemorySpace::Shared,
+        MemorySpace::ClusterShared,
+    ));
+    assert!(src.contains("mapa.u64"), "{src}");
+    assert!(src.contains("%cluster_nctarank"), "{src}");
+    assert!(src.contains("__trap()"), "{src}");
+}
+
+#[test]
+fn a_pointer_that_may_name_any_space_is_never_mapped() {
+    // A `Generic` source, and a destination that is not the cluster space, are both declined by lowering (the checker refuses them
+    // too, so the checker is not asked here).
+    for (from, into) in [
+        (MemorySpace::Generic, MemorySpace::ClusterShared),
+        (MemorySpace::Shared, MemorySpace::Shared),
+        (MemorySpace::Shared, MemorySpace::Generic),
+    ] {
+        let k = peer_kernel(from, into);
+        let why = declined(&k);
+        assert!(!why.is_empty(), "{from:?} -> {into:?}");
+    }
+}
+
 /// NVRTC accepts the emitted spellings for the architecture they need (sm_90): no device is touched, nothing runs.
 #[cfg(feature = "nvrtc")]
 #[test]
@@ -232,6 +295,7 @@ fn the_emitted_spellings_compile_for_sm90() {
             }],
         ),
         shared_array_kernel(true),
+        peer_kernel(MemorySpace::Shared, MemorySpace::ClusterShared),
     ];
     for k in &kernels {
         let l = Cuda.lower_kernel(k).expect("lowers");

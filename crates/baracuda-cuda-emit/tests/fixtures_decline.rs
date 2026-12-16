@@ -19,7 +19,7 @@ use unpopped::kernel::KernelFn;
 /// proves the STATEMENT's arm; the other two refuse earlier (the published fixture of a warpgroup / tensor-memory / barrier statement carries the
 /// launch or allocation that statement needs), so for those the statement arm is covered by the hand-built kernels of `unlowered_statements.rs`.
 const STATEMENT: &str = "is not lowered by the CUDA backend yet";
-const LAUNCH: &str = "a cluster or multi-device launch is not lowered yet";
+const LAUNCH: &str = "a multi-device launch is not lowered yet";
 const ALLOC: &str = "has no CUDA spelling";
 /// A kernel local of an element type the emitter does not compute in (`Bool` since the fixtures of unpopped 0.112); refused before any statement.
 const LOCAL: &str = "is not lowered (no CUDA spelling";
@@ -69,7 +69,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("MbarTestWait", LOCAL),
     ("MbarInitFence", STATEMENT),
     ("MbarInval", STATEMENT),
-    ("MbarCluster", LAUNCH),
+    ("MbarCluster", STATEMENT),
     ("MatrixStore", STATEMENT),
     ("TileLoad", ALLOC),
     ("TileMma", ALLOC),
@@ -83,23 +83,23 @@ const REFUSED: &[(&str, &str)] = &[
     ("Sample", STATEMENT),
     ("MatVec", STATEMENT),
     ("OuterAccumulate", STATEMENT),
-    ("ClusterProxyFence", LAUNCH),
+    ("ClusterProxyFence", STATEMENT),
     ("Wgmma", STATEMENT),
     ("Tcgen05Mma", STATEMENT),
-    ("Tcgen05MmaPair", LAUNCH),
+    ("Tcgen05MmaPair", STATEMENT),
     ("Tcgen05Cp", STATEMENT),
     ("Tcgen05Shift", STATEMENT),
     ("MmaRawDescriptor", STATEMENT),
-    ("Tcgen05CommitMulticast", LAUNCH),
+    ("Tcgen05CommitMulticast", STATEMENT),
     ("Tcgen05St", STATEMENT),
     ("CopyBulk", STATEMENT),
-    ("CopyBulkMulticast", LAUNCH),
+    ("CopyBulkMulticast", STATEMENT),
     ("CopyUnpack", ALLOC),
     ("CopyTensor", STATEMENT),
     ("CopyBulkStore", STATEMENT),
     ("CopyBulkReduce", STATEMENT),
-    ("CopyBulkCluster", LAUNCH),
-    ("StoreAsyncCluster", LAUNCH),
+    ("CopyBulkCluster", STATEMENT),
+    ("StoreAsyncCluster", STATEMENT),
     ("AsyncCopyArrive", STATEMENT),
 ];
 
