@@ -36,6 +36,13 @@
 //! (arithmetic on a `U64` is not lowered, so a byte offset is refused by name). No tag, base id or bounds exists in the output, and a
 //! space is never inferred or tested at run time: a `Generic` space and `FromArray` (a host pointer array) are refused by name.
 //!
+//! # Raw places and the word compare-and-swap (ROADMAP U115)
+//!
+//! `Place::Raw` is a checked, byte-addressed element of a buffer (byte 0 is the view origin, strides are ignored; a misaligned or
+//! out-of-range byte offset traps). `AtomicCas` on a raw `U32` is CUDA's `atomicCAS` at that address (relaxed, device wide); a stronger
+//! order, a cluster scope and any other element are refused by name. The byte offset is the IR's own expression: the emitter never
+//! masks, re-bases or rebuilds an address, and no pointer is turned into an integer for it.
+//!
 //! # What stage 2 lowers
 //!
 //! `Let`, `Load`, `Assign`, `Store`, `If`, `For`, `While`, `Break`, `Continue`, `Return` and a `Block`-scope
@@ -128,8 +135,8 @@ use unpopped::exec::{ExecId, Extent, LaunchShape, MemorySpace, Scope};
 use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr, UnaryOp};
 use unpopped::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CacheHint, CallArg, CollectiveKind, KernelFn,
-    LaunchStream, Major, Module, OperandLayout, ParamKind, Place, PtrBase, PtrExpr, ShuffleMode,
-    Stmt, Swizzle, TensorMapField, VoteKind, check_kernel, check_module,
+    LaunchStream, Major, MemoryOrder, Module, OperandLayout, ParamKind, Place, PtrBase, PtrExpr,
+    ShuffleMode, Stmt, Swizzle, TensorMapField, VoteKind, check_kernel, check_module,
 };
 use unpopped::kernel_interface::{KernelInterface, LaunchBounds, ParamsBlock, ParamsBlockField};
 use unpopped::types::{Ty, infer_ty_in};
@@ -545,6 +552,19 @@ impl Cx<'_> {
                 let f = float_unary(*op, t).unwrap_or_default();
                 format!("({f}({}))", self.ex(x)?)
             }
+            ScalarExpr::Binary(
+                op @ (BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor),
+                a,
+                b,
+            ) if matches!(t, ElementKind::I32 | ElementKind::U32 | ElementKind::I64) => {
+                let sym = match op {
+                    BinaryOp::BitAnd => "&",
+                    BinaryOp::BitOr => "|",
+                    _ => "^",
+                };
+                let c = type_name(t).unwrap_or_default();
+                format!("(({c})(({}) {sym} ({})))", self.ex(a)?, self.ex(b)?)
+            }
             ScalarExpr::Binary(op, a, b) if op.is_cmp() => {
                 for x in [a, b] {
                     let xt = self.scalar_ty(x)?;
@@ -661,6 +681,14 @@ impl Cx<'_> {
                 self.line(&format!("long long {o} = (long long)({v});"));
                 self.line(&format!("if ({o} < 0 || {o} >= {n}) __trap();"));
                 Ok(format!("{prefix}{alloc}[{o}]"))
+            }
+            Place::Raw {
+                buffer,
+                byte_offset,
+                elem,
+            } => {
+                let (addr, t) = self.raw_addr(*buffer, byte_offset, *elem)?;
+                Ok(format!("(*(({t}*)({addr})))"))
             }
             Place::Ptr { local, offset } => {
                 self.pointer_decl(*local)?;
@@ -1086,6 +1114,96 @@ impl Cx<'_> {
         self.line(&format!("{tn} _v = ({tn})({v});"));
         for l in body {
             self.line(&l);
+        }
+        self.depth -= 1;
+        self.line("}");
+        Ok(())
+    }
+
+    /// The checked address of `elem` at `byte_offset` bytes from the first element of buffer `buffer` (`Place::Raw`): byte 0 is the view
+    /// origin and strides are ignored. A misaligned or out-of-range offset traps, as in the interpreter. Returns the address as a
+    /// `char*` expression and the C type of `elem`. The offset is used as the IR states it: nothing is masked or rewritten here.
+    fn raw_addr(
+        &mut self,
+        buffer: u32,
+        byte_offset: &ScalarExpr,
+        elem: ElementKind,
+    ) -> Result<(String, String), LowerError> {
+        let (rank, belem) = match &self.k.params[buffer as usize].kind {
+            ParamKind::Buffer { rank, elem, .. } => (*rank, *elem),
+            _ => {
+                return Err(refuse(format!(
+                    "kernel `{}`: a raw place on parameter {buffer}, which is not a buffer",
+                    self.k.name
+                )));
+            }
+        };
+        let (Some(rank), Some(t), Some(bt)) = (rank, alloc_ctype(elem), alloc_ctype(belem)) else {
+            return Err(refuse(format!(
+                "kernel `{}`: a raw place on buffer {buffer} needs a declared rank and C spellings for both element types",
+                self.k.name
+            )));
+        };
+        let size = format!("sizeof({t})");
+        let v = self.ex(byte_offset)?;
+        let o = self.tmp("r");
+        let extent: String = (0..rank)
+            .map(|d| format!("a.b{buffer}_shape[{d}]"))
+            .collect::<Vec<_>>()
+            .join(" * ");
+        let extent = if rank == 0 { "1".to_string() } else { extent };
+        self.line(&format!("long long {o} = (long long)({v});"));
+        self.line(&format!(
+            "if ({o} < 0 || {o} % (long long){size} != 0 || {o} + (long long){size} > ({extent}) * (long long)sizeof({bt})) __trap();"
+        ));
+        Ok((
+            format!("(const char*)(p{buffer} + a.b{buffer}_base) + {o}"),
+            t,
+        ))
+    }
+
+    /// `AtomicCas` on a raw `U32` word: CUDA's `atomicCAS`, which is relaxed and holds at device scope (so for any narrower scope too).
+    /// Every other element type, a stronger memory order and a cluster scope are refused by name.
+    fn atomic_cas_raw(
+        &mut self,
+        place: &Place,
+        expected: &ScalarExpr,
+        desired: &ScalarExpr,
+        old: Option<u32>,
+        order: MemoryOrder,
+        scope: Scope,
+    ) -> Result<(), LowerError> {
+        let Place::Raw {
+            buffer,
+            byte_offset,
+            elem: ElementKind::U32,
+        } = place
+        else {
+            return Err(refuse(format!(
+                "kernel `{}`: statement `AtomicCas` is not lowered by the CUDA backend yet (only a raw `U32` word, `Place::Raw`)",
+                self.k.name
+            )));
+        };
+        if !matches!(order, MemoryOrder::Relaxed) || matches!(scope, Scope::Cluster) {
+            return Err(refuse(format!(
+                "kernel `{}`: statement `AtomicCas` with order {order:?} at scope {scope:?} is not lowered by the CUDA backend yet (`atomicCAS` is relaxed and device wide)",
+                self.k.name
+            )));
+        }
+        let t = "unsigned int";
+        if let Some(l) = old {
+            self.line(&format!("{t} l{l};"));
+        }
+        self.line("{");
+        self.depth += 1;
+        let (addr, _) = self.raw_addr(*buffer, byte_offset, ElementKind::U32)?;
+        let (e, d) = (self.ex(expected)?, self.ex(desired)?);
+        let w = self.tmp("w");
+        self.line(&format!("{t}* {w} = ({t}*)({addr});"));
+        let call = format!("atomicCAS({w}, ({t})({e}), ({t})({d}))");
+        match old {
+            Some(l) => self.line(&format!("l{l} = {call};")),
+            None => self.line(&format!("{call};")),
         }
         self.depth -= 1;
         self.line("}");
@@ -1703,6 +1821,14 @@ impl Cx<'_> {
                 self.depth -= 1;
                 self.line("}");
             }
+            Stmt::AtomicCas {
+                place,
+                expected,
+                desired,
+                old,
+                order,
+                scope,
+            } => self.atomic_cas_raw(place, expected, desired, *old, *order, *scope)?,
             Stmt::StorePtr { array, index, from } => {
                 self.pointer_decl(*from)?;
                 self.line("{");
