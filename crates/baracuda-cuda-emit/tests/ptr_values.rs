@@ -280,8 +280,162 @@ fn the_interpreter_agrees_with_the_spec() {
     assert_eq!(words(&out.bytes), spec());
 }
 
+/// Lane `t` fills a per-thread array of pointers (`StorePtr`), picks an element by half of the block (`PtrExpr::Element`), reads
+/// through it, and round-trips a pointer through its integer (`PtrToInt`, then `FromInt`).
+fn array_kernel() -> KernelFn {
+    let out_to = |k: i64, value: ScalarExpr| Stmt::Store {
+        place: out_at(k),
+        value,
+    };
+    let body = vec![
+        // local 0: the array of three pointers; locals 1..3: single pointers.
+        Stmt::SetPtr {
+            local: 1,
+            value: PtrExpr::Base {
+                base: PtrBase::Buffer(0),
+                index: tid(),
+            },
+        },
+        Stmt::StorePtr {
+            array: 0,
+            index: u(0),
+            from: 1,
+        },
+        Stmt::SetPtr {
+            local: 2,
+            value: PtrExpr::Offset { from: 1, by: u(2) },
+        },
+        Stmt::StorePtr {
+            array: 0,
+            index: u(1),
+            from: 2,
+        },
+        Stmt::Let {
+            local: 4,
+            init: ScalarExpr::Binary(
+                BinaryOp::CmpLt,
+                Box::new(tid()),
+                Box::new(u(i64::from(THREADS) / 2)),
+            ),
+        },
+        Stmt::SetPtr {
+            local: 3,
+            value: PtrExpr::Element {
+                array: 0,
+                index: ScalarExpr::Local(4),
+            },
+        },
+        Stmt::Load {
+            local: 5,
+            place: Place::Ptr {
+                local: 3,
+                offset: u(0),
+            },
+        },
+        out_to(0, ScalarExpr::Local(5)),
+        // The address of `src[t]`, and the pointer made from it again.
+        Stmt::PtrToInt { local: 6, from: 1 },
+        Stmt::SetPtr {
+            local: 7,
+            value: PtrExpr::FromInt {
+                value: ScalarExpr::Local(6),
+            },
+        },
+        Stmt::Load {
+            local: 8,
+            place: Place::Ptr {
+                local: 7,
+                offset: u(0),
+            },
+        },
+        out_to(1, ScalarExpr::Local(8)),
+        out_to(2, u(0)),
+        out_to(3, u(0)),
+    ];
+    KernelFn::new(
+        "ptr_arrays",
+        U32,
+        vec![
+            Param::buffer("src", U32, BufferRole::Read, Some(1)),
+            Param::buffer("out", U32, BufferRole::Write, Some(1)),
+        ],
+        vec![
+            LocalDecl::pointer_array(U32, MemorySpace::Global, 3),
+            LocalDecl::pointer(U32, MemorySpace::Global),
+            LocalDecl::pointer(U32, MemorySpace::Global),
+            LocalDecl::pointer(U32, MemorySpace::Global),
+            LocalDecl::scalar(U32),
+            LocalDecl::scalar(U32),
+            LocalDecl::scalar(ElementKind::U64),
+            LocalDecl::pointer(U32, MemorySpace::Global),
+            LocalDecl::scalar(U32),
+        ],
+        Block(body),
+    )
+    .with_launch(LaunchShape::new([THREADS, 1, 1], [1, 1, 1]))
+}
+
+fn array_spec() -> Vec<u32> {
+    let s = src_values();
+    (0..THREADS as usize)
+        .flat_map(|t| {
+            [
+                if t < THREADS as usize / 2 {
+                    s[t + 2]
+                } else {
+                    s[t]
+                },
+                s[t],
+                0,
+                0,
+            ]
+        })
+        .collect()
+}
+
 #[test]
-fn a_generic_pointer_and_a_pointer_array_are_refused_by_name() {
+fn a_pointer_array_and_the_integer_form_lower_to_native_values() {
+    let k = array_kernel();
+    check_kernel(&k).expect("well-formed");
+    let src = Cuda.lower_kernel(&k).expect("lowers").source;
+    for want in [
+        "const unsigned int* l0[3] = {};",
+        "l0[",
+        "= l1;",
+        "unsigned long long l6 = (unsigned long long)(l1);",
+        "((unsigned int*)(unsigned long long)(l6));",
+    ] {
+        assert!(src.contains(want), "missing `{want}`:\n{src}");
+    }
+}
+
+#[test]
+fn the_interpreter_agrees_with_the_array_spec() {
+    let k = array_kernel();
+    let n = 4 * THREADS as usize;
+    let mut args = vec![
+        KernelArg::Buffer(TypedBuffer::new(
+            U32,
+            vec![SRC as i64],
+            vec![1],
+            bytes(&src_values()),
+        )),
+        KernelArg::Buffer(TypedBuffer::new(
+            U32,
+            vec![n as i64],
+            vec![1],
+            vec![0; 4 * n],
+        )),
+    ];
+    run_launch(&k, &mut args).expect("the interpreter runs it");
+    let KernelArg::Buffer(out) = &args[1] else {
+        panic!("{:?}", args[1]);
+    };
+    assert_eq!(words(&out.bytes), array_spec());
+}
+
+#[test]
+fn a_generic_pointer_is_refused_by_name() {
     let mut generic = kernel();
     generic.locals[0] = LocalDecl::pointer(U32, MemorySpace::Generic);
     // The checker decides whether it admits the declaration; the emitter must refuse it whenever it gets that far.
@@ -293,17 +447,6 @@ fn a_generic_pointer_and_a_pointer_array_are_refused_by_name() {
             other => panic!("a Generic pointer lowered: {other:?}"),
         }
     }
-    let mut array = kernel();
-    array.locals[0] = LocalDecl::pointer_array(U32, MemorySpace::Global, 2);
-    if check_kernel(&array).is_ok() {
-        assert!(
-            matches!(
-                Cuda.lower_kernel(&array),
-                Err(LowerError::UnsupportedKernel { .. })
-            ),
-            "an array of pointers lowered"
-        );
-    }
 }
 
 #[cfg(all(feature = "nvrtc", feature = "device-tests"))]
@@ -314,14 +457,13 @@ mod device {
     use unpopped::jit::Compiler;
     use unpopped_vocab::TargetId;
 
-    #[test]
-    fn the_lowered_kernel_matches_the_oracle_and_the_spec_on_the_device() {
-        let k = kernel();
+    /// The lowered `k` on the device writes `want`, and so does the interpreter (checked above, on the host).
+    fn on_device(k: &KernelFn, want: &[u32]) {
         let n = 4 * THREADS as usize;
         init().expect("driver init");
         let ctx = Context::new(&Device::get(0).expect("device 0")).expect("context");
         let stream = Stream::new(&ctx).expect("stream");
-        let g = Cuda.lower_kernel(&k).expect("lowers");
+        let g = Cuda.lower_kernel(k).expect("lowers");
         let cc = NvrtcCompiler::new(TargetId::parse("cuda:sm89").expect("token")).expect("nvrtc");
         let ptx = cc
             .compile(&g.source, &g.name, 10_000)
@@ -348,6 +490,16 @@ mod device {
         stream.synchronize().expect("sync");
         let mut got = vec![0u8; 4 * n];
         d_out.copy_to_host(&mut got).expect("download");
-        assert_eq!(words(&got), spec(), "device != spec");
+        assert_eq!(words(&got), want, "device != spec");
+    }
+
+    #[test]
+    fn the_pointer_kernel_matches_the_spec_on_the_device() {
+        on_device(&kernel(), &spec());
+    }
+
+    #[test]
+    fn the_array_and_integer_kernel_matches_the_spec_on_the_device() {
+        on_device(&array_kernel(), &array_spec());
     }
 }
