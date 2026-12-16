@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.283 - 2026-12-15
+
+`baracuda-cuda-emit` lowers a `Shared` allocation with `Extent::Param` to `extern __shared__` (ROADMAP S5, first slice): one per kernel, bounds-checked against its parameter; the launcher passes `count * element size` as the dynamic shared bytes, and `KernelInterface::dynamic_shared` names the parameter. A second one, one in a launched function and a tensor-map access to one are refused by name. Run on an sm_89 GPU against the interpreter. `ScalarExpr::IntOp3` also lowers in a kernel body to its PTX instruction (the DPX forms to the CUDA intrinsics), checked against the interpreter on an sm_89 GPU.
+
 ## 0.1.0-alpha.282 - 2026-12-15
 
 `baracuda-cuda-emit` lowers `CopyTensor` to `cp.async.bulk.tensor.{1d..5d}` through a host-built tensor map in a global `U64` buffer (NVIDIA only; sm_90 or newer), and `MbarArrive` with a transaction count to `mbarrier.arrive.expect_tx`. `CopyTensorStore` (store and reduce; a float min or max is refused) lowers with `BulkCommit` and `BulkWait`, and `PrefetchTensor` lowers to `cp.async.bulk.prefetch.tensor.{1d..5d}.L2.global`. `GatherTensor` (sm_100 or newer) and `ScatterTensor` (sm_100a) lower to the four-row `.tile::gather4` and `.tile::scatter4` copies, trapping on a negative column or row. `TensorMapReplace`, `TensorMapFence` and `TensorMapCopyFence` lower to `tensormap.replace.tile.*`, `fence.proxy.tensormap::generic` and `tensormap.cp_fenceproxy` (the `swizzle_atomicity` field needs sm_100). The im2col mode, cache policies, `ScalarExpr::IntOp3`, `View::Nested` and the other newer statements are refused by name. NVRTC and `ptxas -arch=sm_90a` accept the tile loads, stores and prefetches (`sm_100a` for gather, scatter and `swizzle_atomicity`); none of it has run on hardware, since there is none here.
