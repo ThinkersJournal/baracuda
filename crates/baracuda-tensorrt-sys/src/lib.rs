@@ -762,6 +762,8 @@ pub mod registry {
     pub struct trtPluginTensor_t {
         pub data: *mut c_void,
         pub dims: trtDims_t,
+        /// A `DataType` value.
+        pub dtype: i32,
     }
 
     /// The Rust side of a plugin; see `baracuda_tensorrt::CustomPlugin`.
@@ -772,8 +774,16 @@ pub mod registry {
         pub retain: unsafe extern "C" fn(*const c_void),
         pub release: unsafe extern "C" fn(*const c_void),
         pub output_count: unsafe extern "C" fn(*const c_void) -> i32,
-        pub output_shape:
-            unsafe extern "C" fn(*const c_void, *const i32, i32, i32, *mut i32, *mut i64) -> i32,
+        pub output_shape: unsafe extern "C" fn(
+            *const c_void,
+            *const i32,
+            i32,
+            *const i32,
+            i32,
+            i32,
+            *mut i32,
+            *mut i64,
+        ) -> i32,
         pub state: unsafe extern "C" fn(*const c_void, *mut i32) -> *const u8,
         pub enqueue: unsafe extern "C" fn(
             *const c_void,
@@ -782,7 +792,18 @@ pub mod registry {
             *const trtPluginTensor_t,
             i32,
             *mut c_void,
+            *mut c_void,
         ) -> bool,
+        pub workspace_size: unsafe extern "C" fn(
+            *const c_void,
+            *const trtPluginTensor_t,
+            i32,
+            *const trtPluginTensor_t,
+            i32,
+        ) -> i64,
+        pub output_type: unsafe extern "C" fn(*const c_void, i32, *const i32, i32) -> i32,
+        pub supports_types: unsafe extern "C" fn(*const c_void, *const i32, i32) -> bool,
+        pub aliased_input: unsafe extern "C" fn(*const c_void, i32) -> i32,
     }
 
     unsafe extern "C" {
@@ -894,6 +915,8 @@ pub mod builder {
             name: *const c_char,
             inputs: *const trtITensor_t,
             nb_inputs: i32,
+            shape_inputs: *const trtITensor_t,
+            nb_shape_inputs: i32,
             state: *const u8,
             state_len: i32,
             plugin: *mut *mut c_void,
@@ -916,6 +939,7 @@ pub mod builder {
         pub fn trtConfigDestroy(config: trtIBuilderConfig_t);
         pub fn trtConfigSetMemoryPoolLimit(config: trtIBuilderConfig_t, pool: i32, size: usize);
         pub fn trtConfigGetMemoryPoolLimit(config: trtIBuilderConfig_t, pool: i32) -> usize;
+        pub fn trtConfigSetPreviewFeature(config: trtIBuilderConfig_t, feature: i32, on: bool);
         pub fn trtConfigSetFlag(config: trtIBuilderConfig_t, flag: i32, on: bool);
         pub fn trtConfigGetFlag(config: trtIBuilderConfig_t, flag: i32) -> bool;
         pub fn trtConfigSetOptimizationLevel(config: trtIBuilderConfig_t, level: i32);

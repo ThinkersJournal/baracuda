@@ -413,6 +413,13 @@ impl BuilderConfig<'_> {
         unsafe { ffi::trtConfigGetMemoryPoolLimit(self.raw, pool as i32) }
     }
 
+    /// Let plugins share memory between an output and an input (`CustomPlugin::aliased_input`);
+    /// TensorRT ignores it unless this is on (preview feature `kALIASED_PLUGIN_IO_10_03`).
+    pub fn set_aliased_plugin_io(&self, on: bool) {
+        // SAFETY: `self.raw` is a live config; 1 is `PreviewFeature::kALIASED_PLUGIN_IO_10_03`.
+        unsafe { ffi::trtConfigSetPreviewFeature(self.raw, 1, on) };
+    }
+
     /// Turn a builder flag on or off.
     pub fn set_flag(&self, flag: BuilderFlag, on: bool) {
         // SAFETY: `self.raw` and every tensor / layer / profile handle passed are live, non-null handles of the same network or builder; the borrow checker ties their lifetimes to `self`.
@@ -972,6 +979,19 @@ impl Network<'_> {
         inputs: &[&Tensor<'a>],
         state: &[u8],
     ) -> Result<Layer<'a>> {
+        self.add_plugin_with_shape_inputs(name, version, inputs, &[], state)
+    }
+
+    /// [`Network::add_plugin`] with shape inputs: `Int32` shape tensors whose values the
+    /// plugin reads when it works out output sizes (`DimSource::ShapeInput`).
+    pub fn add_plugin_with_shape_inputs<'a>(
+        &'a self,
+        name: &str,
+        version: &str,
+        inputs: &[&Tensor<'a>],
+        shape_inputs: &[&Tensor<'a>],
+        state: &[u8],
+    ) -> Result<Layer<'a>> {
         let registry = baracuda_tensorrt::PluginRegistry::global()?;
         let name = nul_terminated(name)?;
         let version = nul_terminated(version)?;
@@ -993,7 +1013,15 @@ impl Network<'_> {
             .iter()
             .map(|t| self.own(t))
             .collect::<Result<Vec<_>>>()?;
-        let (Ok(n), Ok(len)) = (i32::try_from(inputs.len()), i32::try_from(state.len())) else {
+        let shape_inputs = shape_inputs
+            .iter()
+            .map(|t| self.own(t))
+            .collect::<Result<Vec<_>>>()?;
+        let (Ok(n), Ok(n_shape), Ok(len)) = (
+            i32::try_from(inputs.len()),
+            i32::try_from(shape_inputs.len()),
+            i32::try_from(state.len()),
+        ) else {
             return Err(Error::Call {
                 op: "addPluginV3: too many inputs or state bytes",
             });
@@ -1008,6 +1036,8 @@ impl Network<'_> {
                 name.as_ptr(),
                 inputs.as_ptr(),
                 n,
+                shape_inputs.as_ptr(),
+                n_shape,
                 state.as_ptr(),
                 len,
                 &mut plugin,

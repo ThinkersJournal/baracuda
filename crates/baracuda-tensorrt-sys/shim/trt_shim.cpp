@@ -293,6 +293,11 @@ std::size_t trtConfigGetMemoryPoolLimit(void* config, std::int32_t pool) noexcep
     return asConfig(config)->getMemoryPoolLimit(static_cast<MemoryPoolType>(pool));
 }
 
+// `feature` is a `PreviewFeature` value.
+void trtConfigSetPreviewFeature(void* config, std::int32_t feature, bool on) noexcept {
+    asConfig(config)->setPreviewFeature(static_cast<PreviewFeature>(feature), on);
+}
+
 void trtConfigSetFlag(void* config, std::int32_t flag, bool on) noexcept {
     if (on) {
         asConfig(config)->setFlag(static_cast<BuilderFlag>(flag));
@@ -767,6 +772,7 @@ namespace {
 struct PluginTensor {
     void* data;
     Dims dims;
+    std::int32_t dtype;
 };
 
 struct RustPluginVTable {
@@ -774,11 +780,23 @@ struct RustPluginVTable {
     void (*retain)(const void*);
     void (*release)(const void*);
     std::int32_t (*outputCount)(const void*);
-    std::int32_t (*outputShape)(const void*, const std::int32_t*, std::int32_t, std::int32_t,
-                                std::int32_t*, std::int64_t*);
+    // Ranks of the inputs, lengths of the shape inputs, the output; fills `source`: an input
+    // index, -1 for a constant, or -(2 + k) for a value of shape input k.
+    std::int32_t (*outputShape)(const void*, const std::int32_t*, std::int32_t,
+                                const std::int32_t*, std::int32_t, std::int32_t, std::int32_t*,
+                                std::int64_t*);
     const std::uint8_t* (*state)(const void*, std::int32_t*);
     bool (*enqueue)(const void*, const PluginTensor*, std::int32_t, const PluginTensor*,
-                    std::int32_t, void*);
+                    std::int32_t, void*, void*);
+    // Bytes of scratch memory one run needs, or a negative number to fail the build.
+    std::int64_t (*workspaceSize)(const void*, const PluginTensor*, std::int32_t,
+                                  const PluginTensor*, std::int32_t);
+    // The data type (a `DataType` value) of output `o`, or negative to reject the inputs.
+    std::int32_t (*outputType)(const void*, std::int32_t, const std::int32_t*, std::int32_t);
+    // Whether the types of positions 0..n (inputs then outputs) can go together.
+    bool (*supportsTypes)(const void*, const std::int32_t*, std::int32_t);
+    // The input that output `o` shares memory with, or -1.
+    std::int32_t (*aliasedInput)(const void*, std::int32_t);
 };
 
 // An `IPluginV3` whose behavior is a Rust object, shared by reference count
@@ -827,7 +845,7 @@ private:
         RustPlugin* plugin;
     };
 
-    struct Build final : IPluginV3OneBuild {
+    struct Build final : IPluginV3OneBuildV2 {
         explicit Build(RustPlugin* p) : plugin(p) {}
 
         std::int32_t configurePlugin(DynamicPluginTensorDesc const*, std::int32_t nbInputs,
@@ -840,19 +858,28 @@ private:
         std::int32_t getOutputDataTypes(DataType* outputTypes, std::int32_t nbOutputs,
                                         const DataType* inputTypes,
                                         std::int32_t nbInputs) const noexcept override {
-            for (std::int32_t i = 0; i < nbInputs; ++i) {
-                if (inputTypes[i] != DataType::kFLOAT) {
-                    return 1;
+            try {
+                std::vector<std::int32_t> in(nbInputs);
+                for (std::int32_t i = 0; i < nbInputs; ++i) {
+                    in[i] = static_cast<std::int32_t>(inputTypes[i]);
                 }
+                for (std::int32_t o = 0; o < nbOutputs; ++o) {
+                    std::int32_t type = plugin->vtable_->outputType(plugin->instance_, o,
+                                                                    in.data(), nbInputs);
+                    if (type < 0) {
+                        return 1;
+                    }
+                    outputTypes[o] = static_cast<DataType>(type);
+                }
+                return 0;
+            } catch (...) {
+                return 1;
             }
-            for (std::int32_t i = 0; i < nbOutputs; ++i) {
-                outputTypes[i] = DataType::kFLOAT;
-            }
-            return 0;
         }
 
         std::int32_t getOutputShapes(DimsExprs const* inputs, std::int32_t nbInputs,
-                                     DimsExprs const*, std::int32_t, DimsExprs* outputs,
+                                     DimsExprs const* shapeInputs, std::int32_t nbShapeInputs,
+                                     DimsExprs* outputs,
                                      std::int32_t nbOutputs,
                                      IExprBuilder& exprBuilder) noexcept override {
             try {
@@ -860,18 +887,28 @@ private:
                 for (std::int32_t i = 0; i < nbInputs; ++i) {
                     ranks[i] = inputs[i].nbDims;
                 }
+                std::vector<std::int32_t> shapeLens(nbShapeInputs);
+                for (std::int32_t i = 0; i < nbShapeInputs; ++i) {
+                    shapeLens[i] = shapeInputs[i].nbDims;
+                }
                 for (std::int32_t o = 0; o < nbOutputs; ++o) {
                     std::int32_t source[Dims::MAX_DIMS];
                     std::int64_t value[Dims::MAX_DIMS];
                     std::int32_t rank = plugin->vtable_->outputShape(
-                        plugin->instance_, ranks.data(), nbInputs, o, source, value);
+                        plugin->instance_, ranks.data(), nbInputs, shapeLens.data(), nbShapeInputs,
+                        o, source, value);
                     if (rank < 0) {
                         return 1;
                     }
                     outputs[o].nbDims = rank;
                     for (std::int32_t d = 0; d < rank; ++d) {
-                        outputs[o].d[d] = source[d] < 0 ? exprBuilder.constant(value[d])
-                                                        : inputs[source[d]].d[value[d]];
+                        if (source[d] == -1) {
+                            outputs[o].d[d] = exprBuilder.constant(value[d]);
+                        } else if (source[d] < -1) {
+                            outputs[o].d[d] = shapeInputs[-2 - source[d]].d[value[d]];
+                        } else {
+                            outputs[o].d[d] = inputs[source[d]].d[value[d]];
+                        }
                     }
                 }
                 return 0;
@@ -882,12 +919,48 @@ private:
 
         bool supportsFormatCombination(std::int32_t pos, DynamicPluginTensorDesc const* inOut,
                                        std::int32_t, std::int32_t) noexcept override {
-            return inOut[pos].desc.type == DataType::kFLOAT &&
-                   inOut[pos].desc.format == TensorFormat::kLINEAR;
+            if (inOut[pos].desc.format != TensorFormat::kLINEAR) {
+                return false;
+            }
+            try {
+                std::vector<std::int32_t> types(pos + 1);
+                for (std::int32_t i = 0; i <= pos; ++i) {
+                    types[i] = static_cast<std::int32_t>(inOut[i].desc.type);
+                }
+                return plugin->vtable_->supportsTypes(plugin->instance_, types.data(), pos + 1);
+            } catch (...) {
+                return false;
+            }
         }
 
         std::int32_t getNbOutputs() const noexcept override {
             return plugin->vtable_->outputCount(plugin->instance_);
+        }
+
+        // Only asked when the builder config turns on `kALIASED_PLUGIN_IO_10_03`.
+        std::int32_t getAliasedInput(std::int32_t outputIndex) noexcept override {
+            return plugin->vtable_->aliasedInput(plugin->instance_, outputIndex);
+        }
+
+        // The largest shape each tensor can take, so the scratch buffer fits every run.
+        std::size_t getWorkspaceSize(DynamicPluginTensorDesc const* inputs, std::int32_t nbInputs,
+                                     DynamicPluginTensorDesc const* outputs,
+                                     std::int32_t nbOutputs) const noexcept override {
+            try {
+                std::vector<PluginTensor> in(nbInputs);
+                for (std::int32_t i = 0; i < nbInputs; ++i) {
+                    in[i] = {nullptr, inputs[i].max, static_cast<std::int32_t>(inputs[i].desc.type)};
+                }
+                std::vector<PluginTensor> out(nbOutputs);
+                for (std::int32_t i = 0; i < nbOutputs; ++i) {
+                    out[i] = {nullptr, outputs[i].max, static_cast<std::int32_t>(outputs[i].desc.type)};
+                }
+                std::int64_t bytes = plugin->vtable_->workspaceSize(
+                    plugin->instance_, in.data(), nbInputs, out.data(), nbOutputs);
+                return bytes > 0 ? static_cast<std::size_t>(bytes) : 0;
+            } catch (...) {
+                return 0;
+            }
         }
 
         RustPlugin* plugin;
@@ -903,20 +976,22 @@ private:
         }
 
         std::int32_t enqueue(PluginTensorDesc const* inputDesc, PluginTensorDesc const* outputDesc,
-                             void const* const* inputs, void* const* outputs, void*,
+                             void const* const* inputs, void* const* outputs, void* workspace,
                              cudaStream_t stream) noexcept override {
             try {
                 std::vector<PluginTensor> in(plugin->nbInputs_);
                 for (std::size_t i = 0; i < in.size(); ++i) {
-                    in[i] = {const_cast<void*>(inputs[i]), inputDesc[i].dims};
+                    in[i] = {const_cast<void*>(inputs[i]), inputDesc[i].dims,
+                             static_cast<std::int32_t>(inputDesc[i].type)};
                 }
                 std::vector<PluginTensor> out(plugin->vtable_->outputCount(plugin->instance_));
                 for (std::size_t i = 0; i < out.size(); ++i) {
-                    out[i] = {outputs[i], outputDesc[i].dims};
+                    out[i] = {outputs[i], outputDesc[i].dims,
+                              static_cast<std::int32_t>(outputDesc[i].type)};
                 }
                 bool ok = plugin->vtable_->enqueue(
                     plugin->instance_, in.data(), static_cast<std::int32_t>(in.size()), out.data(),
-                    static_cast<std::int32_t>(out.size()), stream);
+                    static_cast<std::int32_t>(out.size()), workspace, stream);
                 return ok ? 0 : 1;
             } catch (...) {
                 return 1;
@@ -1019,7 +1094,8 @@ bool trtRegisterRustPlugin(void* registry, const char* name, const char* version
 // Creates a plugin from a V3 creator and adds it as a layer. The caller owns
 // `*plugin` and destroys it after the network.
 void* trtNetworkAddPlugin(void* network, void* creator, const char* name, void* const* inputs,
-                          std::int32_t nbInputs, const std::uint8_t* state,
+                          std::int32_t nbInputs, void* const* shapeInputs,
+                          std::int32_t nbShapeInputs, const std::uint8_t* state,
                           std::int32_t stateLen, void** plugin) noexcept {
     *plugin = nullptr;
     if (creator_kind(creator) != kV3One) {
@@ -1034,7 +1110,8 @@ void* trtNetworkAddPlugin(void* network, void* creator, const char* name, void* 
     }
     *plugin = created;
     return Out(asNetwork(network)->addPluginV3(reinterpret_cast<ITensor* const*>(inputs), nbInputs,
-                                               nullptr, 0, *created));
+                                               reinterpret_cast<ITensor* const*>(shapeInputs),
+                                               nbShapeInputs, *created));
 }
 
 void trtPluginDestroy(void* plugin) noexcept { delete static_cast<IPluginV3*>(plugin); }

@@ -16,6 +16,19 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.290 - 2026-12-16
+
+`baracuda-tensorrt`: `CustomPlugin::workspace_bytes` (asked at build time with each tensor's largest shape; default none) and `enqueue_with_workspace` (default calls `enqueue`); `CustomPlugin::output_type` and `supports_types` (defaults keep `Float` only), and `PluginTensor::dtype`. `DimSource::ShapeInput` and `CustomPlugin::output_shape_with_shapes` size an output from the values of an `Int32` shape tensor given to `Network::add_plugin_with_shape_inputs`. `CustomPlugin::aliased_input` and `BuilderConfig::set_aliased_plugin_io` (preview feature `kALIASED_PLUGIN_IO_10_03`) let an output share an input's memory. Existing plugins are unchanged. `baracuda-tensorrt-sys`: the plugin vtable gains `workspace_size`, `output_type` and `supports_types`, `enqueue` takes the workspace pointer, `trtPluginTensor_t` gains `dtype`, `output_shape` gets the shape-input lengths and `trtNetworkAddPlugin` takes shape inputs, `aliased_input` joins the vtable and `trtConfigSetPreviewFeature` is new. Tests (device-verified sm_89, each failing under a mutant): `a_rust_plugin_gets_the_workspace_it_asked_for`; `a_rust_plugin_can_change_the_element_type_and_back` (two plugins reinterpret `Float` as `Int32` and back); `a_rust_plugin_sizes_its_output_from_a_shape_input`; `a_rust_plugin_can_write_its_input_in_place`. All 34 `builder_smoke` tests pass.
+
+## 0.1.0-alpha.289 - 2026-12-16
+
+`baracuda-cuda-parse`: `CUDA` now carries its own binary math table (`cuda_binary_fn`): Unpopped's defaults plus `pow`, so a kernel calling `pow(double, double)` (the U19 census wall, `acc_pow(double, double)`) lifts instead of declining. `__powf` stays a decline (fast-math). Test: `cuda_pow_and_powf_lift_to_pow_and_fast_powf_refuses`.
+
+## 0.1.0-alpha.288 - 2026-12-16
+
+`baracuda-kernels`: `tests/conv2d_bwd_measure.rs` (features `cudnn`, `device-tests`) times every cuDNN backward-data and backward-filter algorithm 0..5 against the pinned `ALGO_1` over 10 shapes in f32 and f16, and asserts agreement with it. Results from one run on an RTX 4070 Laptop (sm_89, driver 621.47) are in `docs/conv2d-picker-measurements.md`: `ALGO_1` is not the fastest on most shapes. No default changes.
+Also: `tools/check-helper-instantiation.py` finds Visual Studio when vswhere reports the install as incomplete (`-latest` printed nothing there, the script then called a relative `vcvars64.bat` path and exited 1); it falls back to `-all` and names the failure.
+
 ## 0.1.0-alpha.287 - 2026-12-15
 
 The `#error` text and `KernelInterface` requirement for `tcgen05` and `tile::scatter4` in `baracuda-cuda-emit` now say `sm_100a`, not "sm_100a or newer": an `a` target's features are not inherited by later targets.
