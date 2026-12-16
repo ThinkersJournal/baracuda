@@ -907,6 +907,19 @@ pub fn plugin_lib() -> Result<&'static PluginLib, LoaderError> {
 pub mod builder {
     use super::*;
 
+    /// The Rust side of an INT8 calibrator (`nvinfer1::IInt8Calibrator`); see `baracuda_tensorrt_builder::Int8Calibrator`.
+    #[repr(C)]
+    #[derive(Copy, Clone, Debug)]
+    pub struct trtCalibratorCallbacks {
+        pub batch_size: unsafe extern "C" fn(*mut c_void) -> i32,
+        /// Fill `bindings[0..n)` with device pointers for `names[0..n)`; `false` ends calibration.
+        pub get_batch:
+            unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *mut *const c_char, i32) -> bool,
+        /// The cached table (set `*length`), or null with length 0 when there is none.
+        pub read_cache: unsafe extern "C" fn(*mut c_void, *mut usize) -> *const c_void,
+        pub write_cache: unsafe extern "C" fn(*mut c_void, *const c_void, usize),
+    }
+
     unsafe extern "C" {
         // Plugins
         pub fn trtNetworkAddPlugin(
@@ -941,6 +954,14 @@ pub mod builder {
         pub fn trtConfigGetMemoryPoolLimit(config: trtIBuilderConfig_t, pool: i32) -> usize;
         pub fn trtConfigSetPreviewFeature(config: trtIBuilderConfig_t, feature: i32, on: bool);
         pub fn trtConfigSetFlag(config: trtIBuilderConfig_t, flag: i32, on: bool);
+        /// `algorithm`: 0 = entropy (`IInt8EntropyCalibrator2`), 1 = min-max. Null on allocation failure.
+        pub fn trtCalibratorCreate(
+            algorithm: i32,
+            callbacks: trtCalibratorCallbacks,
+            user: *mut c_void,
+        ) -> *mut c_void;
+        pub fn trtCalibratorDestroy(calibrator: *mut c_void);
+        pub fn trtConfigSetInt8Calibrator(config: trtIBuilderConfig_t, calibrator: *mut c_void);
         pub fn trtConfigGetFlag(config: trtIBuilderConfig_t, flag: i32) -> bool;
         pub fn trtConfigSetOptimizationLevel(config: trtIBuilderConfig_t, level: i32);
         pub fn trtConfigGetOptimizationLevel(config: trtIBuilderConfig_t) -> i32;
