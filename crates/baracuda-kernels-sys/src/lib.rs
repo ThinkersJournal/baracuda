@@ -74073,6 +74073,28 @@ unsafe extern "C" {
         stream: *mut c_void,
     ) -> i32;
 
+    /// Indexed matrix-vector multiply over a stack of BF16 weights:
+    /// `output[r, i] = sum_k weights[ids[r], i, k] * activations[r, k]`, with
+    /// f32 activations and output. A row whose id is not below `n_stack` is
+    /// written as NaN. Returns 0, 2 (invalid argument) or 5 (launch failure).
+    ///
+    /// # Safety
+    /// `weights` holds `n_stack * n_rows * n_cols` BF16 elements,
+    /// `activations` `n_dispatch * n_cols` f32, `ids` `n_dispatch` u32 and
+    /// `output` `n_dispatch * n_rows` f32, all device memory; `output` does
+    /// not overlap an input; `stream` is a live stream of the current context.
+    pub fn baracuda_kernels_mmvq_indexed_bf16_f32_run(
+        n_stack: i32,
+        n_rows: i32,
+        n_cols: i32,
+        n_dispatch: i32,
+        weights: *const c_void,
+        activations: *const f32,
+        ids: *const u32,
+        output: *mut f32,
+        stream: *mut c_void,
+    ) -> i32;
+
     /// `baracuda_kernels_mmvq_batched_bf16_can_implement` (baracuda kernels mmvq batched bf16 can implement).
     pub fn baracuda_kernels_mmvq_batched_bf16_can_implement(
         n_experts: i32,

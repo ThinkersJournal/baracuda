@@ -16,6 +16,14 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.285 - 2026-12-15
+
+`GgufMmvqIndexedPlan` computes `output[r, i] = sum_k weights[ids[r], i, k] * activations[r, k]` on the GPU: every input row
+picks its own weight from a BF16 stack `[n_stack, n_rows, n_cols]`, with f32 activations and output (ROADMAP S22). Rows
+whose id is not below `n_stack` are written as NaN. The raw launcher is `baracuda_kernels_mmvq_indexed_bf16_f32_run`
+(an ABI addition; `ABI_VERSION` is unchanged). Device tests in `tests/mmvq_indexed_smoke.rs` compare bit for bit with a
+host model, including more rows than one grid dimension holds.
+
 ## 0.1.0-alpha.284 - 2026-12-15
 
 `baracuda-cuda-emit` gains `tests/conformance.rs` (ROADMAP S7): one command lowers each `unpopped::launch_cases` kernel, runs it on the GPU and compares every buffer with the interpreter's bytes. The kernel layer now lowers `Neg`, `Abs`, `Sqrt`, `Floor`, `Ceil`, `Trunc` and `Round` (ties to even) on `F32` and `F64`; the other unary operators and integer operands are still refused by name. Run on an sm_89 GPU: all 11 cases and the seven operators agree.

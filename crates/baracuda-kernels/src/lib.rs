@@ -544,6 +544,7 @@ pub use quantize::{
     GgufMmvqBatchedActivation, GgufMmvqBatchedArgs, GgufMmvqBatchedDescriptor,
     GgufMmvqBatchedFormat, GgufMmvqBatchedPlan,
 };
+pub use quantize::{GgufMmvqIndexedArgs, GgufMmvqIndexedDescriptor, GgufMmvqIndexedPlan};
 
 // Phase 53 — bitsandbytes NF4 (NormalFloat 4-bit) dequant + GEMV
 // (QLoRA inference path). Plan types are always re-exported; the FFI
