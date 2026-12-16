@@ -1419,12 +1419,14 @@ fn emit_strided(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel, L
             // Item 01: input `k` may be read through a Permute view (a transposed
             // read) — `input_perm` remaps its stride indices. Identity/view-free ⇒
             // `None` ⇒ byte-identical offset.
-            let off = offset_expr(
-                plan.key.operands[k],
-                &format!("s{k}"),
-                rank,
-                input_perm(plan, k),
-            );
+            let off = layout_view_offset(plan, k).unwrap_or_else(|| {
+                offset_expr(
+                    plan.key.operands[k],
+                    &format!("s{k}"),
+                    rank,
+                    input_perm(plan, k),
+                )
+            });
             s.push_str(&format!("        long long o{k} = {off};\n"));
         }
     }
@@ -2162,17 +2164,21 @@ fn assert_views_lowerable(plan: &KernelPlan<'_>) -> Result<(), LowerError> {
                  (producer_rank {producer_rank} != rank {rank}) is out of item-01 \
                  scope"
             ),
-            // Unpopped 0.32.0 `View::Layout` and `View::Nested`: not folded into `offset_expr` here, so
-            // a typed decline rather than a silent read of the un-viewed operand.
+            // Unpopped 0.32.0 `View::Layout` and `View::Nested`: an explicit strided read, spelled by
+            // [`layout_view_offset`] on the elementwise strided schedule. Anywhere else (a contraction
+            // operand, or an operand that also carries a broadcast mask) it is a typed decline rather
+            // than a silent read of the un-viewed operand.
             unpopped::ir::View::Layout { .. } | unpopped::ir::View::Nested { .. } => {
-                return Err(Decline::UnsupportedOp {
-                    op: DeclinedOp::Leaf(u8::try_from(i).unwrap_or(u8::MAX)),
-                    why: format!(
-                        "cuda backend: viewed op '{name}' input {i} Layout or Nested view is not \
-                         spelled by this emitter"
-                    ),
+                if !matches!(plan.access, Access::Elementwise) || !o.bcast.is_empty() {
+                    return Err(Decline::UnsupportedOp {
+                        op: DeclinedOp::Leaf(u8::try_from(i).unwrap_or(u8::MAX)),
+                        why: format!(
+                            "cuda backend: viewed op '{name}' input {i} Layout or Nested view is \
+                             spelled only on an elementwise operand with no broadcast mask"
+                        ),
+                    }
+                    .into());
                 }
-                .into());
             }
         }
     }
@@ -7974,6 +7980,50 @@ fn input_perm<'a>(plan: &'a KernelPlan<'_>, k: usize) -> Option<&'a [u8]> {
         Some(unpopped::ir::View::Permute { perm }) => Some(perm.as_slice()),
         _ => None,
     }
+}
+
+/// The element offset of input `k` when it is read through a [`unpopped::ir::View::Layout`] or
+/// [`unpopped::ir::View::Nested`] (an explicit strided read), else `None`.
+///
+/// `Layout { shape, stride }` reads `sum_d c{d} * stride[d]`, the strides baked into the source (the view,
+/// not the operand's runtime strides, is the truth for this input). `Nested { axes }` splits each
+/// iteration coordinate into one digit per mode, fastest mode first (mixed radix), and sums
+/// `digit * stride` over every mode. A zero stride contributes no term. The declared extents have to equal
+/// the iteration extents: a caller precondition, as for `Permute`.
+fn layout_view_offset(plan: &KernelPlan<'_>, k: usize) -> Option<String> {
+    let mut terms: Vec<String> = Vec::new();
+    match plan.views.get(k)? {
+        unpopped::ir::View::Layout { stride, .. } => {
+            for (d, &st) in stride.iter().enumerate() {
+                if st != 0 {
+                    terms.push(format!("c{d}*{st}LL"));
+                }
+            }
+        }
+        unpopped::ir::View::Nested { axes } => {
+            for (d, modes) in axes.iter().enumerate() {
+                let mut radix: i64 = 1;
+                for (m, &(extent, st)) in modes.iter().enumerate() {
+                    if st != 0 {
+                        let digit = if m + 1 == modes.len() {
+                            // The slowest digit needs no modulo: the axis extent is the product of the modes.
+                            format!("(c{d} / {radix}LL)")
+                        } else {
+                            format!("((c{d} / {radix}LL) % {extent}LL)")
+                        };
+                        terms.push(format!("{digit}*{st}LL"));
+                    }
+                    radix = radix.saturating_mul(extent);
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(if terms.is_empty() {
+        "0".to_string()
+    } else {
+        terms.join(" + ")
+    })
 }
 
 /// Element-offset expression for a GATHERED operand (increment 4): identical to
