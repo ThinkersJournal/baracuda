@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-hip-emit"
-version = "0.128.0"
+version = "0.139.0"
 dependencies = [
  "baracuda-cuda-emit",
  "unpopped",
