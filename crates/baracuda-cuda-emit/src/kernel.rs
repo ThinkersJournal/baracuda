@@ -1558,6 +1558,9 @@ impl Cx<'_> {
             Stmt::PrefetchTensor {
                 map, coords, l2, ..
             } => self.prefetch_tensor(map, coords, l2.is_some())?,
+            // The 1-D prefetch into L2 (NVIDIA only): a run of a global buffer from a place, no destination, no tensor map,
+            // no coordinate, completing on nothing.
+            Stmt::PrefetchBulk { src, elems } => self.prefetch_bulk(src, *elems)?,
             // ROADMAP S4: four rows of a 2-D tensor picked by the program, loaded and stored (NVIDIA only, board 625 A).
             Stmt::GatherTensor {
                 dst,
@@ -1599,12 +1602,32 @@ impl Cx<'_> {
                 self.flagged = true;
                 self.line("asm volatile(\"cp.async.bulk.commit_group;\" ::: \"memory\");");
             }
-            Stmt::BulkWait { pending } => {
+            Stmt::BulkWait { pending, read } => {
                 self.bulk_used = true;
                 self.flagged = true;
+                // `.read` ends the wait once the older groups have finished reading their `Shared` sources (NVIDIA only).
+                let qualifier = if *read { ".read" } else { "" };
                 self.line(&format!(
-                    "asm volatile(\"cp.async.bulk.wait_group %0;\" :: \"n\"({pending}) : \"memory\");"
+                    "asm volatile(\"cp.async.bulk.wait_group{qualifier} %0;\" :: \"n\"({pending}) : \"memory\");"
                 ));
+            }
+            // Union row CUDA 21: this thread's arrival counts for the phase and every later phase expects one fewer
+            // (`mbarrier.arrive_drop`, plain sm_80 spelling, CTA scope). It counts threads only. A barrier that also counts the
+            // completion of a copy, a transaction count or a commit is declined by name: the drop's effect on the arrival count a
+            // copy's completion shares is not one this lowering states.
+            Stmt::MbarArriveDrop { bar } => {
+                let addr = self.mbar_addr(bar, "MbarArriveDrop")?;
+                self.refuse_drop_on_counting_barrier(bar)?;
+                self.mbar_used = true;
+                self.line("{");
+                self.depth += 1;
+                self.line("unsigned long long _st;");
+                self.line(&format!(
+                    "asm volatile(\"mbarrier.arrive_drop.shared::cta.b64 %0, [%1];\" : \"=l\"(_st) : \"r\"({addr}) : \"memory\");"
+                ));
+                self.line("(void)_st;");
+                self.depth -= 1;
+                self.line("}");
             }
             Stmt::MbarWait { bar, parity } => {
                 let addr = self.mbar_addr(bar, "MbarWait")?;
@@ -2364,6 +2387,41 @@ impl Cx<'_> {
         Ok(())
     }
 
+    /// `cp.async.bulk.prefetch.L2.global [addr], size` (PTX ISA 9.5; sm_90 or newer): `elems` consecutive elements of a global buffer
+    /// from `src` brought into L2. It names the source and a byte count and nothing else (no destination, no tensor map, no
+    /// coordinate), changes no value and completes on nothing. The byte count is a non-zero multiple of 16, refused by name otherwise.
+    fn prefetch_bulk(&mut self, src: &Place, elems: u32) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        let Place::Logical { buffer, .. } = src else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchBulk` needs a place of a global buffer for its source"
+            )));
+        };
+        let ParamKind::Buffer { elem, .. } = &self.k.params[*buffer as usize].kind else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchBulk` source is not a buffer parameter"
+            )));
+        };
+        let esize = size_align(*elem).unwrap_or(0);
+        let bytes = u64::from(esize) * u64::from(elems);
+        if bytes == 0 || bytes % 16 != 0 || bytes > u64::from(u32::MAX) {
+            return Err(refuse(format!(
+                "kernel `{name}`: `PrefetchBulk` of {elems} x {elem:?} is {bytes} bytes (a non-zero multiple of 16)"
+            )));
+        }
+        self.line("{");
+        self.depth += 1;
+        let lv = self.place(src)?;
+        self.line(&format!(
+            "asm volatile(\"cp.async.bulk.prefetch.L2.global [%0], %1;\" :: \"l\"(&{lv}), \"r\"((unsigned int){bytes}u) : \"memory\");"
+        ));
+        self.depth -= 1;
+        self.line("}");
+        self.bulk_used = true;
+        self.flagged = true;
+        Ok(())
+    }
+
     /// `cp.async.bulk.tensor.2d ... .tile::gather4` (PTX ISA 9.5 5.5.3.4): four rows of a 2-D tensor into `Shared`, completing
     /// on an `mbarrier`. The `shared::cta` destination needs sm_100 or newer.
     fn gather_tensor(
@@ -2689,6 +2747,46 @@ impl Cx<'_> {
             self.line(&format!(
                 "if (_c{d} < -2147483648ll || _c{d} > 2147483647ll) __trap();"
             ));
+        }
+        Ok(())
+    }
+
+    /// Decline `MbarArriveDrop` on `bar` by name when that barrier also counts a copy's completion: any statement that adds a
+    /// transaction count, completes one, commits a tensor-core operation to it or is a copy that signals on it, naming the same
+    /// allocation, or one whose barrier is not a plain allocation place (it could be the same object).
+    fn refuse_drop_on_counting_barrier(&self, bar: &Place) -> Result<(), LowerError> {
+        let Place::Alloc { alloc: dropped, .. } = bar else {
+            return Ok(());
+        };
+        let mut shared = false;
+        walk_stmts(&self.k.body, &mut |s| {
+            let counted = match s {
+                Stmt::MbarArrive { bar, tx: Some(_) }
+                | Stmt::MbarCompleteTx { bar, .. }
+                | Stmt::MbarExpectTx { bar, .. }
+                | Stmt::Tcgen05Commit { bar, .. }
+                | Stmt::Tcgen05CommitMulticast { bar, .. }
+                | Stmt::CopyBulk { bar, .. }
+                | Stmt::CopyBulkMulticast { bar, .. }
+                | Stmt::CopyUnpack { bar, .. }
+                | Stmt::CopyTensor { bar, .. }
+                | Stmt::GatherTensor { bar, .. }
+                | Stmt::CopyBulkCluster { bar, .. }
+                | Stmt::StoreAsyncCluster { bar, .. }
+                | Stmt::AsyncCopyArrive { bar, .. } => Some(bar),
+                _ => None,
+            };
+            match counted {
+                Some(Place::Alloc { alloc, .. }) if alloc == dropped => shared = true,
+                Some(Place::Alloc { .. }) | None => {}
+                Some(_) => shared = true,
+            }
+        });
+        if shared {
+            return Err(refuse(format!(
+                "kernel `{}`: `MbarArriveDrop` on a barrier that also counts a copy's completion (a transaction count, a copy or a commit signals on it): not lowered by the CUDA backend",
+                self.k.name
+            )));
         }
         Ok(())
     }
