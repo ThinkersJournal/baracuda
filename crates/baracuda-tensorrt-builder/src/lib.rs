@@ -30,8 +30,12 @@ pub fn shim_built() -> bool {
 #[cfg(feature = "shim")]
 mod api;
 #[cfg(feature = "shim")]
+mod calibration;
+#[cfg(feature = "shim")]
 mod onnx;
 #[cfg(feature = "shim")]
 pub use api::*;
+#[cfg(feature = "shim")]
+pub use calibration::{CalibrationAlgorithm, DeviceAddress, Int8Calibrator};
 #[cfg(feature = "shim")]
 pub use onnx::*;
