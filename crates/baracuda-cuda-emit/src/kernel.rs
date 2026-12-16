@@ -126,8 +126,8 @@
 //! by name. A launched function with a `max_depth` is declined by name.
 //!
 //! Everything else is declined by name: any other statement (named by its variant, so a new `Stmt` variant is
-//! named too), any other expression node, a `Subgroup`, `Cluster` or `Device` barrier, a cluster or multi-device
-//! launch, a dynamic allocation other than one `Shared` array per kernel (never in a launched function), a result local, a packed local, `ClusterPeer`,
+//! named too), any other expression node, a `Subgroup`, `Cluster` or `Device` barrier, a multi-device
+//! launch, a cluster launch with a fallback shape, a dynamic allocation other than one `Shared` array per kernel (never in a launched function), a result local, a packed local, `ClusterPeer`,
 //! `Peer` and `Multicast` places.
 
 use unpopped::backend::{GeneratedKernel, LowerError, Spelling};
@@ -415,6 +415,8 @@ struct Cx<'a> {
     async_used: bool,
     /// The kernel uses a `tcgen05` statement (needs sm_100a; ROADMAP S12a).
     tcgen05_used: bool,
+    /// The kernel maps a pointer into another block's `Shared` memory with `mapa` (needs sm_90).
+    mapa_used: bool,
     /// The kernel uses a `wgmma` statement (needs sm_90a; ROADMAP S3).
     wgmma_used: bool,
     /// The `D` fragments of the kernel's `Wgmma` statements: (allocation, elements).
@@ -1215,7 +1217,12 @@ impl Cx<'_> {
         let d = &self.k.locals[local as usize];
         match (d.pointer, d.array) {
             (
-                Some(s @ (MemorySpace::Global | MemorySpace::Shared | MemorySpace::Private)),
+                Some(
+                    s @ (MemorySpace::Global
+                    | MemorySpace::Shared
+                    | MemorySpace::Private
+                    | MemorySpace::ClusterShared),
+                ),
                 None,
             ) => Ok(s),
             (Some(other), None) => Err(refuse(format!(
@@ -1299,6 +1306,38 @@ impl Cx<'_> {
                 Ok(format!("((({c}) != 0) ? l{then} : l{els})"))
             }
             PtrExpr::Element { array, index } => self.ptr_array_at(*array, index),
+            // The same element in the `Shared` memory of the block of this cluster with rank `rank` (NVIDIA only, sm_90): `mapa.u64` on
+            // the generic address, as the CUDA headers' own cluster mapping does. Only a pointer into `Shared` memory, stated as such,
+            // and only into a local declared in the `ClusterShared` space; a pointer that may name any space is never mapped. The rank
+            // is the program's own operand, checked against the cluster size (a trap, as the interpreter's out-of-range rank is).
+            PtrExpr::Peer { from, rank } => {
+                if self.pointer_decl(*from)? != MemorySpace::Shared
+                    || self.pointer_decl(dst)? != MemorySpace::ClusterShared
+                {
+                    return Err(refuse(format!(
+                        "kernel `{}`: a cluster peer pointer is lowered from a `Shared` pointer into a `ClusterShared` local only (local {from} to local {dst})",
+                        self.k.name
+                    )));
+                }
+                let ty = pointer_ctype(self.k, dst, &self.ptr_const)?;
+                let r = self.ex(rank)?;
+                let (rk, size, addr) = (self.tmp("rk"), self.tmp("cn"), self.tmp("pa"));
+                self.line(&format!("long long {rk} = (long long)({r});"));
+                self.line(&format!("unsigned int {size};"));
+                self.line(&format!(
+                    "asm volatile(\"mov.u32 %0, %%cluster_nctarank;\" : \"=r\"({size}));"
+                ));
+                self.line(&format!(
+                    "if ({rk} < 0 || {rk} >= (long long){size}) __trap();"
+                ));
+                self.line(&format!("unsigned long long {addr};"));
+                self.line(&format!(
+                    "asm volatile(\"mapa.u64 %0, %1, %2;\" : \"=l\"({addr}) : \"l\"((unsigned long long)l{from}), \"r\"((unsigned int){rk}));"
+                ));
+                self.mapa_used = true;
+                self.flagged = true;
+                Ok(format!("(({ty})({addr}))"))
+            }
             PtrExpr::FromInt { value } => {
                 // The integer is the real address a `PtrToInt` produced in this launch: converted back, never looked up or reconstructed.
                 let ty = pointer_ctype(self.k, dst, &self.ptr_const)?;
@@ -2925,7 +2964,12 @@ fn pointer_ctype(k: &KernelFn, i: u32, constness: &[bool]) -> Result<String, Low
     }
     if !matches!(
         d.pointer,
-        Some(MemorySpace::Global | MemorySpace::Shared | MemorySpace::Private)
+        Some(
+            MemorySpace::Global
+                | MemorySpace::Shared
+                | MemorySpace::Private
+                | MemorySpace::ClusterShared
+        )
     ) {
         return Err(refuse(format!(
             "kernel `{}`: pointer local {i} in space {:?} is not lowered by the CUDA backend yet (a written Global, Shared or Private space only)",
@@ -3350,6 +3394,7 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         fresh: 0,
         async_used: false,
         tcgen05_used: false,
+        mapa_used: false,
         wgmma_used: false,
         wgmma_d: Vec::new(),
         mbar_used: false,
@@ -3409,6 +3454,12 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
         if d.pointer.is_some() {
             let t = pointer_ctype(k, i as u32, &cx.ptr_const)?;
             match d.array {
+                // A block's shared array of native pointers (`KernelFn::shared_pointer_arrays`): one per block, in `Shared` memory, in
+                // the space its pointers state (the checker refuses `Generic` and `Private`). An element read before any store is a trap in
+                // the model, so nothing is cleared here; two threads' unordered accesses are a data race, as for any `Shared` element.
+                Some(n) if k.shared_pointer_arrays.contains(&(i as u32)) => {
+                    cx.line(&format!("__shared__ {t} l{i}[{n}];"))
+                }
                 // The kernel's own per-thread array of native pointers, all unset until a `StorePtr` writes an element.
                 Some(n) => cx.line(&format!("{t} l{i}[{n}] = {{}};")),
                 None => cx.line(&format!("{t} l{i} = nullptr;")),
@@ -3467,6 +3518,9 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.tcgen05_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1000\n#error \"tcgen05 needs sm_100a\"\n#endif\n");
+    }
+    if cx.mapa_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \"mapa (a pointer into another block's shared memory) needs sm_90\"\n#endif\n");
     }
     if cx.wgmma_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ != 900\n#error \"wgmma needs sm_90a\"\n#endif\n");
@@ -3527,6 +3581,10 @@ fn lower_checked(k: &KernelFn, children: &[Child]) -> Result<Lowered, LowerError
     }
     if cx.wgmma_used {
         iface = iface.with_requires("wgmma (sm_90a only)");
+    }
+    if cx.mapa_used {
+        iface = iface
+            .with_requires("mapa, a pointer into another block's shared memory (sm_90 or newer)");
     }
     if cx.mbar_used {
         iface = iface.with_requires("mbarrier (sm_80 or newer)");
