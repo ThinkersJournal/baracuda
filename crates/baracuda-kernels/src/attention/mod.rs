@@ -78,6 +78,7 @@ pub mod flash_sdpa_backward;
 pub mod flash_sdpa_sm89;
 pub mod flash_sdpa_varlen;
 pub mod hyper_connection;
+pub mod hyper_connection_dynamic;
 pub mod kv_cache;
 pub mod rope;
 pub mod rope_backward;
@@ -106,6 +107,9 @@ pub use flash_sdpa_varlen::{
 pub use hyper_connection::{
     HyperConnectionArgs, HyperConnectionBackwardArgs, HyperConnectionDescriptor,
     HyperConnectionPlan,
+};
+pub use hyper_connection_dynamic::{
+    HyperConnectionDynamicArgs, HyperConnectionDynamicDescriptor, HyperConnectionDynamicPlan,
 };
 pub use kv_cache::{KvCacheAppendArgs, KvCacheAppendDescriptor, KvCacheAppendPlan};
 pub use rope::{RopeArgs, RopeDescriptor, RopePlan};

@@ -52241,6 +52241,50 @@ unsafe extern "C" {
     /// Pure-host validation. Returns 0 for supported, 2 for
     /// invalid_arg, 3 for unsupported.
     pub fn baracuda_kernels_mhc_layer_static_bf16_can_implement(b: i32, c: i32, n: i32) -> i32;
+
+    /// Create an mHC **dynamic-H** layer handle (forward only): H is computed per batch row from the
+    /// input. Returns nullptr for an invalid argument, a shape cuBLAS-Lt cannot be trusted with
+    /// (`n` odd, or `n * c` not a multiple of 8), or an allocation failure. Free it with
+    /// `baracuda_kernels_mhc_layer_static_bf16_destroy`.
+    pub fn baracuda_kernels_mhc_layer_dynamic_bf16_create(
+        b: i32,
+        c: i32,
+        n: i32,
+        sinkhorn_iters: i32,
+        eps: f32,
+    ) -> *mut c_void;
+
+    /// Dynamic-H forward. `x_expanded` and `out` are `[b, n, c]` f32; `rmsnorm_weight` `[c]` bf16;
+    /// `phi_pre` and `phi_post` `[n, n * c]` bf16, `phi_res` `[n * n, n * c]` bf16; `b_pre` and
+    /// `b_post` `[n]` f32, `b_res` `[n, n]` f32; the three `alpha_*` are host scalars. Returns 0, 2
+    /// (invalid argument) or 3 (a static-H handle, or a shape that disagrees with the handle).
+    ///
+    /// # Safety
+    /// Every pointer is a live device buffer of the size above, `out` overlaps no input, `handle`
+    /// came from `baracuda_kernels_mhc_layer_dynamic_bf16_create`, no other call uses it
+    /// concurrently, and `stream` is a live stream of the current context.
+    pub fn baracuda_kernels_mhc_layer_dynamic_bf16_run(
+        handle: *mut c_void,
+        x_expanded: *const c_void,
+        rmsnorm_weight: *const c_void,
+        phi_pre: *const c_void,
+        phi_post: *const c_void,
+        phi_res: *const c_void,
+        b_pre: *const c_void,
+        b_post: *const c_void,
+        b_res: *const c_void,
+        alpha_pre: f32,
+        alpha_post: f32,
+        alpha_res: f32,
+        out: *mut c_void,
+        b: i32,
+        c: i32,
+        n: i32,
+        stream: *mut c_void,
+    ) -> i32;
+
+    /// Pure-host shape validation for a dynamic-H handle: 0, 2 (invalid) or 3 (unsupported).
+    pub fn baracuda_kernels_mhc_layer_dynamic_bf16_can_implement(b: i32, c: i32, n: i32) -> i32;
 }
 
 // ============================================================================

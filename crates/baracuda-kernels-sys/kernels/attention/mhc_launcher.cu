@@ -211,7 +211,7 @@ constexpr int STATUS_UNSUPPORTED = 3;
 // Upstream allocates ~B*n*C*sizeof(float) bytes of scratch on the
 // device per handle. For (B=32, n=4, C=2048) that's ~1 MiB.
 static void* mhc_create_impl(int B, int C, int n, int sinkhorn_iters, float eps,
-                             bool enable_backward) {
+                             bool enable_backward, bool dynamic_h = false) {
     if (B <= 0 || C <= 0 || n <= 0) {
         return nullptr;
     }
@@ -227,6 +227,12 @@ static void* mhc_create_impl(int B, int C, int n, int sinkhorn_iters, float eps,
     // yet validated in the C-ABI shim) — we cap at n < 32 to stay on
     // the bespoke-kernel path.
     if (n >= 32) {
+        return nullptr;
+    }
+    // The dynamic-H projection is a cuBLAS-Lt matmul of [B, n*C] bf16 against [2n+n^2, n*C] bf16 into f32.
+    // Upstream exits the process when Lt finds no algorithm, so only shapes whose rows are 16-byte aligned
+    // are admitted: n*C a multiple of 8 (bf16 rows) and 2n+n^2 a multiple of 4 (f32 rows), i.e. n even.
+    if (dynamic_h && !(((long long)n * C) % 8 == 0 && (n % 2) == 0)) {
         return nullptr;
     }
 
@@ -246,8 +252,8 @@ static void* mhc_create_impl(int B, int C, int n, int sinkhorn_iters, float eps,
     // Disable it unconditionally — we don't enable -DMHC_ENABLE_PDL in
     // the build script either.
     cfg.use_pdl = false;
-    // Tier 1 = static H only.
-    cfg.use_dynamic_h = false;
+    // Static H unless `dynamic_h`: then H is computed per batch row from x (mHC's dynamic path).
+    cfg.use_dynamic_h = dynamic_h;
 
     // Pass nullptr stream so the layer creates its own; we override
     // per-call in `_run` below by NOT using `forward_device`'s internal
@@ -279,6 +285,15 @@ void* baracuda_kernels_mhc_layer_static_bf16_create_training(int B, int C, int n
     // The exact Sinkhorn adjoint keeps its checkpoints in shared memory: <= 20 iterations.
     if (sinkhorn_iters > 20) return nullptr;
     return mhc_create_impl(B, C, n, sinkhorn_iters, eps, /*enable_backward=*/true);
+}
+
+// Create an MHCLayer handle for the DYNAMIC-H forward: H_pre / H_post / H_res are computed per batch row
+// from x_expanded (an RMS-normalised bf16 projection through `phi`, plus a bias), then the same aggregate,
+// RMSNorm, Sinkhorn-Knopp and mix-and-add as the static path. Forward only (no backward).
+void* baracuda_kernels_mhc_layer_dynamic_bf16_create(int B, int C, int n,
+                                                     int sinkhorn_iters, float eps) {
+    return mhc_create_impl(B, C, n, sinkhorn_iters, eps, /*enable_backward=*/false,
+                           /*dynamic_h=*/true);
 }
 
 // Destroy an MHCLayer handle. Safe to pass nullptr.
@@ -334,7 +349,7 @@ int baracuda_kernels_mhc_layer_static_bf16_run(
         return STATUS_UNSUPPORTED;
     }
     if (layer->config.use_dynamic_h) {
-        return STATUS_UNSUPPORTED;   // Tier-1 launcher only handles static H
+        return STATUS_UNSUPPORTED;   // a dynamic-H handle: use the `dynamic` entry point
     }
 
     // 1. Patch in the caller's stream so all kernels launched by
@@ -463,6 +478,94 @@ int baracuda_kernels_mhc_layer_static_bf16_backward(
 
     layer->stream = saved_stream;
     return err == cudaSuccess ? STATUS_OK : STATUS_UNSUPPORTED;
+}
+
+// Dynamic-H forward.
+//
+//   handle           : from `baracuda_kernels_mhc_layer_dynamic_bf16_create`.
+//   x_expanded       : device [B, n, C] f32.
+//   rmsnorm_weight   : device [C] bf16.
+//   phi_pre          : device [n, n*C] bf16 (row i projects the flattened x onto the pre logit i).
+//   phi_post         : device [n, n*C] bf16.
+//   phi_res          : device [n*n, n*C] bf16.
+//   b_pre, b_post    : device [n] f32 biases.   b_res : device [n, n] f32 bias.
+//   alpha_*          : host f32 scales of the three projections.
+//   out              : device [B, n, C] f32.
+//
+// H_pre = sigmoid(alpha_pre * proj_pre + b_pre), H_post = 2 sigmoid(alpha_post * proj_post + b_post),
+// H_res = exp(alpha_res * proj_res + b_res) then Sinkhorn-Knopp; proj = (bf16(x) / rms(bf16(x))) . phi^T.
+// Returns 0 ok, 2 invalid argument, 3 unsupported (a static-H handle, or a shape that disagrees with it).
+int baracuda_kernels_mhc_layer_dynamic_bf16_run(
+    void* handle,
+    const void* x_expanded,
+    const void* rmsnorm_weight,
+    const void* phi_pre,
+    const void* phi_post,
+    const void* phi_res,
+    const void* b_pre,
+    const void* b_post,
+    const void* b_res,
+    float alpha_pre, float alpha_post, float alpha_res,
+    void* out,
+    int B, int C, int n,
+    void* stream)
+{
+    if (!handle) return STATUS_INVALID_ARG;
+    if (!x_expanded || !rmsnorm_weight || !phi_pre || !phi_post || !phi_res ||
+        !b_pre || !b_post || !b_res || !out) {
+        return STATUS_INVALID_ARG;
+    }
+
+    auto* layer = reinterpret_cast<mhc::MHCLayer*>(handle);
+
+    if (!layer->config.use_dynamic_h) {
+        return STATUS_UNSUPPORTED;   // a static-H handle
+    }
+    if (layer->config.batch_size != B ||
+        layer->config.hidden_dim != C ||
+        layer->config.expansion_rate != n) {
+        return STATUS_UNSUPPORTED;
+    }
+
+    cudaStream_t saved_stream = layer->stream;
+    cudaStream_t caller_stream = reinterpret_cast<cudaStream_t>(stream);
+    layer->stream = caller_stream;
+
+    const size_t nC = (size_t)n * (size_t)C;
+    struct Copy { void* dst; const void* src; size_t bytes; };
+    const Copy copies[] = {
+        {layer->weights.rmsnorm_weight, rmsnorm_weight, (size_t)C * sizeof(mhc::floatX)},
+        {layer->weights.phi_pre,  phi_pre,  nC * (size_t)n * sizeof(mhc::floatX)},
+        {layer->weights.phi_post, phi_post, nC * (size_t)n * sizeof(mhc::floatX)},
+        {layer->weights.phi_res,  phi_res,  nC * (size_t)n * (size_t)n * sizeof(mhc::floatX)},
+        {layer->weights.b_pre,  b_pre,  (size_t)n * sizeof(float)},
+        {layer->weights.b_post, b_post, (size_t)n * sizeof(float)},
+        {layer->weights.b_res,  b_res,  (size_t)n * (size_t)n * sizeof(float)},
+    };
+    for (const Copy& c : copies) {
+        cudaError_t e = cudaMemcpyAsync(c.dst, c.src, c.bytes, cudaMemcpyDeviceToDevice, caller_stream);
+        if (e != cudaSuccess) { layer->stream = saved_stream; return STATUS_UNSUPPORTED; }
+    }
+    layer->weights.alpha_pre = alpha_pre;
+    layer->weights.alpha_post = alpha_post;
+    layer->weights.alpha_res = alpha_res;
+
+    layer->forward_device(reinterpret_cast<const float*>(x_expanded));
+
+    cudaError_t err = cudaMemcpyAsync(out, layer->buffers.output,
+                                      (size_t)B * n * C * sizeof(float),
+                                      cudaMemcpyDeviceToDevice, caller_stream);
+    layer->stream = saved_stream;
+    return err == cudaSuccess ? STATUS_OK : STATUS_UNSUPPORTED;
+}
+
+// Pure-host validation of a dynamic-H handle's shape (no GPU work).
+int baracuda_kernels_mhc_layer_dynamic_bf16_can_implement(int B, int C, int n) {
+    if (B <= 0 || C <= 0 || n <= 0) return STATUS_INVALID_ARG;
+    if (n >= 32 || C < n) return STATUS_UNSUPPORTED;
+    // See `mhc_create_impl`: the projection's rows must be 16-byte aligned for cuBLAS-Lt.
+    if (((long long)n * C) % 8 != 0 || (n % 2) != 0) return STATUS_UNSUPPORTED;
+    return STATUS_OK;
 }
 
 // can_implement — pure-host validation, no GPU work. Caller wires
