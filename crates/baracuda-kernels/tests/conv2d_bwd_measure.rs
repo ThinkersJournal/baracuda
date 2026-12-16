@@ -252,7 +252,12 @@ fn time(stream: &Stream, mut once: impl FnMut() -> i32) -> Option<f64> {
     Some(t.elapsed().as_secs_f64() * 1e3 / f64::from(ITERS))
 }
 
-fn measure<T: Copy + Default + DeviceRepr>(ctx: &Context, stream: &Stream, name: &str, cfg: &Cfg<T>) {
+fn measure<T: Copy + Default + DeviceRepr>(
+    ctx: &Context,
+    stream: &Stream,
+    name: &str,
+    cfg: &Cfg<T>,
+) {
     eprintln!(
         "== {name} bwd-data / bwd-filter: shape | algo: ms min/med (x vs ALGO_1 med) | rel diff vs ALGO_1"
     );
@@ -344,7 +349,8 @@ fn measure<T: Copy + Default + DeviceRepr>(ctx: &Context, stream: &Stream, name:
                     continue;
                 }
                 let (mn, md) = min_median(&mut times);
-                let mut out = vec![cfg.from_default(); if is_data { numel(xs) } else { numel(ws) }];
+                let mut out =
+                    vec![cfg.default_value(); if is_data { numel(xs) } else { numel(ws) }];
                 if is_data {
                     dev_dx.copy_to_host(&mut out).expect("dl dx");
                 } else {
@@ -374,7 +380,7 @@ fn measure<T: Copy + Default + DeviceRepr>(ctx: &Context, stream: &Stream, name:
 }
 
 impl<T: Copy + Default + DeviceRepr> Cfg<T> {
-    fn from_default(&self) -> T {
+    fn default_value(&self) -> T {
         T::default()
     }
 }
