@@ -114,7 +114,7 @@ struct Fp8E4M3Sort {
             int shift = 0;
             while ((mant3 & 0x4) == 0) { mant3 <<= 1; shift++; }
             mant3 &= 0x3;
-            exp32 = -6 - shift + 127;
+            exp32 = -7 - shift + 127;
             mant32 = (uint32_t)mant3 << 21;
         } else {
             exp32 = (int32_t)exp4 - 7 + 127;
