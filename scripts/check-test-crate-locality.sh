@@ -42,6 +42,10 @@ exempt=(
   # `.crate` does not carry (CodeRipper SUP-004). It uses `baracuda_cuda_parse` (a path-only dev-dependency) and the vendored file, and
   # never names `baracuda_kernels_sys` because kernels-sys has no Rust item the test exercises. It stays a would-be violation (honesty 2).
   "crates/baracuda-kernels-sys/tests/shared_align.rs"
+  # fp8_sort_key.rs compiles `baracuda_sort.cuh` (in baracuda-kernels-sys) with nvcc and runs the result: its subject is a CUDA header, not a Rust item, so
+  # no Rust crate name is the right thing for it to name. It sits in baracuda-kernels because that crate carries the `device-tests` gate the device runner
+  # runs; a test in baracuda-kernels-sys would need a new gate and a runner entry. It stays a would-be violation (honesty 2).
+  "crates/baracuda-kernels/tests/fp8_sort_key.rs"
 )
 is_exempt() { local f="$1" e; for e in "${exempt[@]}"; do [ "$f" = "$e" ] && return 0; done; return 1; }
 libname() { local c; c=$(basename "$(dirname "$(dirname "$1")")"); echo "${c//-/_}"; }
