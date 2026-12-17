@@ -26,8 +26,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # nvcc on this runner crashes (cudafe++ 0xC0000005) without this; same define as device-tests.yml
-  # (CireSnave board 682 D). It mutes MSVC's STL version check, so name it in any build error report.
+  # nvcc on this runner needs the host-compiler version-check define; same as device-tests.yml.
   NVCC_APPEND_FLAGS: -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
 
 jobs:
