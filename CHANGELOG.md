@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.303 - 2026-12-17
+
+The feature-gated device-test workflow now sets `NVCC_APPEND_FLAGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`, as the main device-test workflow already does. A `CLAUDE.md` records the rule for lanes. Checked by running the E4M3 sort-key device test, which compiles with nvcc, with the define set.
+
 ## 0.1.0-alpha.302 - 2026-12-17
 
 The `deny` job's cargo-deny action is repinned to the fix that restores the Docker action's `--all-features` default (coderipper 0.52.7); the job name, the checks and `deny.toml` are unchanged.
