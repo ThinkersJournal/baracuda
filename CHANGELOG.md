@@ -16,6 +16,12 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.300 - 2026-12-16
+
+The `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (cargo-deny 0.20.2, SHA-256 checked, no Docker Hub pull, which throttles) instead of the EmbarkStudios Docker image. The job name, the checks and `deny.toml` are unchanged.
+
+— lane: coderipper
+
 ## 0.1.0-alpha.299 - 2026-12-16
 
 An elementwise op whose input carries an Unpopped `View::Layout` (explicit element strides: a strided slice, a zero stride that repeats an element) or `View::Nested` (each iteration axis split into mixed-radix modes, fastest first) lowers on the strided schedule: the strides are written into the kernel source and the read address is the sum of coordinate times stride over every axis or mode. Before, both were declined. A `Layout` or `Nested` view on a contraction operand, or on an operand that also carries a broadcast mask, is still declined by name. Device-verified on sm_89 (`layout_view`, 3 of 3: a strided slice, a zero stride, a two-mode axis; every output element is compared with an address computed on the host from the view). The declared extents have to equal the iteration extents, as for `Permute`.
