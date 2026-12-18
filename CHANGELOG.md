@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.304 - 2026-12-17
+
+The forge's incremental object cache now includes the `nvcc --version` output, `CUDA_PATH` and `NVCC_APPEND_FLAGS` in its key, and the build scripts rerun when `CUDA_PATH` or `NVCC_APPEND_FLAGS` changes. An object compiled under one toolchain is recompiled under another. New tests cover each of the three fields at the hash and at `needs_rebuild`, with a same-toolchain control that still reuses the object.
+
 ## 0.1.0-alpha.303 - 2026-12-17
 
 The feature-gated device-test workflow now sets `NVCC_APPEND_FLAGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`, as the main device-test workflow already does. A `CLAUDE.md` records the rule for lanes. Checked by running the E4M3 sort-key device test, which compiles with nvcc, with the define set.
