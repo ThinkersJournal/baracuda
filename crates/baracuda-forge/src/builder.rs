@@ -8,7 +8,7 @@
 use crate::compute_cap::{ComputeCapability, GpuArch};
 use crate::dependency::DependencyManager;
 use crate::error::{Error, Result};
-use crate::hash::{BuildCache, hash_args, hash_paths};
+use crate::hash::{BuildCache, ToolchainKey, hash_args_with_toolchain, hash_paths};
 use crate::parallel::ParallelConfig;
 use crate::source::SourceSelector;
 use crate::toolkit::CudaToolkit;
@@ -433,6 +433,8 @@ impl KernelBuilder {
         println!("cargo:rerun-if-env-changed=CUDA_COMPUTE_CAP");
         println!("cargo:rerun-if-env-changed=NVCC");
         println!("cargo:rerun-if-env-changed=NVCC_CCBIN");
+        println!("cargo:rerun-if-env-changed=CUDA_PATH");
+        println!("cargo:rerun-if-env-changed=NVCC_APPEND_FLAGS");
 
         let dep_args = self.dependencies.fetch_all(&self.out_dir)?;
 
@@ -450,7 +452,8 @@ impl KernelBuilder {
         }
         all_args.extend(self.extra_args.iter().cloned());
         all_args.extend(dep_args.clone());
-        let args_hash = hash_args(&all_args);
+        let args_hash =
+            hash_args_with_toolchain(&all_args, &ToolchainKey::detect(&toolkit.nvcc_path));
 
         let watch_hash = hash_paths(self.sources.watch_paths());
 
@@ -686,6 +689,8 @@ impl KernelBuilder {
         }
         println!("cargo:rerun-if-env-changed=CUDA_COMPUTE_CAP");
         println!("cargo:rerun-if-env-changed=NVCC_CCBIN");
+        println!("cargo:rerun-if-env-changed=CUDA_PATH");
+        println!("cargo:rerun-if-env-changed=NVCC_APPEND_FLAGS");
 
         let dep_args = self.dependencies.fetch_all(&self.out_dir)?;
         let is_msvc = std::env::var("TARGET")
@@ -704,7 +709,8 @@ impl KernelBuilder {
         }
         all_args.extend(self.extra_args.iter().cloned());
         all_args.extend(dep_args.clone());
-        let args_hash = hash_args(&all_args);
+        let args_hash =
+            hash_args_with_toolchain(&all_args, &ToolchainKey::detect(&toolkit.nvcc_path));
 
         let mut compile_jobs = Vec::new();
         for kernel_file in &kernel_files {

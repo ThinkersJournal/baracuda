@@ -208,6 +208,48 @@ pub(crate) fn hash_args(args: &[String]) -> String {
     to_hex(&hasher.finalize())
 }
 
+/// What the toolchain looked like when an object was compiled. It is folded into the
+/// cache's args hash, so a changed compiler, toolkit root or injected flag cannot reuse an
+/// object built under the old one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToolchainKey {
+    /// Output of `nvcc --version` (empty when nvcc could not be run).
+    pub nvcc_version: String,
+    /// The `CUDA_PATH` environment value (empty when unset).
+    pub cuda_path: String,
+    /// The `NVCC_APPEND_FLAGS` environment value (empty when unset).
+    pub nvcc_append_flags: String,
+}
+
+impl ToolchainKey {
+    /// Read the key from the nvcc binary and the process environment.
+    pub(crate) fn detect(nvcc: &Path) -> Self {
+        let nvcc_version = std::process::Command::new(nvcc)
+            .arg("--version")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        Self {
+            nvcc_version,
+            cuda_path: std::env::var("CUDA_PATH").unwrap_or_default(),
+            nvcc_append_flags: std::env::var("NVCC_APPEND_FLAGS").unwrap_or_default(),
+        }
+    }
+}
+
+/// [`hash_args`] over the arguments plus the toolchain key.
+pub(crate) fn hash_args_with_toolchain(args: &[String], toolchain: &ToolchainKey) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(hash_args(args).as_bytes());
+    hasher.update(b"\0toolchain\0nvcc-version=");
+    hasher.update(toolchain.nvcc_version.as_bytes());
+    hasher.update(b"\0CUDA_PATH=");
+    hasher.update(toolchain.cuda_path.as_bytes());
+    hasher.update(b"\0NVCC_APPEND_FLAGS=");
+    hasher.update(toolchain.nvcc_append_flags.as_bytes());
+    to_hex(&hasher.finalize())
+}
+
 /// Compute a combined hash of multiple paths (files or directories).
 pub(crate) fn hash_paths(paths: &[PathBuf]) -> String {
     let mut hasher = Sha256::new();
@@ -281,6 +323,98 @@ mod tests {
 
         assert_eq!(hash_args(&args1), hash_args(&args2));
         assert_ne!(hash_args(&args1), hash_args(&args3));
+    }
+
+    fn key() -> ToolchainKey {
+        ToolchainKey {
+            nvcc_version: "Cuda compilation tools, release 13.3".to_string(),
+            cuda_path: "C:/cuda/v13.3".to_string(),
+            nvcc_append_flags: "-DX".to_string(),
+        }
+    }
+
+    #[test]
+    fn toolchain_hash_is_stable_and_differs_from_the_plain_args_hash() {
+        let args = vec!["-O3".to_string()];
+        assert_eq!(
+            hash_args_with_toolchain(&args, &key()),
+            hash_args_with_toolchain(&args, &key())
+        );
+        assert_ne!(hash_args_with_toolchain(&args, &key()), hash_args(&args));
+    }
+
+    #[test]
+    fn each_toolchain_field_changes_the_hash() {
+        let args = vec!["-O3".to_string()];
+        let base = hash_args_with_toolchain(&args, &key());
+        let mut v = key();
+        v.nvcc_version = "Cuda compilation tools, release 13.5".to_string();
+        assert_ne!(hash_args_with_toolchain(&args, &v), base, "nvcc version");
+        let mut v = key();
+        v.cuda_path = "C:/cuda/v13.5".to_string();
+        assert_ne!(hash_args_with_toolchain(&args, &v), base, "CUDA_PATH");
+        let mut v = key();
+        v.nvcc_append_flags = String::new();
+        assert_ne!(
+            hash_args_with_toolchain(&args, &v),
+            base,
+            "NVCC_APPEND_FLAGS"
+        );
+    }
+
+    #[test]
+    fn a_toolchain_change_forces_a_rebuild_of_a_cached_object() {
+        let mut root = std::env::temp_dir();
+        root.push(format!(
+            "baracuda-forge-toolchain-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("kernel.cu");
+        let object = root.join("kernel.o");
+        fs::write(&source, "__global__ void kernel() {}").unwrap();
+        fs::write(&object, "object").unwrap();
+
+        let args = vec!["-O3".to_string()];
+        let old = hash_args_with_toolchain(&args, &key());
+        let mut cache = BuildCache::default();
+        cache
+            .update(&source, &object, "sm_80", &old, "watch")
+            .unwrap();
+        // Control: same toolchain, nothing else changed: the cached object is reused.
+        assert!(!cache.needs_rebuild(&source, &object, "sm_80", &old, "watch"));
+
+        for (what, changed) in [
+            (
+                "nvcc version",
+                ToolchainKey {
+                    nvcc_version: "release 13.5".into(),
+                    ..key()
+                },
+            ),
+            (
+                "CUDA_PATH",
+                ToolchainKey {
+                    cuda_path: "C:/cuda/v13.5".into(),
+                    ..key()
+                },
+            ),
+            (
+                "NVCC_APPEND_FLAGS",
+                ToolchainKey {
+                    nvcc_append_flags: String::new(),
+                    ..key()
+                },
+            ),
+        ] {
+            let new = hash_args_with_toolchain(&args, &changed);
+            assert!(
+                cache.needs_rebuild(&source, &object, "sm_80", &new, "watch"),
+                "{what} changed but the object was reused"
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
