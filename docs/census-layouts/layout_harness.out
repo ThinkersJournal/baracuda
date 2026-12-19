@@ -1,0 +1,22 @@
+STRUCT ctl sizeof=8 alignof=4
+FIELD ctl a offset=0 elem=uint8_t count=1 bytes=1
+FIELD ctl b offset=4 elem=uint32_t count=1 bytes=4
+STRUCT Complex32 sizeof=8 alignof=4
+FIELD Complex32 x offset=0 elem=float count=1 bytes=4
+FIELD Complex32 y offset=4 elem=float count=1 bytes=4
+STRUCT Complex64 sizeof=16 alignof=8
+FIELD Complex64 x offset=0 elem=double count=1 bytes=8
+FIELD Complex64 y offset=8 elem=double count=1 bytes=8
+STRUCT Blob1 sizeof=1 alignof=1
+FIELD Blob1 bytes offset=0 elem=uint8_t count=1 bytes=1
+STRUCT Blob2 sizeof=2 alignof=2
+FIELD Blob2 bytes offset=0 elem=uint16_t count=1 bytes=2
+STRUCT Blob4 sizeof=4 alignof=4
+FIELD Blob4 bytes offset=0 elem=uint32_t count=1 bytes=4
+STRUCT Blob8 sizeof=8 alignof=8
+FIELD Blob8 bytes offset=0 elem=uint64_t count=1 bytes=8
+STRUCT Blob16 sizeof=16 alignof=8
+FIELD Blob16 lo offset=0 elem=uint64_t count=1 bytes=8
+FIELD Blob16 hi offset=8 elem=uint64_t count=1 bytes=8
+STRUCT Fp8E4M3Sort sizeof=1 alignof=1
+FIELD Fp8E4M3Sort bits offset=0 elem=uint8_t count=1 bytes=1
