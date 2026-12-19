@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.305 - 2026-12-18
+
+Adds `docs/census-layouts/` with a harness that prints `sizeof`, `alignof` and `offsetof` for `Complex32`, `Complex64`, `Blob1` to `Blob16` and `Fp8E4M3Sort` as nvcc 13.5.79 lays them out, plus its raw output and a table. Verified by running the harness; its control struct printed the predicted layout.
+
 ## 0.1.0-alpha.304 - 2026-12-17
 
 The forge's incremental object cache now includes the `nvcc --version` output, `CUDA_PATH` and `NVCC_APPEND_FLAGS` in its key, and the build scripts rerun when `CUDA_PATH` or `NVCC_APPEND_FLAGS` changes. An object compiled under one toolchain is recompiled under another. New tests cover each of the three fields at the hash and at `needs_rebuild`, with a same-toolchain control that still reuses the object.
