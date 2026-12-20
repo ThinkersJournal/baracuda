@@ -1151,9 +1151,9 @@ checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
 name = "fireline-announce"
-version = "0.26.0"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12f0ef9cb3270be29ce47f44f61d5669ed194d7b14a9ab03d986eb8e5aaebd78"
+checksum = "846f0e51b3ada583e67c8be1b1259c9f076feb8fe59d6d84adac879e931cac86"
 
 [[package]]
 name = "fireline-grammar"
