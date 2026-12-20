@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.306 - 2026-12-20
+
+`baracuda-seam` now depends on `fireline-announce` `~0.28.0`. In that release `SeamHello::advertise` returns a `Result` (`TooManyProfiles`, `NotAscending`); `baracuda_hello()` builds its one-entry hello with the infallible `profile_v1`, so its signature and the `baracuda_seam_hello` C entry point are unchanged. A new test pins `baracuda_hello()` to `advertise(&[BARACUDA_PROFILE], ..)`, and the two existing tests that call `advertise` unwrap the result. Verified with the `baracuda-seam` host tests.
+
 ## 0.1.0-alpha.305 - 2026-12-18
 
 Adds `docs/census-layouts/` with a harness that prints `sizeof`, `alignof` and `offsetof` for `Complex32`, `Complex64`, `Blob1` to `Blob16` and `Fp8E4M3Sort` as nvcc 13.5.79 lays them out, plus its raw output and a table. Verified by running the harness; its control struct printed the predicted layout.
