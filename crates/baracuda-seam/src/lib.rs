@@ -42,7 +42,9 @@ pub const BARACUDA_CAPABILITIES: u64 = SEAM_CAP_DLPACK_EXT_V1
 /// Build Baracuda's advertised `SeamHello`.
 #[must_use]
 pub fn baracuda_hello() -> SeamHello {
-    SeamHello::advertise(&[BARACUDA_PROFILE], BARACUDA_CAPABILITIES)
+    // One entry, so no `TooManyProfiles` / `NotAscending` is possible; `profile_v1` is the infallible
+    // constructor for exactly this hello (a test pins it to `advertise(&[BARACUDA_PROFILE], ..)`).
+    SeamHello::profile_v1(BARACUDA_CAPABILITIES)
 }
 
 /// Profile-v1 provider-side handshake entry point (§3.5). The consumer calls this, then runs the
@@ -103,12 +105,19 @@ mod tests {
 
     #[test]
     fn c_abi_fills_out_param() {
-        let mut hello = SeamHello::advertise(&[], 0);
+        let mut hello = SeamHello::advertise(&[], 0).expect("an empty profile list is valid");
         let rc = unsafe { baracuda_seam_hello(&mut hello) };
         assert_eq!(rc, 0);
         assert_eq!(hello, baracuda_hello());
         // null: typed error, no panic.
         assert_eq!(unsafe { baracuda_seam_hello(core::ptr::null_mut()) }, 2);
+    }
+
+    #[test]
+    fn the_hello_equals_the_advertised_one_entry_list() {
+        let advertised = SeamHello::advertise(&[BARACUDA_PROFILE], BARACUDA_CAPABILITIES)
+            .expect("a one-entry list is valid");
+        assert_eq!(baracuda_hello(), advertised);
     }
 
     #[test]
@@ -141,7 +150,7 @@ mod tests {
 
     #[test]
     fn a_consumer_with_no_common_profile_hard_fails() {
-        let consumer = SeamHello::advertise(&[2], 0);
+        let consumer = SeamHello::advertise(&[2], 0).expect("one profile is valid");
         let err = negotiate_with_role(&consumer, &baracuda_hello(), Role::Consumer).unwrap_err();
         assert!(matches!(err, SeamError::VersionMismatch { .. }), "{err:?}");
     }
