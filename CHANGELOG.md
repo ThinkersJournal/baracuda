@@ -16,6 +16,12 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.308 - 2026-12-20
+
+`baracuda-cuda-emit`, `baracuda-cuda-parse`, `baracuda-hip-emit` and `baracuda-cuda-seam` now build against `unpopped`, `unpopped-vocab` and `unpopped-convert` `~0.152.1` and carry that version (the one-version exception for emitter crates). `baracuda-cuda-seam` takes `fireline-grammar` and `fireline-synth` `~0.29.0` (both on `unpopped-vocab` 0.152), `baracuda-seam` takes `fireline-announce` `~0.29.0`, and the Slang cross-checks take `fishstringer-slang-emit` / `-parse` `~0.34.0`. No source change was needed in the emitters; `cargo check --all-targets` over these crates is the verification (see the PR for the run).
+
+Two tests moved with the pins: `seam_pin` now expects `fireline-grammar` / `fireline-synth` on `~0.29.0`, and the emitter test for a runtime offset on a multi-output op now expects the plan to build (Unpopped 0.144.1 lifted its plan-gate refusal; this emitter still declines such a plan in its own backstop, covered by the existing backstop test). Host tests over `baracuda-cuda-emit`, `-cuda-parse`, `-hip-emit`, `-cuda-seam`, `-seam` and `-cuda-vocab`: 0 failed.
+
 ## 0.1.0-alpha.307 - 2026-12-20
 
 New `crates/baracuda-kernels/tests/hyper_connection_views.rs` (features `mhc`, `device-tests`) builds `HyperConnectionPlan`, `HyperConnectionDynamicPlan` and the backward path and feeds them tensor views that are not row-major contiguous: a broadcast (stride 0) input, gradient and projection, a strided output and a strided weight. Each is refused with an error, and the contiguous controls are accepted. 8 passed on the device (RTX 4070, sm_89) via `scripts/gpu-run.ps1`.

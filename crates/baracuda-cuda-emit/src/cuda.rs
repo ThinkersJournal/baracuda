@@ -15168,12 +15168,11 @@ got:
     }
 
     #[test]
-    #[should_panic(expected = "multi-output")]
-    fn offset_on_a_multi_output_op_is_rejected_at_the_plan_gate() {
+    fn offset_on_a_multi_output_op_passes_the_plan_gate() {
         use unpopped::ir::BaseOffset;
-        // G3: a runtime offset on a multi-output op (the multi-store DAG × the bump
-        // is unproven). The op is otherwise a valid multi-output elementwise op, so
-        // it passes `assert_valid_multi_output` and reaches `assert_valid_offsets`.
+        // Unpopped 0.144.1 lifted the plan-gate refusal of a runtime offset on a
+        // multi-output op, so the plan builds. This emitter still declines it: see
+        // `offset_on_a_multi_output_plan_is_refused_by_the_backstop`.
         let a = OperandDesc::new(1, &[1 << 20], &[1], ElementKind::F32, 256);
         let ops: Vec<_> = std::iter::repeat_n(a, 5).collect();
         let key = structure_key(OpCategory::BinaryElementwise, &ops, ArchSku::Sm89);
@@ -15187,7 +15186,8 @@ got:
             vec![BaseOffset::Runtime, BaseOffset::Zero, BaseOffset::Zero],
             BaseOffset::Zero,
         );
-        let _ = unpopped::build_plan(&op, &key);
+        let plan = unpopped::build_plan(&op, &key);
+        assert_eq!(plan.n_outputs, 2);
     }
 
     #[test]
