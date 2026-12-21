@@ -1,5 +1,0 @@
-kind: **BREAKING**: emitter crates take Unpopped 0.152.1
----
-`baracuda-cuda-emit`, `baracuda-cuda-parse`, `baracuda-hip-emit` and `baracuda-cuda-seam` now build against `unpopped`, `unpopped-vocab` and `unpopped-convert` `~0.152.1` and carry that version (the one-version exception for emitter crates). `baracuda-cuda-seam` takes `fireline-grammar` and `fireline-synth` `~0.29.0` (both on `unpopped-vocab` 0.152), `baracuda-seam` takes `fireline-announce` `~0.29.0`, and the Slang cross-checks take `fishstringer-slang-emit` / `-parse` `~0.34.0`. No source change was needed in the emitters; `cargo check --all-targets` over these crates is the verification (see the PR for the run).
-
-Two tests moved with the pins: `seam_pin` now expects `fireline-grammar` / `fireline-synth` on `~0.29.0`, and the emitter test for a runtime offset on a multi-output op now expects the plan to build (Unpopped 0.144.1 lifted its plan-gate refusal; this emitter still declines such a plan in its own backstop, covered by the existing backstop test). Host tests over `baracuda-cuda-emit`, `-cuda-parse`, `-hip-emit`, `-cuda-seam`, `-seam` and `-cuda-vocab`: 0 failed.
