@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.307 - 2026-12-20
+
+New `crates/baracuda-kernels/tests/hyper_connection_views.rs` (features `mhc`, `device-tests`) builds `HyperConnectionPlan`, `HyperConnectionDynamicPlan` and the backward path and feeds them tensor views that are not row-major contiguous: a broadcast (stride 0) input, gradient and projection, a strided output and a strided weight. Each is refused with an error, and the contiguous controls are accepted. 8 passed on the device (RTX 4070, sm_89) via `scripts/gpu-run.ps1`.
+
 ## 0.1.0-alpha.306 - 2026-12-20
 
 `baracuda-seam` now depends on `fireline-announce` `~0.28.0`. In that release `SeamHello::advertise` returns a `Result` (`TooManyProfiles`, `NotAscending`); `baracuda_hello()` builds its one-entry hello with the infallible `profile_v1`, so its signature and the `baracuda_seam_hello` C entry point are unchanged. A new test pins `baracuda_hello()` to `advertise(&[BARACUDA_PROFILE], ..)`, and the two existing tests that call `advertise` unwrap the result. Verified with the `baracuda-seam` host tests.
