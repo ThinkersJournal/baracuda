@@ -2120,10 +2120,11 @@ fn assert_views_lowerable(plan: &KernelPlan<'_>) -> Result<(), LowerError> {
          Access::Contraction (item 01 views are Elementwise-only, sub-spec A \
          additionally admits a Contraction operand view)"
     );
+    // A multi-output op is elementwise (the plan gate and `assert_multi_output_lowerable` pin that), and its
+    // strided emitter reads every input through the same per-operand remap as the single-output one.
     assert!(
-        plan.n_outputs == 1,
-        "cuda backend: viewed op '{name}' must be single-output ({} outputs) — a \
-         viewed multi-output op is a deferred composition",
+        plan.n_outputs == 1 || matches!(plan.access, Access::Elementwise),
+        "cuda backend: viewed op '{name}' has {} outputs but is not Access::Elementwise",
         plan.n_outputs
     );
     assert!(
@@ -2366,15 +2367,16 @@ fn emit_strided_multi(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKer
     ));
     for k in 0..n_in {
         if !is_fully_broadcast(plan.key.operands[k], rank) {
-            // A viewed input on a multi-output op is rejected at the plan gate
-            // (deferred composition), so `input_perm` is `None` here in v1 — but
-            // threading it keeps the two strided emitters in lockstep.
-            let off = offset_expr(
-                plan.key.operands[k],
-                &format!("s{k}"),
-                rank,
-                input_perm(plan, k),
-            );
+            // A viewed input reads through the same per-operand remap as the single-output strided
+            // emitter: a `Permute` remaps the stride indices, a `Layout` / `Nested` view spells its own offset.
+            let off = layout_view_offset(plan, k).unwrap_or_else(|| {
+                offset_expr(
+                    plan.key.operands[k],
+                    &format!("s{k}"),
+                    rank,
+                    input_perm(plan, k),
+                )
+            });
             s.push_str(&format!("        long long o{k} = {off};\n"));
         }
     }
@@ -11403,6 +11405,31 @@ got:
         // The output offset is unaffected (views are an input-read property).
         assert!(k.source.contains("long long oo = c0*so_0 + c1*so_1;"));
         assert!(k.source.contains("out[oo] = ("));
+    }
+
+    #[test]
+    fn viewed_multi_output_reads_input_through_swapped_strides_and_stores_both() {
+        use unpopped::ir::View;
+        // out0 = x[j,i] + 1, out1 = x[j,i] * 2: one input read through Permute{[1,0]}, two outputs.
+        let op = OpDef::elementwise_multi(
+            "mo_t",
+            1,
+            &[ElementKind::F32],
+            vec![input(0) + konst(1.0), input(0) * konst(2.0)],
+        )
+        .with_views(vec![View::Permute { perm: vec![1, 0] }]);
+        let k = generate(&op, &view_2d_key(3), &Cuda);
+        assert_eq!(k.name, "baracuda_gen_mo_t_f32_mo2_strided_r2");
+        assert!(
+            k.source.contains("long long o0 = c0*s0_1 + c1*s0_0;"),
+            "the transposed input offset must use SWAPPED strides:\n{}",
+            k.source
+        );
+        assert!(!k.source.contains("long long o0 = c0*s0_0 + c1*s0_1;"));
+        assert!(k.source.contains("long long oo0 = c0*so0_0 + c1*so0_1;"));
+        assert!(k.source.contains("long long oo1 = c0*so1_0 + c1*so1_1;"));
+        assert!(k.source.contains("out0[oo0] = "));
+        assert!(k.source.contains("out1[oo1] = "));
     }
 
     #[test]
