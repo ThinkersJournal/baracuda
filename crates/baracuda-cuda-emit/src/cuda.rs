@@ -1197,6 +1197,26 @@ fn emit_scalar(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel, Lo
     Ok(GeneratedKernel::new(name, s))
 }
 
+/// The SCATTER pre-pass shared by the single-output and the multi-output strided emitters: load the runtime
+/// destination index once, clamp it for the write address and form the `soob` skip predicate. One index
+/// resolution per iteration, whatever the number of outputs; every output is stored at that one address.
+fn scatter_prepass(plan: &KernelPlan<'_>, rank: usize, idx_op: usize) -> String {
+    let mut s = String::new();
+    // The index operand's own strided offset (a full-shape scatter index varies
+    // on every axis; a 1-D index_add index broadcasts to `c{axis}·stride`).
+    let ioff = offset_expr(plan.key.operands[idx_op], &format!("s{idx_op}"), rank, None);
+    s.push_str(&format!("        long long sidx_off = {ioff};\n"));
+    s.push_str(&format!(
+        "        long long sidx_raw = (long long)in{idx_op}[sidx_off];\n"
+    ));
+    s.push_str(
+            "        long long sidx_clamped = sidx_raw < 0 ? 0 : (sidx_raw >= sext ? sext - 1 : sidx_raw);\n",
+        );
+    // v1 scatter OOB is always Skip (plan gate) — predicate the combine store.
+    s.push_str("        bool soob = (sidx_raw < 0) || (sidx_raw >= sext);\n");
+    s
+}
+
 /// The GATHER pre-pass shared by the single-output and the multi-output strided emitters: load the runtime
 /// index once, form the clamped address used for the data load, the `goob` predicate for Skip and ZeroFill, and
 /// the gathered operand's offset `o{g}`. One index resolution per iteration, whatever the number of outputs.
@@ -1408,23 +1428,7 @@ fn emit_strided(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel, L
     // input substitution). Output slot is key operand `n` (after the `n_inputs`
     // input slots).
     if let Some((idx_op, _axis, _combine, _oob, _idt)) = scatter {
-        // The index operand's own strided offset (a full-shape scatter index varies
-        // on every axis; a 1-D index_add index broadcasts to `c{axis}·stride`).
-        let ioff = offset_expr(
-            plan.key.operands[idx_op as usize],
-            &format!("s{idx_op}"),
-            rank,
-            None,
-        );
-        s.push_str(&format!("        long long sidx_off = {ioff};\n"));
-        s.push_str(&format!(
-            "        long long sidx_raw = (long long)in{idx_op}[sidx_off];\n"
-        ));
-        s.push_str(
-            "        long long sidx_clamped = sidx_raw < 0 ? 0 : (sidx_raw >= sext ? sext - 1 : sidx_raw);\n",
-        );
-        // v1 scatter OOB is always Skip (plan gate) — predicate the combine store.
-        s.push_str("        bool soob = (sidx_raw < 0) || (sidx_raw >= sext);\n");
+        s.push_str(&scatter_prepass(plan, rank, idx_op as usize));
     }
     for k in 0..n {
         // The gathered DATA operand's offset is emitted in the pre-pass above; the
@@ -1550,7 +1554,7 @@ fn emit_strided(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel, L
         let hetero = plan.out_dtype != plan.dtype;
         s.push_str(&format!(
             "        {}\n",
-            scatter_combine_store(combine, octype, &root, hetero)
+            scatter_combine_store(combine, octype, &root, hetero, "out[oo]")
         ));
     } else {
         let stored = store_expr_of(plan, 0, root);
@@ -1595,6 +1599,7 @@ fn scatter_combine_store(
     octype: &str,
     root: &str,
     hetero: bool,
+    dst: &str,
 ) -> String {
     use unpopped::ir::WriteCombine;
     match combine {
@@ -1604,30 +1609,30 @@ fn scatter_combine_store(
             } else {
                 root.to_string()
             };
-            format!("if (!soob) out[oo] = {val};")
+            format!("if (!soob) {dst} = {val};")
         }
         WriteCombine::AtomicAdd => match octype {
             "long long" => format!(
-                "if (!soob) atomicAdd((unsigned long long*)&out[oo], (unsigned long long)({root}));"
+                "if (!soob) atomicAdd((unsigned long long*)&{dst}, (unsigned long long)({root}));"
             ),
             "float" | "double" | "int" => {
-                format!("if (!soob) atomicAdd(&out[oo], ({octype})({root}));")
+                format!("if (!soob) atomicAdd(&{dst}, ({octype})({root}));")
             }
             other => panic!(
                 "cuda backend: scatter atomicAdd has no v1 spelling for octype '{other}' \
                  (f16/bf16/u8 need the bespoke CAS helper) — the gate should have refused it"
             ),
         },
-        WriteCombine::AtomicMax => scatter_atomic_minmax("atomicMax", octype, root),
-        WriteCombine::AtomicMin => scatter_atomic_minmax("atomicMin", octype, root),
+        WriteCombine::AtomicMax => scatter_atomic_minmax("atomicMax", octype, root, dst),
+        WriteCombine::AtomicMin => scatter_atomic_minmax("atomicMin", octype, root, dst),
     }
 }
 
 /// Native integer `atomicMax`/`atomicMin` store (increment 5). Integer only in
 /// v1 (`int`/`long long` have native signed overloads); the gate rejects float.
-fn scatter_atomic_minmax(op: &str, octype: &str, val: &str) -> String {
+fn scatter_atomic_minmax(op: &str, octype: &str, val: &str, dst: &str) -> String {
     match octype {
-        "int" | "long long" => format!("if (!soob) {op}(&out[oo], ({octype})({val}));"),
+        "int" | "long long" => format!("if (!soob) {op}(&{dst}, ({octype})({val}));"),
         other => panic!(
             "cuda backend: scatter {op} has no v1 spelling for octype '{other}' \
              (integer-only) — the gate should have refused it"
@@ -1720,9 +1725,12 @@ fn assert_scatter_lowerable(plan: &KernelPlan<'_>) {
         "cuda backend: scattered op '{name}' must be Access::Elementwise (increment \
          5 scatters are Elementwise-only)"
     );
+    // A multi-output scatter stores every output at the one resolved address with the op's combine. An FP atomicAdd
+    // combine reroutes to the gather-sum emitter (single-output only), so it is refused for several outputs.
     assert!(
-        plan.n_outputs == 1,
-        "cuda backend: scattered op '{name}' must be single-output ({} outputs)",
+        plan.n_outputs == 1 || !combine.is_fp_atomic_add(plan.out_dtype),
+        "cuda backend: scattered op '{name}' has {} outputs and an FP-atomicAdd combine, which is not lowered \
+         for several outputs",
         plan.n_outputs
     );
     assert!(
@@ -2335,8 +2343,13 @@ fn emit_strided_multi(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKer
     // A gathered input (the one extra-output composition this emitter lowers): the index is resolved once per
     // iteration and every output reads the same gathered address. The index dtype rides the entry-point name.
     let gather = unpopped::plan::gather_of(plan.read_index);
-    let index_slot: Option<(usize, ElementKind)> =
-        gather.map(|(_, idx_op, _, _, idt)| (idx_op as usize, idt));
+    // The scattered output form: every output is stored at the one resolved destination address.
+    let scatter = unpopped::plan::scatter_of(plan.write_index);
+    let index_slot: Option<(usize, ElementKind)> = match (gather, scatter) {
+        (Some((_, idx_op, _, _, idt)), _) => Some((idx_op as usize, idt)),
+        (_, Some((idx_op, _, _, _, idt))) => Some((idx_op as usize, idt)),
+        _ => None,
+    };
     let idx_infix = index_slot.map_or(String::new(), |(_, idt)| format!("_{}", dtype_tag(idt)));
     let name = format!(
         "baracuda_gen_{}_{}{}_mo{}_strided_r{}{}",
@@ -2383,6 +2396,10 @@ fn emit_strided_multi(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKer
     // The gathered operand's extent along the gathered axis: the out-of-range bound (frozen slot before the offsets).
     if gather.is_some() {
         s.push_str("    long long gext,\n");
+    }
+    // The scattered destination's extent along the scattered axis (gather and scatter never both occur).
+    if scatter.is_some() {
+        s.push_str("    long long sext,\n");
     }
     for i in &off_inputs {
         s.push_str(&format!("    long long off{i},\n"));
@@ -2431,10 +2448,13 @@ fn emit_strided_multi(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKer
             oob,
         ));
     }
+    if let Some((idx_op, _, _, _, _)) = scatter {
+        s.push_str(&scatter_prepass(plan, rank, idx_op as usize));
+    }
     for k in 0..n_in {
         // The gathered operand's offset comes from the pre-pass and the index operand is never a body leaf.
-        let handled =
-            matches!(gather, Some((g, idx_op, _, _, _)) if k == g || idx_op as usize == k);
+        let handled = matches!(gather, Some((g, idx_op, _, _, _)) if k == g || idx_op as usize == k)
+            || matches!(index_slot, Some((idx_op, _)) if idx_op == k && scatter.is_some());
         if !handled && !is_fully_broadcast(plan.key.operands[k], rank) {
             // A viewed input reads through the same per-operand remap as the single-output strided
             // emitter: a `Permute` remaps the stride indices, a `Layout` / `Nested` view spells its own offset.
@@ -2450,7 +2470,17 @@ fn emit_strided_multi(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKer
         }
     }
     for j in 0..n_out {
-        let oo = offset_expr(plan.key.operands[n_in + j], &format!("so{j}"), rank, None);
+        // A scattered output substitutes the clamped destination index on the scattered axis.
+        let oo = match scatter {
+            Some((_, axis, _, _, _)) => gathered_offset_expr(
+                plan.key.operands[n_in + j],
+                &format!("so{j}"),
+                rank,
+                axis as usize,
+                "sidx_clamped",
+            ),
+            None => offset_expr(plan.key.operands[n_in + j], &format!("so{j}"), rank, None),
+        };
         s.push_str(&format!("        long long oo{j} = {oo};\n"));
     }
     let acc = |idx: u8| -> Result<Spelling, LowerError> {
@@ -2486,6 +2516,17 @@ fn emit_strided_multi(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKer
         // node): a U8 keep-mask stores `(unsigned char)root` — byte-identical for a
         // uniform-multi op. A gathered op applies its out-of-range policy to every output alike:
         // Skip leaves every output cell untouched, ZeroFill stores zero, Clamp always stores.
+        if let Some((_, _, combine, _, _)) = scatter {
+            // The scatter takes the raw lowered root (it narrows a hetero body itself) and guards the store with
+            // the skip predicate; every output is combined into its own destination at the one address.
+            let hetero = plan.out_dtype_of(j) != plan.dtype;
+            let dst = format!("out{j}[oo{j}]");
+            s.push_str(&format!(
+                "        {}\n",
+                scatter_combine_store(combine, out_ctype_of(plan, j, ctype), root, hetero, &dst)
+            ));
+            continue;
+        }
         let stored = store_expr_of(plan, j, root.clone());
         match gather {
             Some((_, _, _, unpopped::ir::OobPolicy::Skip, _)) => {
@@ -15463,6 +15504,67 @@ got:
                 k.source
             );
         }
+    }
+
+    fn scatter_2d_multi_key(dtype: ElementKind) -> unpopped_vocab::StructureKey {
+        let src = OperandDesc::new(2, &[6, 2], &[2, 1], dtype, 256);
+        let idx = OperandDesc::new(2, &[6, 2], &[2, 1], ElementKind::I32, 256);
+        let dst = OperandDesc::new(2, &[4, 2], &[2, 1], dtype, 256);
+        structure_key(
+            OpCategory::BinaryElementwise,
+            &[src, idx, dst, dst],
+            ArchSku::Sm89,
+        )
+    }
+
+    #[test]
+    fn scattered_multi_output_resolves_the_index_once_and_combines_every_output() {
+        let mut op = OpDef::scatter_add("mo_sadd", &[ElementKind::I32], 0, ElementKind::I32);
+        op.extra_out_bodies = vec![(input(0) + input(0)).0];
+        let k = generate(&op, &scatter_2d_multi_key(ElementKind::I32), &Cuda);
+        assert_eq!(
+            k.name, "baracuda_gen_mo_sadd_i32_i32_mo2_strided_r2",
+            "{}",
+            k.source
+        );
+        assert!(
+            k.source.contains("    long long sext,\n    long long n)"),
+            "sext then n:\n{}",
+            k.source
+        );
+        assert_eq!(
+            k.source.matches("sidx_raw = ").count(),
+            1,
+            "one index resolution:\n{}",
+            k.source
+        );
+        for out in ["out0[oo0]", "out1[oo1]"] {
+            assert!(
+                k.source
+                    .contains(&format!("if (!soob) atomicAdd(&{out}, (int)(")),
+                "{out} combine:\n{}",
+                k.source
+            );
+        }
+        // Both destinations substitute the clamped index on the scattered axis.
+        assert!(
+            k.source.contains("long long oo0 = (sidx_clamped)*so0_0"),
+            "{}",
+            k.source
+        );
+        assert!(
+            k.source.contains("long long oo1 = (sidx_clamped)*so1_0"),
+            "{}",
+            k.source
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "FP-atomicAdd combine, which is not lowered")]
+    fn an_fp_atomic_add_scatter_with_two_outputs_is_refused() {
+        let mut op = OpDef::scatter_add("mo_sadd_f", &[ElementKind::F32], 0, ElementKind::I32);
+        op.extra_out_bodies = vec![(input(0) + input(0)).0];
+        let _ = generate(&op, &scatter_2d_multi_key(ElementKind::F32), &Cuda);
     }
 
     #[test]
