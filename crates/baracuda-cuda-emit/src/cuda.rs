@@ -1197,6 +1197,49 @@ fn emit_scalar(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel, Lo
     Ok(GeneratedKernel::new(name, s))
 }
 
+/// The GATHER pre-pass shared by the single-output and the multi-output strided emitters: load the runtime
+/// index once, form the clamped address used for the data load, the `goob` predicate for Skip and ZeroFill, and
+/// the gathered operand's offset `o{g}`. One index resolution per iteration, whatever the number of outputs.
+fn gather_prepass(
+    plan: &KernelPlan<'_>,
+    rank: usize,
+    g: usize,
+    idx_op: usize,
+    axis: usize,
+    oob: unpopped::ir::OobPolicy,
+) -> String {
+    let mut s = String::new();
+    // The index operand's own strided offset (a full-shape index varies on
+    // every axis; a 1-D index_select/embedding index broadcasts to
+    // `c{axis}·stride`). Never viewed (gather ⊥ view) ⇒ identity remap.
+    let ioff = offset_expr(plan.key.operands[idx_op], &format!("s{idx_op}"), rank, None);
+    s.push_str(&format!("        long long gidx_off = {ioff};\n"));
+    s.push_str(&format!(
+        "        long long gidx_raw = (long long)in{idx_op}[gidx_off];\n"
+    ));
+    // Clamp the LOAD address into `[0, gext-1]` (memcheck-safe for gext>=1):
+    s.push_str(
+            "        long long gidx_clamped = gidx_raw < 0 ? 0 : (gidx_raw >= gext ? gext - 1 : gidx_raw);\n",
+        );
+    if matches!(
+        oob,
+        unpopped::ir::OobPolicy::Skip | unpopped::ir::OobPolicy::ZeroFill
+    ) {
+        s.push_str("        bool goob = (gidx_raw < 0) || (gidx_raw >= gext);\n");
+    }
+    // The gathered DATA operand's offset substitutes `gidx_clamped·stride[axis]`
+    // for the `c{axis}·stride[axis]` term.
+    let goff = gathered_offset_expr(
+        plan.key.operands[g],
+        &format!("s{g}"),
+        rank,
+        axis,
+        "gidx_clamped",
+    );
+    s.push_str(&format!("        long long o{g} = {goff};\n"));
+    s
+}
+
 fn emit_strided(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel, LowerError> {
     let rank = plan.key.rank as usize;
     let n = plan.n_inputs as usize;
@@ -1347,39 +1390,14 @@ fn emit_strided(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKernel, L
     // policy) plus, for Skip/ZeroFill, an `goob` predicate for the store. Negative
     // indices are OOB (no from-end wrap) — bespoke parity.
     if let Some((g, idx_op, axis, oob, _idt)) = gather {
-        // The index operand's own strided offset (a full-shape index varies on
-        // every axis; a 1-D index_select/embedding index broadcasts to
-        // `c{axis}·stride`). Never viewed (gather ⊥ view) ⇒ identity remap.
-        let ioff = offset_expr(
-            plan.key.operands[idx_op as usize],
-            &format!("s{idx_op}"),
+        s.push_str(&gather_prepass(
+            plan,
             rank,
-            None,
-        );
-        s.push_str(&format!("        long long gidx_off = {ioff};\n"));
-        s.push_str(&format!(
-            "        long long gidx_raw = (long long)in{idx_op}[gidx_off];\n"
-        ));
-        // Clamp the LOAD address into `[0, gext-1]` (memcheck-safe for gext>=1):
-        s.push_str(
-            "        long long gidx_clamped = gidx_raw < 0 ? 0 : (gidx_raw >= gext ? gext - 1 : gidx_raw);\n",
-        );
-        if matches!(
-            oob,
-            unpopped::ir::OobPolicy::Skip | unpopped::ir::OobPolicy::ZeroFill
-        ) {
-            s.push_str("        bool goob = (gidx_raw < 0) || (gidx_raw >= gext);\n");
-        }
-        // The gathered DATA operand's offset substitutes `gidx_clamped·stride[axis]`
-        // for the `c{axis}·stride[axis]` term.
-        let goff = gathered_offset_expr(
-            plan.key.operands[g],
-            &format!("s{g}"),
-            rank,
+            g,
+            idx_op as usize,
             axis as usize,
-            "gidx_clamped",
-        );
-        s.push_str(&format!("        long long o{g} = {goff};\n"));
+            oob,
+        ));
     }
     // Increment 5 — SCATTER pre-pass. Load the runtime destination index, clamp it
     // into `[0, sext-1]` for the WRITE address (memcheck-safe for a non-empty
@@ -1642,12 +1660,8 @@ fn assert_gather_lowerable(plan: &KernelPlan<'_>) {
         "cuda backend: gathered op '{name}' must be Access::Elementwise (increment \
          4 gathers are Elementwise-only)"
     );
-    assert!(
-        plan.n_outputs == 1,
-        "cuda backend: gathered op '{name}' must be single-output ({} outputs) — a \
-         gathered multi-output op is a deferred composition",
-        plan.n_outputs
-    );
+    // A multi-output gather has one index resolution and every output reads the same gathered address; its
+    // scatter and runtime-offset forms are separate compositions and are refused by their own backstops.
     let n_gathered = plan.read_index.iter().filter(|r| !r.is_direct()).count();
     assert!(
         n_gathered == 1,
@@ -1813,10 +1827,14 @@ fn assert_offsets_lowerable(plan: &KernelPlan<'_>) {
         "cuda backend: offsetted op '{name}' must be Access::Elementwise (BASE_OFFSET \
          is Elementwise-only)"
     );
+    // A multi-output offset op bumps every output pointer alike (the oracle's rule: the output offset
+    // shifts every output). Its gather and scatter forms are separate increments and stay refused here.
     assert!(
-        plan.n_outputs == 1,
-        "cuda backend: offsetted op '{name}' must be single-output ({} outputs) — a \
-         runtime offset on a multi-output op is a deferred composition",
+        plan.n_outputs == 1
+            || (unpopped::plan::gather_of(plan.read_index).is_none()
+                && unpopped::plan::scatter_of(plan.write_index).is_none()),
+        "cuda backend: offsetted op '{name}' has {} outputs and a gather or scatter — that \
+         composition is not lowered",
         plan.n_outputs
     );
     assert!(
@@ -2311,16 +2329,34 @@ fn emit_strided_multi(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKer
     let rank = plan.key.rank as usize;
     let n_in = plan.n_inputs as usize;
     let n_out = plan.n_outputs as usize;
+    // Runtime base offsets: one launch argument per Runtime input and one for the outputs (shared by
+    // every output), after the output strides and before `n`, as in the single-output strided emitter.
+    let (off_inputs, out_off) = offset_operands(plan);
+    // A gathered input (the one extra-output composition this emitter lowers): the index is resolved once per
+    // iteration and every output reads the same gathered address. The index dtype rides the entry-point name.
+    let gather = unpopped::plan::gather_of(plan.read_index);
+    let index_slot: Option<(usize, ElementKind)> =
+        gather.map(|(_, idx_op, _, _, idt)| (idx_op as usize, idt));
+    let idx_infix = index_slot.map_or(String::new(), |(_, idt)| format!("_{}", dtype_tag(idt)));
     let name = format!(
-        "baracuda_gen_{}_{}_mo{}_strided_r{}",
+        "baracuda_gen_{}_{}{}_mo{}_strided_r{}{}",
         plan.op_name,
         dtype_tag(plan.dtype),
+        idx_infix,
         n_out,
-        rank
+        rank,
+        offset_suffix(&off_inputs, out_off)
     );
     let mut s = header(plan, &name);
     for i in 0..n_in {
-        s.push_str(&format!("    const {ctype}* __restrict__ in{i},\n"));
+        // The index operand is an integer tensor: its pointer takes the index ctype, as in the single-output emitter.
+        let ptype = match index_slot {
+            Some((idx_op, idt)) if idx_op == i => {
+                scalar_ctype(idt).expect("gate pins index dtype to I32/I64")
+            }
+            _ => ctype,
+        };
+        s.push_str(&format!("    const {ptype}* __restrict__ in{i},\n"));
     }
     for j in 0..n_out {
         // Per-output pointer type (the hetero multi-output / dropout-class
@@ -2344,12 +2380,32 @@ fn emit_strided_multi(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKer
             s.push_str(&format!("    long long so{j}_{d},\n"));
         }
     }
+    // The gathered operand's extent along the gathered axis: the out-of-range bound (frozen slot before the offsets).
+    if gather.is_some() {
+        s.push_str("    long long gext,\n");
+    }
+    for i in &off_inputs {
+        s.push_str(&format!("    long long off{i},\n"));
+    }
+    if out_off {
+        s.push_str("    long long offo,\n");
+    }
     s.push_str(&format!(
         "    long long n{})\n{{\n",
         param_args_multi(&plan.output_bodies(), param_ctype(plan))
     ));
+    // Bump each Runtime operand's base pointer first, before the fully-broadcast hoist reads element 0.
+    for i in &off_inputs {
+        s.push_str(&format!("    in{i} += off{i};\n"));
+    }
+    if out_off {
+        for j in 0..n_out {
+            s.push_str(&format!("    out{j} += offo;\n"));
+        }
+    }
     for k in 0..n_in {
-        if is_fully_broadcast(plan.key.operands[k], rank) {
+        let is_index = matches!(index_slot, Some((idx_op, _)) if idx_op == k);
+        if !is_index && is_fully_broadcast(plan.key.operands[k], rank) {
             s.push_str(&format!("    {ctype} h{k} = in{k}[0];\n"));
         }
     }
@@ -2365,8 +2421,21 @@ fn emit_strided_multi(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKer
         |d| format!("shape{d}"),
         false,
     ));
+    if let Some((g, idx_op, axis, oob, _)) = gather {
+        s.push_str(&gather_prepass(
+            plan,
+            rank,
+            g,
+            idx_op as usize,
+            axis as usize,
+            oob,
+        ));
+    }
     for k in 0..n_in {
-        if !is_fully_broadcast(plan.key.operands[k], rank) {
+        // The gathered operand's offset comes from the pre-pass and the index operand is never a body leaf.
+        let handled =
+            matches!(gather, Some((g, idx_op, _, _, _)) if k == g || idx_op as usize == k);
+        if !handled && !is_fully_broadcast(plan.key.operands[k], rank) {
             // A viewed input reads through the same per-operand remap as the single-output strided
             // emitter: a `Permute` remaps the stride indices, a `Layout` / `Nested` view spells its own offset.
             let off = layout_view_offset(plan, k).unwrap_or_else(|| {
@@ -2415,11 +2484,21 @@ fn emit_strided_multi(plan: &KernelPlan<'_>, ctype: &str) -> Result<GeneratedKer
     for (j, root) in roots.iter().enumerate() {
         // Per-output store conversion at the STORE SITE (never on the shared DAG
         // node): a U8 keep-mask stores `(unsigned char)root` — byte-identical for a
-        // uniform-multi op.
-        s.push_str(&format!(
-            "        out{j}[oo{j}] = {};\n",
-            store_expr_of(plan, j, root.clone())
-        ));
+        // uniform-multi op. A gathered op applies its out-of-range policy to every output alike:
+        // Skip leaves every output cell untouched, ZeroFill stores zero, Clamp always stores.
+        let stored = store_expr_of(plan, j, root.clone());
+        match gather {
+            Some((_, _, _, unpopped::ir::OobPolicy::Skip, _)) => {
+                s.push_str(&format!("        if (!goob) out{j}[oo{j}] = {stored};\n"));
+            }
+            Some((_, _, _, unpopped::ir::OobPolicy::ZeroFill, _)) => {
+                let zero = zero_store_literal(out_ctype_of(plan, j, ctype));
+                s.push_str(&format!(
+                    "        out{j}[oo{j}] = goob ? ({zero}) : ({stored});\n"
+                ));
+            }
+            _ => s.push_str(&format!("        out{j}[oo{j}] = {stored};\n")),
+        }
     }
     s.push_str("    }\n}\n");
     Ok(GeneratedKernel::new(name, s))
@@ -15198,8 +15277,8 @@ got:
     fn offset_on_a_multi_output_op_passes_the_plan_gate() {
         use unpopped::ir::BaseOffset;
         // Unpopped 0.144.1 lifted the plan-gate refusal of a runtime offset on a
-        // multi-output op, so the plan builds. This emitter still declines it: see
-        // `offset_on_a_multi_output_plan_is_refused_by_the_backstop`.
+        // multi-output op, so the plan builds; the emitter lowers it (see
+        // `offset_on_a_multi_output_op_bumps_every_pointer_and_appends_the_arguments`).
         let a = OperandDesc::new(1, &[1 << 20], &[1], ElementKind::F32, 256);
         let ops: Vec<_> = std::iter::repeat_n(a, 5).collect();
         let key = structure_key(OpCategory::BinaryElementwise, &ops, ArchSku::Sm89);
@@ -15276,33 +15355,130 @@ got:
     }
 
     #[test]
-    #[should_panic(expected = "single-output")]
-    fn offset_on_a_multi_output_plan_is_refused_by_the_backstop() {
-        use unpopped::backend::Backend;
+    fn offset_on_a_multi_output_op_bumps_every_pointer_and_appends_the_arguments() {
         use unpopped::ir::BaseOffset;
-        use unpopped::plan::{KernelPlan, Schedule};
-        let key = binary_key(ElementKind::F32);
-        let body = (input(0) + input(1)).0;
-        let extra = [(input(0) * input(1)).0];
-        let plan = KernelPlan {
-            op_name: "backstop",
-            n_inputs: 2,
-            dtype: ElementKind::F32,
-            out_dtype: ElementKind::F32,
-            schedule: Schedule::Strided,
-            key: &key,
-            body: &body,
-            n_outputs: 2, // WRONG: an offset needs single-output.
-            extra_out_bodies: &extra,
-            extra_out_dtypes: &[],
-            access: &unpopped::ir::Access::Elementwise,
-            views: &[],
-            read_index: &[],
-            write_index: &unpopped::ir::WriteIndex::Direct,
-            base_offsets: &[BaseOffset::Runtime, BaseOffset::Zero],
-            out_base_offset: BaseOffset::Zero,
-        };
-        let _ = Cuda.lower(&plan).unwrap();
+        // Input 0 and the outputs carry a runtime offset. The outputs share one `offo`; every output pointer is
+        // bumped by it, and the input pointer by `off0`, before the loop (and before any broadcast hoist).
+        let a = OperandDesc::new(1, &[1 << 20], &[1], ElementKind::F32, 256);
+        let ops: Vec<_> = std::iter::repeat_n(a, 5).collect();
+        let key = structure_key(OpCategory::BinaryElementwise, &ops, ArchSku::Sm89);
+        let op = OpDef::elementwise_multi(
+            "mo_off",
+            3,
+            &[ElementKind::F32],
+            vec![input(0) * input(2), input(0) * input(1)],
+        )
+        .with_base_offsets(
+            vec![BaseOffset::Runtime, BaseOffset::Zero, BaseOffset::Zero],
+            BaseOffset::Runtime,
+        );
+        let k = generate(&op, &key, &Cuda);
+        assert_eq!(
+            k.name, "baracuda_gen_mo_off_f32_mo2_strided_r1_off0o",
+            "{}",
+            k.source
+        );
+        assert!(
+            k.source
+                .contains("    long long off0,\n    long long offo,\n    long long n)"),
+            "off0, offo, n in that order:\n{}",
+            k.source
+        );
+        let loop_at = k.source.find("for (; i < n; i += step)").expect("loop");
+        for bump in [
+            "    in0 += off0;\n",
+            "    out0 += offo;\n",
+            "    out1 += offo;\n",
+        ] {
+            let at = k
+                .source
+                .find(bump)
+                .unwrap_or_else(|| panic!("{bump:?} missing:\n{}", k.source));
+            assert!(
+                at < loop_at,
+                "{bump:?} must precede the loop:\n{}",
+                k.source
+            );
+        }
+        assert!(!k.source.contains("in1 +="), "in1 is Zero:\n{}", k.source);
+    }
+
+    #[test]
+    fn gathered_multi_output_resolves_the_index_once_and_stores_every_output_under_the_policy() {
+        use unpopped::ir::OobPolicy;
+        let data = OperandDesc::new(2, &[4, 3], &[3, 1], ElementKind::F32, 256);
+        let idx = OperandDesc::new(2, &[6, 3], &[3, 1], ElementKind::I32, 256);
+        let out = OperandDesc::new(2, &[6, 3], &[3, 1], ElementKind::F32, 256);
+        let key = structure_key(
+            OpCategory::BinaryElementwise,
+            &[data, idx, out, out],
+            ArchSku::Sm89,
+        );
+        for (policy, store0, store1) in [
+            (
+                OobPolicy::Skip,
+                "if (!goob) out0[oo0] = ",
+                "if (!goob) out1[oo1] = ",
+            ),
+            (
+                OobPolicy::ZeroFill,
+                "out0[oo0] = goob ? (0.0f) : (",
+                "out1[oo1] = goob ? (0.0f) : (",
+            ),
+            (OobPolicy::Clamp, "out0[oo0] = ", "out1[oo1] = "),
+        ] {
+            let mut op = OpDef::gather(
+                "mo_gather",
+                &[ElementKind::F32],
+                0,
+                policy,
+                ElementKind::I32,
+            );
+            op.extra_out_bodies = vec![(input(0) + input(0)).0];
+            let k = generate(&op, &key, &Cuda);
+            assert_eq!(
+                k.name, "baracuda_gen_mo_gather_f32_i32_mo2_strided_r2",
+                "{}",
+                k.source
+            );
+            assert!(
+                k.source.contains("    const int* __restrict__ in1,\n"),
+                "index pointer is int:\n{}",
+                k.source
+            );
+            assert!(
+                k.source.contains("    long long gext,\n    long long n)"),
+                "gext then n:\n{}",
+                k.source
+            );
+            assert_eq!(
+                k.source.matches("gidx_raw = ").count(),
+                1,
+                "one index resolution:\n{}",
+                k.source
+            );
+            assert!(
+                k.source.contains(store0) && k.source.contains(store1),
+                "{policy:?} stores:\n{}",
+                k.source
+            );
+        }
+    }
+
+    #[test]
+    fn offset_on_a_multi_output_op_without_offsets_keeps_the_old_name() {
+        let a = OperandDesc::new(1, &[1 << 20], &[1], ElementKind::F32, 256);
+        let ops: Vec<_> = std::iter::repeat_n(a, 5).collect();
+        let key = structure_key(OpCategory::BinaryElementwise, &ops, ArchSku::Sm89);
+        let op = OpDef::elementwise_multi(
+            "mo_plain",
+            3,
+            &[ElementKind::F32],
+            vec![input(0) * input(2), input(0) * input(1)],
+        );
+        let k = generate(&op, &key, &Cuda);
+        assert!(!k.name.contains("_off"), "{}", k.name);
+        assert!(!k.source.contains("offo"), "{}", k.source);
     }
 
     #[test]
