@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.309 - 2026-12-22
+
+A multi-output elementwise op whose input is read through a view (`Permute`, `Layout` or `Nested`) now lowers on the strided schedule. Every output is stored from the viewed read. Device tests cover a transposed read and a strided-slice read, each with two outputs.
+
 ## 0.1.0-alpha.308 - 2026-12-20
 
 `baracuda-cuda-emit`, `baracuda-cuda-parse`, `baracuda-hip-emit` and `baracuda-cuda-seam` now build against `unpopped`, `unpopped-vocab` and `unpopped-convert` `~0.152.1` and carry that version (the one-version exception for emitter crates). `baracuda-cuda-seam` takes `fireline-grammar` and `fireline-synth` `~0.29.0` (both on `unpopped-vocab` 0.152), `baracuda-seam` takes `fireline-announce` `~0.29.0`, and the Slang cross-checks take `fishstringer-slang-emit` / `-parse` `~0.34.0`. No source change was needed in the emitters; `cargo check --all-targets` over these crates is the verification (see the PR for the run).
