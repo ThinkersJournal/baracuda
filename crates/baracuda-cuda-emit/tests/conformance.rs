@@ -21,10 +21,10 @@ use unpopped::kernel_interface::KernelInterface;
 use unpopped::launch_cases::launch_cases;
 
 /// The corpus cases this emitter declines by name: lowering returns the typed `UnsupportedKernel` error naming the
-/// kernel and its reason, and nothing is emitted for them. The two 4-bit cases widen a packed element with a `Cast`
-/// node, a conversion that is not lowered, so they are declined; a case leaves this list when it lowers, and the
-/// test below fails if the declined set differs from it in either direction.
-const DECLINED_BY_NAME: [&str; 2] = ["u4_copy", "i4_copy"];
+/// kernel and its reason, and nothing is emitted for them. A case leaves this list when it lowers, and the test below
+/// fails if the declined set differs from it in either direction. None is declined now: the two 4-bit cases lower to
+/// a shift and a mask (and, for `i4`, a sign extension) of the packed byte.
+const DECLINED_BY_NAME: [&str; 0] = [];
 
 /// `Some(reason)` when the emitter declines `case` with its typed unsupported-kernel error; any other lowering error
 /// is a defect and panics.
@@ -97,6 +97,40 @@ fn the_half_cases_print_the_native_operation_and_no_conversion() {
             "__bfloat162float",
             "__float2",
         ] {
+            assert!(
+                !g.source.contains(banned),
+                "{name}: the text carries `{banned}`:\n{}",
+                g.source
+            );
+        }
+    }
+}
+
+/// The two 4-bit cases widen a packed element to `I32` exactly: the printed text shifts and masks the packed byte
+/// (and sign-extends an `i4`) and prints no conversion instruction.
+#[test]
+fn the_four_bit_cases_print_a_shift_and_a_mask_and_no_conversion() {
+    let cases = launch_cases();
+    for (name, signed) in [("u4_copy", false), ("i4_copy", true)] {
+        let case = cases.iter().find(|c| c.name == name).expect("corpus case");
+        let g = Cuda.lower_kernel(&case.kernel).expect("lowers");
+        assert!(
+            g.source.contains(">> 1]") || g.source.contains(">> 1] >>"),
+            "{name}: no byte index:\n{}",
+            g.source
+        );
+        assert!(
+            g.source.contains("& 15"),
+            "{name}: no nibble mask:\n{}",
+            g.source
+        );
+        assert_eq!(
+            g.source.contains("^ 8) - 8"),
+            signed,
+            "{name}: sign extension:\n{}",
+            g.source
+        );
+        for banned in ["cvt", "(float)", "__half2float", "__float2", "__int2"] {
             assert!(
                 !g.source.contains(banned),
                 "{name}: the text carries `{banned}`:\n{}",
