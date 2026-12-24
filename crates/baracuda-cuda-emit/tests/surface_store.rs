@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `Stmt::SurfaceStore` prints as one unformatted `sust.b` instruction with its boundary mode (NVIDIA only). The text is printed and
-//! compiled with NVRTC by the device test below; it is a test only and is not part of any release artifact. The address fields are
-//! printed as the IR gives them and are not computed here.
+//! compiled with NVRTC by the device test below; it is a test only and is not part of any release artifact. The x coordinate prints as the
+//! element index times the element size in bytes.
 
 use baracuda_cuda_emit::Cuda;
 use unpopped::backend::Backend;
@@ -72,7 +72,7 @@ fn the_x_coordinate_is_printed_as_the_element_index_times_the_element_size() {
         line.contains("\"r\"((int)((") && line.contains(") * 4))"),
         "x is not scaled to bytes:\n{line}"
     );
-    // Only the one multiply: no other address arithmetic is printed on the line.
+    // One multiply on the line.
     assert_eq!(line.matches('*').count(), 1, "{line}");
 }
 

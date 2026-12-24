@@ -1623,8 +1623,8 @@ impl Cx<'_> {
             // The 1-D prefetch into L2 (NVIDIA only): a run of a global buffer from a place, no destination, no tensor map,
             // no coordinate, completing on nothing.
             Stmt::PrefetchBulk { src, elems } => self.prefetch_bulk(src, *elems)?,
-            // An unformatted surface store (`sust.b`, NVIDIA only): the instruction is printed with its boundary mode and the
-            // coordinates the IR gives; the address fields are not computed here.
+            // An unformatted surface store (`sust.b`, NVIDIA only): the instruction is printed with its boundary mode; x is the
+            // element index times the element size in bytes.
             Stmt::SurfaceStore {
                 buffer,
                 coords,
@@ -2560,8 +2560,7 @@ impl Cx<'_> {
     /// `sust.b.<dim>.<vector>.<width>.<boundary> [surface, {coordinates}], {values};` (PTX `sust`, the unformatted form; NVIDIA only).
     /// The surface handle is the buffer parameter's 64-bit value; the x coordinate is the IR's element index multiplied by the element
     /// size in bytes (a plain multiply, as `sust.b` takes bytes), the other coordinates and the layer print as given (the layer first
-    /// for a layered surface), and no other address field is computed. A boundary mode prints as its
-    /// PTX suffix. Elements of 16 or 32 bits only; any other element type, rank or count is refused by name.
+    /// for a layered surface). A boundary mode prints as its PTX suffix. Elements of 16 or 32 bits only; any other element type, rank or count is refused by name.
     fn surface_store(
         &mut self,
         buffer: u32,
