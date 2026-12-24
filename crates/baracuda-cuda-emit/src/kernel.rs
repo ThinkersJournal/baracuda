@@ -136,7 +136,8 @@ use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr, UnaryOp};
 use unpopped::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CacheHint, CallArg, CollectiveKind, KernelFn,
     LaunchStream, Major, MemoryOrder, Module, OperandLayout, ParamKind, Place, PtrBase, PtrExpr,
-    ShuffleMode, Stmt, Swizzle, TensorMapField, VoteKind, check_kernel, check_module,
+    ShuffleMode, Stmt, SurfaceBoundary, Swizzle, TensorMapField, VoteKind, check_kernel,
+    check_module,
 };
 use unpopped::kernel_interface::{KernelInterface, LaunchBounds, ParamsBlock, ParamsBlockField};
 use unpopped::types::{Ty, infer_ty_in};
@@ -1622,6 +1623,15 @@ impl Cx<'_> {
             // The 1-D prefetch into L2 (NVIDIA only): a run of a global buffer from a place, no destination, no tensor map,
             // no coordinate, completing on nothing.
             Stmt::PrefetchBulk { src, elems } => self.prefetch_bulk(src, *elems)?,
+            // An unformatted surface store (`sust.b`, NVIDIA only): the instruction is printed with its boundary mode and the
+            // coordinates the IR gives; the address fields are not computed here.
+            Stmt::SurfaceStore {
+                buffer,
+                coords,
+                layer,
+                value,
+                boundary,
+            } => self.surface_store(*buffer, coords, layer.as_ref(), value, *boundary)?,
             // ROADMAP S4: four rows of a 2-D tensor picked by the program, loaded and stored (NVIDIA only, board 625 A).
             Stmt::GatherTensor {
                 dst,
@@ -2544,6 +2554,108 @@ impl Cx<'_> {
         self.line("}");
         self.bulk_used = true;
         self.flagged = true;
+        Ok(())
+    }
+
+    /// `sust.b.<dim>.<vector>.<width>.<boundary> [surface, {coordinates}], {values};` (PTX `sust`, the unformatted form; NVIDIA only).
+    /// The surface handle is the buffer parameter's 64-bit value; the coordinates are printed as the IR gives them (an integer per
+    /// dimension, the layer first for a layered surface), and no address field is computed or scaled. A boundary mode prints as its
+    /// PTX suffix. Elements of 16 or 32 bits only; any other element type, rank or count is refused by name.
+    fn surface_store(
+        &mut self,
+        buffer: u32,
+        coords: &[ScalarExpr],
+        layer: Option<&ScalarExpr>,
+        value: &[ScalarExpr],
+        boundary: SurfaceBoundary,
+    ) -> Result<(), LowerError> {
+        let name = self.k.name.clone();
+        let ParamKind::Buffer { elem, role, rank } = &self.k.params[buffer as usize].kind else {
+            return Err(refuse(format!(
+                "kernel `{name}`: `SurfaceStore` needs a buffer parameter"
+            )));
+        };
+        if matches!(role, BufferRole::Read) {
+            return Err(refuse(format!(
+                "kernel `{name}`: `SurfaceStore` into a read-only buffer"
+            )));
+        }
+        let dims = coords.len() + usize::from(layer.is_some());
+        if rank.is_some_and(|r| usize::from(r) != dims) || coords.is_empty() || coords.len() > 3 {
+            return Err(refuse(format!(
+                "kernel `{name}`: `SurfaceStore` with {} coordinate(s){} does not match the buffer's rank",
+                coords.len(),
+                if layer.is_some() { " and a layer" } else { "" }
+            )));
+        }
+        if layer.is_some() && coords.len() > 2 {
+            return Err(refuse(format!(
+                "kernel `{name}`: `SurfaceStore` of a layered three-dimensional surface is not lowered"
+            )));
+        }
+        let vec = match value.len() {
+            1 => "",
+            2 => ".v2",
+            4 => ".v4",
+            n => {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `SurfaceStore` of {n} elements (one, two or four)"
+                )));
+            }
+        };
+        let (width, reg): (&str, &str) = match elem {
+            ElementKind::F32 | ElementKind::I32 | ElementKind::U32 => ("b32", "r"),
+            ElementKind::F16 | ElementKind::Bf16 | ElementKind::I16 | ElementKind::U16 => {
+                ("b16", "h")
+            }
+            other => {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `SurfaceStore` of {other:?} elements is not lowered (16 and 32 bit elements only)"
+                )));
+            }
+        };
+        let bits = |v: &str| match elem {
+            ElementKind::F32 => format!("__float_as_uint((float)({v}))"),
+            ElementKind::I32 | ElementKind::U32 => format!("(unsigned int)({v})"),
+            ElementKind::F16 => format!("__half_as_ushort({v})"),
+            ElementKind::Bf16 => format!("__bfloat16_as_ushort({v})"),
+            _ => format!("(unsigned short)({v})"),
+        };
+        let dim = if layer.is_some() {
+            format!("a{}d", coords.len())
+        } else {
+            format!("{}d", coords.len())
+        };
+        let mode = match boundary {
+            SurfaceBoundary::Trap => "trap",
+            SurfaceBoundary::Clamp => "clamp",
+            SurfaceBoundary::Zero => "zero",
+            other => {
+                return Err(refuse(format!(
+                    "kernel `{name}`: `SurfaceStore` boundary {other:?} is not lowered"
+                )));
+            }
+        };
+        let mut ins = Vec::new();
+        for c in layer.into_iter().chain(coords.iter()) {
+            ins.push(format!("\"r\"((int)({}))", self.ex(c)?));
+        }
+        let ncoord = ins.len();
+        let mut vals = Vec::new();
+        for v in value {
+            vals.push(format!("\"{reg}\"({})", bits(&self.ex(v)?)));
+        }
+        let coord_regs: Vec<String> = (1..=ncoord).map(|i| format!("%{i}")).collect();
+        let val_regs: Vec<String> = (ncoord + 1..=ncoord + vals.len())
+            .map(|i| format!("%{i}"))
+            .collect();
+        self.line(&format!(
+            "asm volatile(\"sust.b.{dim}{vec}.{width}.{mode} [%0, {{{}}}], {{{}}};\" :: \"l\"((unsigned long long)p{buffer}), {}, {} : \"memory\");",
+            coord_regs.join(", "),
+            val_regs.join(", "),
+            ins.join(", "),
+            vals.join(", ")
+        ));
         Ok(())
     }
 

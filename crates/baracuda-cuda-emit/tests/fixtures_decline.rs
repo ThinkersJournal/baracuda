@@ -85,7 +85,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("BindlessStore", STATEMENT),
     ("Sample", STATEMENT),
     ("ImageQuery", STATEMENT),
-    ("SurfaceStore", STATEMENT),
     ("MatVec", STATEMENT),
     ("OuterAccumulate", STATEMENT),
     ("ClusterProxyFence", STATEMENT),
