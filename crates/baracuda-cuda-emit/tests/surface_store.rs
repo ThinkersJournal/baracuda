@@ -56,6 +56,42 @@ fn a_surface_store_prints_its_instruction_and_boundary_mode() {
     }
 }
 
+/// The x coordinate of an unformatted store is in bytes: the printed operand is the IR's element index times the element size
+/// (4 for the `F32` fixture), a plain multiply. This pins the scaled text.
+#[test]
+fn the_x_coordinate_is_printed_as_the_element_index_times_the_element_size() {
+    let g = Cuda
+        .lower_kernel(&with_boundary(SurfaceBoundary::Clamp))
+        .expect("lowers");
+    let line = g
+        .source
+        .lines()
+        .find(|l| l.contains("sust.b"))
+        .expect("one sust.b line");
+    assert!(
+        line.contains("\"r\"((int)((") && line.contains(") * 4))"),
+        "x is not scaled to bytes:\n{line}"
+    );
+    // Only the one multiply: no other address arithmetic is printed on the line.
+    assert_eq!(line.matches('*').count(), 1, "{line}");
+}
+
+/// Fails if the scale is dropped: the unscaled operand `(int)(<index>)` must not stand for x.
+#[test]
+fn dropping_the_scale_would_be_caught() {
+    let g = Cuda
+        .lower_kernel(&with_boundary(SurfaceBoundary::Zero))
+        .expect("lowers");
+    let line = g
+        .source
+        .lines()
+        .find(|l| l.contains("sust.b"))
+        .expect("one sust.b line");
+    let after = line.split(":: ").nth(1).expect("operands");
+    let x = after.split(", ").nth(1).expect("the x operand");
+    assert!(x.contains("* 4"), "the x operand carries no scale: {x}");
+}
+
 #[cfg(all(feature = "nvrtc", feature = "device-tests"))]
 mod device {
     use super::*;

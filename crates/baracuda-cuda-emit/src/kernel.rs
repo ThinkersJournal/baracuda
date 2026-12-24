@@ -2558,8 +2558,9 @@ impl Cx<'_> {
     }
 
     /// `sust.b.<dim>.<vector>.<width>.<boundary> [surface, {coordinates}], {values};` (PTX `sust`, the unformatted form; NVIDIA only).
-    /// The surface handle is the buffer parameter's 64-bit value; the coordinates are printed as the IR gives them (an integer per
-    /// dimension, the layer first for a layered surface), and no address field is computed or scaled. A boundary mode prints as its
+    /// The surface handle is the buffer parameter's 64-bit value; the x coordinate is the IR's element index multiplied by the element
+    /// size in bytes (a plain multiply, as `sust.b` takes bytes), the other coordinates and the layer print as given (the layer first
+    /// for a layered surface), and no other address field is computed. A boundary mode prints as its
     /// PTX suffix. Elements of 16 or 32 bits only; any other element type, rank or count is refused by name.
     fn surface_store(
         &mut self,
@@ -2636,9 +2637,20 @@ impl Cx<'_> {
                 )));
             }
         };
+        // The unformatted store takes its x coordinate in bytes: the IR's element index is multiplied by the element size, and
+        // nothing else is computed (the other coordinates and the layer print as given).
+        let esize = if width == "b32" { 4 } else { 2 };
         let mut ins = Vec::new();
-        for c in layer.into_iter().chain(coords.iter()) {
-            ins.push(format!("\"r\"((int)({}))", self.ex(c)?));
+        if let Some(l) = layer {
+            ins.push(format!("\"r\"((int)({}))", self.ex(l)?));
+        }
+        for (d, c) in coords.iter().enumerate() {
+            let v = self.ex(c)?;
+            if d == 0 {
+                ins.push(format!("\"r\"((int)(({v}) * {esize}))"));
+            } else {
+                ins.push(format!("\"r\"((int)({v}))"));
+            }
         }
         let ncoord = ins.len();
         let mut vals = Vec::new();
