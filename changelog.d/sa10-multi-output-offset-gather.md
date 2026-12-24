@@ -1,3 +1,0 @@
-kind: feat
----
-A multi-output elementwise op can now carry a runtime base offset (the input pointers and every output pointer are shifted at kernel entry), a gather (the index is resolved once and every output reads the same gathered address, with the op's out-of-range policy applied to each output), or a scatter (one destination index is resolved and every output is combined into its own destination at that address; out-of-range indices skip every output). Scatter covers Assign and the integer combines. Device tests cover offsets, Skip, ZeroFill and Clamp gathers, an integer scatter-add and an assigning scatter. A multi-output floating-point atomic-add scatter, and a multi-output op that combines an offset with a gather or scatter, are still refused by name.
