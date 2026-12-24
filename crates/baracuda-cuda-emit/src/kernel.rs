@@ -203,6 +203,12 @@ fn half_ctype(t: ElementKind) -> Option<&'static str> {
     }
 }
 
+/// A packed 4-bit integer element (`U4`, `I4`). It is only read from a buffer and widened to `I32` exactly (the low nibble of byte
+/// `i / 2` holds element `i` for even `i`, the high nibble for odd `i`); every other use of one is declined by name.
+fn is_nibble(t: ElementKind) -> bool {
+    matches!(t, ElementKind::U4 | ElementKind::I4)
+}
+
 /// The C type of a value the kernel layer holds: the typed table, plus the 16-bit floats.
 fn value_ctype(t: ElementKind) -> Option<String> {
     type_name(t).or_else(|| half_ctype(t).map(str::to_string))
@@ -531,7 +537,21 @@ impl Cx<'_> {
         let spelled = |s: Result<Spelling, LowerError>| -> Result<String, LowerError> {
             s?.spelled().map_err(LowerError::from)
         };
+        // The exact widening of a packed 4-bit local to `I32`: the local already holds the widened value.
+        if let ScalarExpr::Cast(inner, spec) = e {
+            if let ScalarExpr::Local(i) = &**inner {
+                if spec.to == ElementKind::I32
+                    && self.k.locals[*i as usize].lanes == 1
+                    && is_nibble(self.k.locals[*i as usize].elem)
+                {
+                    return Ok(self.local_name(*i));
+                }
+            }
+        }
         if half_ctype(t).is_some() && !matches!(e, ScalarExpr::Local(_)) {
+            if let Some(text) = self.half_op(e) {
+                return Ok(text);
+            }
             return Err(refuse(format!(
                 "kernel `{}`: expression node `{}` of type {t:?} is not lowered (a 16-bit float value is moved, not computed)",
                 self.k.name,
@@ -622,6 +642,40 @@ impl Cx<'_> {
                 )));
             }
         })
+    }
+
+    /// A 16-bit float statement the native half operations spell exactly: one `+`, `-` or `*` of two locals (`__hadd`,
+    /// `__hsub`, `__hmul`), or the fused `a * b + c` of three locals (`__hfma`, one rounding like the IR's one rounding per
+    /// statement), each operand a local or the native `__habs` of one. The printed text is the native calls alone: no conversion line. Anything else on a half value (a longer
+    /// expression, a comparison, a cast) is `None` and stays declined by the caller.
+    fn half_op(&self, e: &ScalarExpr) -> Option<String> {
+        // An operand is a local, or the native absolute value of one (`__habs`, exact, no conversion).
+        let local = |x: &ScalarExpr| match x {
+            ScalarExpr::Local(i) => Some(self.local_name(*i)),
+            ScalarExpr::Unary(UnaryOp::Abs, y) => match &**y {
+                ScalarExpr::Local(i) => Some(format!("__habs({})", self.local_name(*i))),
+                _ => None,
+            },
+            _ => None,
+        };
+        let product = |x: &ScalarExpr| match x {
+            ScalarExpr::Mul(a, b) => Some((local(a)?, local(b)?)),
+            _ => None,
+        };
+        match e {
+            ScalarExpr::Add(a, b) => {
+                if let (Some((x, y)), Some(z)) = (product(a), local(b)) {
+                    return Some(format!("__hfma({x}, {y}, {z})"));
+                }
+                if let (Some(z), Some((x, y))) = (local(a), product(b)) {
+                    return Some(format!("__hfma({x}, {y}, {z})"));
+                }
+                Some(format!("__hadd({}, {})", local(a)?, local(b)?))
+            }
+            ScalarExpr::Sub(a, b) => Some(format!("__hsub({}, {})", local(a)?, local(b)?)),
+            ScalarExpr::Mul(a, b) => Some(format!("__hmul({}, {})", local(a)?, local(b)?)),
+            _ => None,
+        }
     }
 
     fn arith(
@@ -1411,6 +1465,30 @@ impl Cx<'_> {
                 let t = self.local_ctype(*local)?;
                 let v = self.ex(value)?;
                 self.line(&format!("l{local} = ({t})({v});"));
+            }
+            Stmt::Load { local, place }
+                if is_nibble(self.k.locals[*local as usize].elem)
+                    && matches!(place, Place::Logical { buffer, .. }
+                        if matches!(&self.k.params[*buffer as usize].kind,
+                            ParamKind::Buffer { elem, .. } if *elem == self.k.locals[*local as usize].elem)) =>
+            {
+                let signed = self.k.locals[*local as usize].elem == ElementKind::I4;
+                self.line(&format!("int l{local};"));
+                self.line("{");
+                self.depth += 1;
+                let lv = self.place(place)?;
+                let (base, idx) = lv
+                    .split_once('[')
+                    .map(|(b, r)| (b.to_string(), r.trim_end_matches(']').to_string()))
+                    .expect("a logical place prints `p<n>[<offset>]`");
+                let nib = format!("(({base}[{idx} >> 1] >> (({idx} & 1) * 4)) & 15)");
+                if signed {
+                    self.line(&format!("l{local} = (int)({nib} ^ 8) - 8;"));
+                } else {
+                    self.line(&format!("l{local} = (int){nib};"));
+                }
+                self.depth -= 1;
+                self.line("}");
             }
             Stmt::Load { local, place } => {
                 let t = self.local_ctype(*local)?;
@@ -3433,7 +3511,7 @@ fn lower_checked(
         )));
     }
     // The kernel's compute type with no CUDA spelling (the wide integers, `F128`, ...) is refused by name before anything is emitted.
-    if type_name(k.compute).is_none() {
+    if value_ctype(k.compute).is_none() {
         return Err(refuse(format!(
             "kernel `{}`: compute type {:?} has no CUDA spelling",
             k.name, k.compute
@@ -3449,7 +3527,7 @@ fn lower_checked(
         }
         // A local of an element type the emitter does not compute (the wide integers `I128`/`U128`/`I256`/`U256` the 0.62 checker admits:
         // their carry-flag lowering is held, ROADMAP S14) is refused HERE, by name, even when nothing reads it.
-        if !held(d.elem) && !(d.elem == ElementKind::U64 && addresses[i]) {
+        if !held(d.elem) && !is_nibble(d.elem) && !(d.elem == ElementKind::U64 && addresses[i]) {
             return Err(refuse(format!(
                 "kernel `{}`: local {i} of element type {:?} is not lowered (no CUDA spelling; stage 2 computes in f32, f64, i32, u32 and i64)",
                 k.name, d.elem
@@ -3621,6 +3699,7 @@ fn lower_checked(
         if let ParamKind::Buffer { elem, role, .. } = &p.kind {
             let t = alloc_ctype(*elem)
                 .or_else(|| value_ctype(*elem))
+                .or_else(|| is_nibble(*elem).then(|| "unsigned char".to_string()))
                 .ok_or_else(|| {
                     refuse(format!(
                         "kernel `{}`: buffer `{}` of element type {elem:?} has no CUDA spelling",

@@ -143,7 +143,7 @@ fn half_values_are_loaded_held_and_stored() {
 }
 
 #[test]
-fn half_arithmetic_is_declined() {
+fn half_add_prints_the_native_operation_and_longer_arithmetic_is_declined() {
     for t in HALVES {
         let add = kernel(
             t,
@@ -154,7 +154,19 @@ fn half_arithmetic_is_declined() {
             ),
         );
         check_kernel(&add).expect("well-formed");
-        let d = format!("{:?}", Cuda.lower_kernel(&add).expect_err("a half Add"));
+        let s = Cuda.lower_kernel(&add).expect("a half Add lowers").source;
+        assert!(s.contains("__hadd("), "{s}");
+        // Division has no native half spelling here: still declined by name.
+        let div = kernel(
+            t,
+            vec![],
+            ScalarExpr::Div(
+                Box::new(ScalarExpr::Local(0)),
+                Box::new(ScalarExpr::Local(0)),
+            ),
+        );
+        check_kernel(&div).expect("well-formed");
+        let d = format!("{:?}", Cuda.lower_kernel(&div).expect_err("a half Div"));
         assert!(d.contains("moved, not computed"), "{d}");
     }
 }
