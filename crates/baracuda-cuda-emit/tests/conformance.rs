@@ -21,12 +21,10 @@ use unpopped::kernel_interface::KernelInterface;
 use unpopped::launch_cases::launch_cases;
 
 /// The corpus cases this emitter declines by name: lowering returns the typed `UnsupportedKernel` error naming the
-/// kernel and its reason, and nothing is emitted for them. The emitter has no CUDA spelling yet for the half, bf16
-/// and 4-bit compute types these cases use, so they are declined, not lowered; a case leaves this list when it
-/// lowers, and the test below fails if the declined set differs from it in either direction.
-const DECLINED_BY_NAME: [&str; 6] = [
-    "f16_add", "bf16_add", "f16_fma", "bf16_fma", "u4_copy", "i4_copy",
-];
+/// kernel and its reason, and nothing is emitted for them. The two 4-bit cases widen a packed element with a `Cast`
+/// node, a conversion that is not lowered, so they are declined; a case leaves this list when it lowers, and the
+/// test below fails if the declined set differs from it in either direction.
+const DECLINED_BY_NAME: [&str; 2] = ["u4_copy", "i4_copy"];
 
 /// `Some(reason)` when the emitter declines `case` with its typed unsupported-kernel error; any other lowering error
 /// is a defect and panics.
@@ -71,6 +69,41 @@ fn every_corpus_case_lowers_with_the_kernels_interface() {
         DECLINED_BY_NAME.to_vec(),
         "the cases declined by name differ from DECLINED_BY_NAME"
     );
+}
+
+/// The four 16-bit float cases lower with the native half operation alone: the printed text names it and carries no
+/// conversion (no widening to `float`, no `cvt`). The load/store wrapper prints same-type identity casts such as
+/// `(__half)(p0[_o])`; those convert nothing and are not banned.
+#[test]
+fn the_half_cases_print_the_native_operation_and_no_conversion() {
+    let cases = launch_cases();
+    for (name, native) in [
+        ("f16_add", "__hadd("),
+        ("bf16_add", "__hadd("),
+        ("f16_fma", "__hfma("),
+        ("bf16_fma", "__hfma("),
+    ] {
+        let case = cases.iter().find(|c| c.name == name).expect("corpus case");
+        let g = Cuda.lower_kernel(&case.kernel).expect("lowers");
+        assert!(
+            g.source.contains(native),
+            "{name}: no `{native}`:\n{}",
+            g.source
+        );
+        for banned in [
+            "cvt",
+            "(float)",
+            "__half2float",
+            "__bfloat162float",
+            "__float2",
+        ] {
+            assert!(
+                !g.source.contains(banned),
+                "{name}: the text carries `{banned}`:\n{}",
+                g.source
+            );
+        }
+    }
 }
 
 #[cfg(all(feature = "nvrtc", feature = "device-tests"))]
@@ -256,6 +289,22 @@ mod device {
         line(a).abs_diff(line(b))
     }
 
+    /// ULP distance between two 16-bit floats (`F16` or `Bf16`); any NaN agrees with any NaN.
+    fn ulp_distance16(kind: ElementKind, a: u16, b: u16) -> u64 {
+        let nan = |v: u16| match kind {
+            ElementKind::F16 => (v & 0x7c00) == 0x7c00 && (v & 0x03ff) != 0,
+            _ => (v & 0x7f80) == 0x7f80 && (v & 0x007f) != 0,
+        };
+        if nan(a) || nan(b) {
+            return if nan(a) && nan(b) { 0 } else { u64::MAX };
+        }
+        let line = |v: u16| {
+            let m = i64::from(v & 0x7fff);
+            if v >> 15 == 0 { m } else { -m }
+        };
+        line(a).abs_diff(line(b))
+    }
+
     /// Compare one case; returns the number of output elements compared, or says how the device differs.
     fn check(g: &Gpu, case: &LaunchCase) -> Result<usize, String> {
         let got = run(g, &case.kernel, &case.args);
@@ -289,6 +338,21 @@ mod device {
                     compared += 1;
                 }
             } else {
+                if matches!(want.dtype, ElementKind::F16 | ElementKind::Bf16) {
+                    for (n, (d, w)) in device.chunks(2).zip(want.bytes.chunks(2)).enumerate() {
+                        let d = u16::from_le_bytes(d.try_into().expect("2"));
+                        let w = u16::from_le_bytes(w.try_into().expect("2"));
+                        let off = ulp_distance16(want.dtype, d, w);
+                        if off > case.ulps {
+                            return Err(format!(
+                                "parameter {p} element {n}: device {d:#06x}, oracle {w:#06x}, {off} ULPs > {}",
+                                case.ulps
+                            ));
+                        }
+                        compared += 1;
+                    }
+                    continue;
+                }
                 if want.dtype != ElementKind::F32 {
                     return Err(format!("a ULP bound on {:?}", want.dtype));
                 }

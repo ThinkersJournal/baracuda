@@ -532,6 +532,9 @@ impl Cx<'_> {
             s?.spelled().map_err(LowerError::from)
         };
         if half_ctype(t).is_some() && !matches!(e, ScalarExpr::Local(_)) {
+            if let Some(text) = self.half_op(e) {
+                return Ok(text);
+            }
             return Err(refuse(format!(
                 "kernel `{}`: expression node `{}` of type {t:?} is not lowered (a 16-bit float value is moved, not computed)",
                 self.k.name,
@@ -622,6 +625,40 @@ impl Cx<'_> {
                 )));
             }
         })
+    }
+
+    /// A 16-bit float statement the native half operations spell exactly: one `+`, `-` or `*` of two locals (`__hadd`,
+    /// `__hsub`, `__hmul`), or the fused `a * b + c` of three locals (`__hfma`, one rounding like the IR's one rounding per
+    /// statement), each operand a local or the native `__habs` of one. The printed text is the native calls alone: no conversion line. Anything else on a half value (a longer
+    /// expression, a comparison, a cast) is `None` and stays declined by the caller.
+    fn half_op(&self, e: &ScalarExpr) -> Option<String> {
+        // An operand is a local, or the native absolute value of one (`__habs`, exact, no conversion).
+        let local = |x: &ScalarExpr| match x {
+            ScalarExpr::Local(i) => Some(self.local_name(*i)),
+            ScalarExpr::Unary(UnaryOp::Abs, y) => match &**y {
+                ScalarExpr::Local(i) => Some(format!("__habs({})", self.local_name(*i))),
+                _ => None,
+            },
+            _ => None,
+        };
+        let product = |x: &ScalarExpr| match x {
+            ScalarExpr::Mul(a, b) => Some((local(a)?, local(b)?)),
+            _ => None,
+        };
+        match e {
+            ScalarExpr::Add(a, b) => {
+                if let (Some((x, y)), Some(z)) = (product(a), local(b)) {
+                    return Some(format!("__hfma({x}, {y}, {z})"));
+                }
+                if let (Some(z), Some((x, y))) = (local(a), product(b)) {
+                    return Some(format!("__hfma({x}, {y}, {z})"));
+                }
+                Some(format!("__hadd({}, {})", local(a)?, local(b)?))
+            }
+            ScalarExpr::Sub(a, b) => Some(format!("__hsub({}, {})", local(a)?, local(b)?)),
+            ScalarExpr::Mul(a, b) => Some(format!("__hmul({}, {})", local(a)?, local(b)?)),
+            _ => None,
+        }
     }
 
     fn arith(
@@ -3433,7 +3470,7 @@ fn lower_checked(
         )));
     }
     // The kernel's compute type with no CUDA spelling (the wide integers, `F128`, ...) is refused by name before anything is emitted.
-    if type_name(k.compute).is_none() {
+    if value_ctype(k.compute).is_none() {
         return Err(refuse(format!(
             "kernel `{}`: compute type {:?} has no CUDA spelling",
             k.name, k.compute
