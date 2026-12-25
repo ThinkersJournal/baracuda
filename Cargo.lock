@@ -1145,21 +1145,21 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fireline-announce"
-version = "0.30.0"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6335d05be56a671caadb251230be7a56a95fdff7a274836b5c70ed178d6fc57"
+checksum = "973b6d91e0140567caa5d94a2fb14367c734281e7430898cb51e8e06130e5ea3"
 
 [[package]]
 name = "fireline-grammar"
-version = "0.30.0"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b7891cf7bd2af77f7bf6298214a313983a1276092ee7b38186b704c2b332d3f"
+checksum = "4daa68ff0fc6d902e5a2959031594cfcc8f28e552970d47cf0fa7278bf4a5bf1"
 
 [[package]]
 name = "fireline-synth"
-version = "0.30.0"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6def27971502146d4d93980d9d20435d951cc954bb0d4fbca9917187a1647cdb"
+checksum = "a8dd5717b696088539cf2815a9edc240e429aec278a62c796d4f300ed0718c9f"
 dependencies = [
  "fireline-grammar",
  "unpopped-vocab",

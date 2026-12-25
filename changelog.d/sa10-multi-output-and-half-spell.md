@@ -7,3 +7,5 @@ The kernel-layer CUDA lowering now prints plain 16-bit float arithmetic (`F16`, 
 A packed 4-bit buffer element (`U4`, `I4`) read into a local and widened to `I32` with a `Cast` now prints a shift and a mask of the packed byte (low nibble first), with a sign extension for `I4`, and no conversion instruction. Any other use of a packed 4-bit value is still refused by name. With this, `u4_copy` and `i4_copy` lower and the conformance corpus declines no case; the same device test compiles and runs them against the oracle.
 
 Dependencies moved to their latest releases: `cc`, `sha2`, `thiserror` and `tree-sitter` in the lockfile, and `walkdir` 3 in `baracuda-forge`. No public API changed.
+
+`baracuda-cuda-seam` and `baracuda-seam` now take FireLine 0.31 (`fireline-grammar`, `fireline-synth`, `fireline-announce` at `~0.31.0`); no public type of either crate changed.
