@@ -31,9 +31,9 @@ path = "main.rs"
 # complex.rs module -- neither touches a dtype variant this tool constructs)
 # so the CPU legs stay byte-identical across both. Coordinated directly with
 # the Unpopped lane before bumping past 0.2.3 (#130).
-kiss-ref-core = "0.4.0"
-kiss-ops-vocab = "0.4.0"
-kiss-classify-vocab = "0.4.0"
+kiss-ref-core = "0.10.0"
+kiss-ops-vocab = "0.10.0"
+kiss-classify-vocab = "0.10.0"
 unpopped = "~0.157.1"
 # `Cuda` (the emitter the differential lowers through) moved to the CUDA backend
 # crate in the Unpopped carve; the neutral generator stays for `generate`/IR.
