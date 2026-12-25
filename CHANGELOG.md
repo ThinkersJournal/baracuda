@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.310 - 2026-12-23
+
+`baracuda-cuda-emit`, `baracuda-cuda-parse`, `baracuda-hip-emit` and `baracuda-cuda-seam` build against unpopped, unpopped-vocab, unpopped-convert and unpopped-cpu-c 0.157.1 and carry that version. `baracuda-cuda-seam` takes `fireline-grammar` and `fireline-synth` ~0.30.0, `baracuda-seam` takes `fireline-announce` ~0.30.0, and the Slang cross-checks take `fishstringer-slang-emit` and `-parse` ~0.35.0, so the tree resolves one copy of each Unpopped crate. The `seam_pin` test follows the pins and `tools/kiss-ref-diff` locks the new Unpopped version. The conformance corpus now includes six cases (`f16_add`, `bf16_add`, `f16_fma`, `bf16_fma`, `u4_copy`, `i4_copy`) that use half, bf16 and 4-bit element types the CUDA emitter has no spelling for yet; the emitter declines each by name with its typed unsupported-kernel error, and the conformance test lists them, checks the declined set exactly and runs every other case against the oracle on the device.
+
 ## 0.1.0-alpha.309 - 2026-12-22
 
 A multi-output elementwise op whose input is read through a view (`Permute`, `Layout` or `Nested`) now lowers on the strided schedule. Every output is stored from the viewed read. Device tests cover a transposed read and a strided-slice read, each with two outputs.
