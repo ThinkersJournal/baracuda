@@ -119,6 +119,8 @@ fn kernel(s: Shape) -> KernelFn {
                         negate_b: s.negate_b,
                         disable_output_lane: [0; 4],
                         block_scale: None,
+                        a_tmem: None,
+                        collector_a: None,
                     },
                     Stmt::Tcgen05Commit { bar: alloc(3) },
                 ]),

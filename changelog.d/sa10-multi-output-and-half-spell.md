@@ -1,4 +1,4 @@
-kind: feat
+kind: feat, breaking
 ---
 A multi-output elementwise op can now carry a runtime base offset (the input pointers and every output pointer are shifted at kernel entry), a gather (the index is resolved once and every output reads the same gathered address, with the op's out-of-range policy applied to each output), or a scatter (one destination index is resolved and every output is combined into its own destination at that address; out-of-range indices skip every output). Scatter covers Assign and the integer combines. Device tests cover offsets, Skip, ZeroFill and Clamp gathers, an integer scatter-add and an assigning scatter. A multi-output floating-point atomic-add scatter, and a multi-output op that combines an offset with a gather or scatter, are still refused by name.
 
@@ -8,4 +8,4 @@ A packed 4-bit buffer element (`U4`, `I4`) read into a local and widened to `I32
 
 Dependencies moved to their latest releases: `cc`, `sha2`, `thiserror` and `tree-sitter` in the lockfile, and `walkdir` 3 in `baracuda-forge`. No public API changed.
 
-`baracuda-cuda-seam` and `baracuda-seam` now take FireLine 0.31 (`fireline-grammar`, `fireline-synth`, `fireline-announce` at `~0.31.0`); no public type of either crate changed.
+**BREAKING**: the unpopped family (`unpopped`, `unpopped-vocab`, `unpopped-convert`, `unpopped-cpu-c`) moves to 0.166.9 and FireLine (`fireline-grammar`, `fireline-synth`, `fireline-announce`) to 0.32.0. Unpopped no longer holds the C math-function name tables, so `baracuda-cuda-parse` now carries its own CUDA tables and exposes them as `cuda_unary_fn` and `cuda_binary_fn`; its frontend lifts the same C math calls as before (`__expf`, `__logf` and `__powf` stay unmapped). A `tcgen05.mma` whose `A` operand is in tensor memory, or that names a collector-buffer operation, is refused by name. The dev-dependencies `fishstringer-slang-emit` and `fishstringer-slang-parse` are at 0.36. No public type of `baracuda-seam` or `baracuda-cuda-seam` changed.

@@ -41,6 +41,7 @@ use unpopped::{
 };
 // `Cuda` moved to the sibling `baracuda-cuda-emit`; reached via the dev-dep cycle.
 use baracuda_cuda_emit::Cuda;
+use baracuda_cuda_parse::{cuda_binary_fn, cuda_unary_fn};
 // The sibling backends, published from the Unpopped extraction (test-only dev-deps).
 use fishstringer_slang_emit::Slang;
 use unpopped_cpu_c::CpuC;
@@ -89,7 +90,7 @@ const LIFTABLE_CONSTS: &[f64] = &[0.0, 1.0, 2.0, 3.0, 4.0, 0.5, 0.25];
 
 /// Unary ops the CUDA emitter spells as a single intrinsic (or `(-x)`) the lifter
 /// maps back 1:1 (`expf`/`logf`/`sqrtf`/…, `Neg`). Verified against cuda.rs and
-/// lift.rs::unary_fn.
+/// `baracuda_cuda_parse::cuda_unary_fn`.
 const LIFTABLE_UNARY: &[UnaryOp] = &[
     UnaryOp::Neg,
     UnaryOp::Exp,
@@ -388,7 +389,7 @@ fn cuda_emit_lift_structural_round_trip() {
         }
         let key = scalar_key(n_inputs);
         let k = generate(&op, &key, &Cuda);
-        let lifted = match lift_elementwise(&k.source, "fuzz", &[ElementKind::F32]) {
+        let lifted = match lift_elementwise(&k.source, "fuzz", &[ElementKind::F32], cuda_unary_fn, cuda_binary_fn) {
             Ok(l) => l,
             Err(e) => panic!(
                 "case {i}: liftable single-use IR did not lift back ({e:?})\nbody: {:?}\nsource:\n{}",

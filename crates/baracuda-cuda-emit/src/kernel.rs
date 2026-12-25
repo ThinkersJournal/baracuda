@@ -1900,10 +1900,18 @@ impl Cx<'_> {
                 negate_b,
                 disable_output_lane,
                 block_scale,
+                a_tmem,
+                collector_a,
             } => {
                 if *disable_output_lane != [0; 4] || block_scale.is_some() {
                     return Err(refuse(format!(
                         "kernel `{}`: `tcgen05.mma` with an output-lane disable vector or the block-scaled form is not lowered by the CUDA backend yet",
+                        self.k.name
+                    )));
+                }
+                if a_tmem.is_some() || collector_a.is_some() {
+                    return Err(refuse(format!(
+                        "kernel `{}`: `tcgen05.mma` with the `A` operand in tensor memory or a collector-buffer operation is not lowered by the CUDA backend yet",
                         self.k.name
                     )));
                 }

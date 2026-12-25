@@ -33,8 +33,8 @@ fn seam_crates_use_tilde_requirements() {
     // Each FireLine crate follows its own interface line: all FireLine interface crates
     // are on 0.29 (the unpopped 0.152 line).
     for (dep, line) in [
-        ("fireline-grammar", "~0.31.0"),
-        ("fireline-synth", "~0.31.0"),
+        ("fireline-grammar", "~0.32.0"),
+        ("fireline-synth", "~0.32.0"),
     ] {
         let req = requirement(dep);
         assert!(

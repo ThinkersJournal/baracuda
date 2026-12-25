@@ -140,16 +140,43 @@ const CUDA_RESIDUE: &[&str] = &[
 /// CUDA lift is unaffected by the move.
 pub const CUDA: Frontend =
     Frontend::new("cuda", "__global__", CUDA_RESIDUE, "out", "in", parse_cuda)
-        .with_intrinsics(unpopped::lift::unary_fn, cuda_binary_fn);
+        .with_intrinsics(cuda_unary_fn, cuda_binary_fn);
 
-/// CUDA's two-argument math calls: Unpopped's defaults plus C `pow`, the double-precision
-/// spelling of `powf` (the C++ overloads return the argument type, `float` or `double`; the
-/// walker converts mixed arguments to the wider type). Both lift to `BinaryOp::Pow`, which
-/// claims C `pow` semantics and no bit-exactness against the device libm. `__powf` is not
-/// mapped: it is the fast-math spelling and stays a decline.
+/// CUDA's one-argument math calls, mapped to the IR op each computes (`None`: not recognised, so the lift refuses the call).
+///
+/// `__expf` / `__logf` are deliberately absent: they are CUDA's fast-math approximations, and the shared lowering spells `Exp` / `Log`
+/// as the accurate `expf` / `logf`. Lifting them would strip a numerics-changing choice silently, so they stay a decline.
+pub fn cuda_unary_fn(name: &str) -> Option<unpopped::ir::UnaryOp> {
+    use unpopped::ir::UnaryOp;
+    Some(match name {
+        "expf" => UnaryOp::Exp,
+        "logf" => UnaryOp::Log,
+        "sqrtf" | "__fsqrt_rn" => UnaryOp::Sqrt,
+        "rsqrtf" => UnaryOp::Rsqrt,
+        "fabsf" | "fabs" | "abs" => UnaryOp::Abs,
+        "tanhf" => UnaryOp::Tanh,
+        "sinf" => UnaryOp::Sin,
+        "cosf" => UnaryOp::Cos,
+        "floorf" => UnaryOp::Floor,
+        "ceilf" => UnaryOp::Ceil,
+        "truncf" => UnaryOp::Trunc,
+        "exp2f" => UnaryOp::Exp2,
+        _ => return None,
+    })
+}
+
+/// CUDA's two-argument math calls. `pow` and `powf` both lift to `BinaryOp::Pow`, which claims C `pow` semantics and no
+/// bit-exactness against the device libm (the C++ overloads return the argument type, `float` or `double`; the walker converts mixed
+/// arguments to the wider type). `fmaxf` / `fminf` are IEEE NaN-suppressing (`FmaxIeee` / `FminIeee`), distinct from the
+/// NaN-propagating `Max` / `Min`. `__powf` is not mapped: it is the fast-math spelling and stays a decline.
 pub fn cuda_binary_fn(name: &str) -> Option<unpopped::ir::BinaryOp> {
-    match name {
-        "pow" => Some(unpopped::ir::BinaryOp::Pow),
-        _ => unpopped::lift::binary_fn(name),
-    }
+    use unpopped::ir::BinaryOp;
+    Some(match name {
+        "fmaxf" | "fmax" => BinaryOp::FmaxIeee,
+        "fminf" | "fmin" => BinaryOp::FminIeee,
+        "pow" | "powf" => BinaryOp::Pow,
+        "atan2f" => BinaryOp::Atan2,
+        "copysignf" => BinaryOp::Copysign,
+        _ => return None,
+    })
 }
