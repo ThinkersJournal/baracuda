@@ -80,7 +80,7 @@
 //! older `__CUDA_ARCH__` and the interface requires `sm_100a` or newer. A `Private` allocation is a per-thread register array (`pv<i>`), a
 //! subgroup launch is lowered when its range contains 32 (the warp) on whole warps, and `Tcgen05Ld` (32x32b, a power of two of columns up to
 //! 128) lowers to `tcgen05.ld.sync.aligned.32x32b.x<N>.b32` followed by `tcgen05.wait::ld` (S12a-4). `Tcgen05Commit` (one barrier, no multicast, no mask) lowers to
-//! `tcgen05.commit.cta_group::1.mbarrier::arrive::one`; `Tcgen05Mma` lowers to `tcgen05.mma.cta_group::1.kind::f16` for K-major unswizzled `Canonical` operands of `F16`/`Bf16`, an `F32` accumulator and `m = 128` (S12a-5; the rest is refused by name), and the forms ROADMAP S12 holds (a commit multicast with a `ctaMask`, an `mbarrier` arrive with a count or a
+//! `tcgen05.commit.cta_group::1.mbarrier::arrive::one`; `Tcgen05Mma` lowers to `tcgen05.mma.cta_group::1.kind::f16` for K-major unswizzled `Canonical` operands of `F16`/`Bf16`, an `F32` accumulator and `m = 128` (S12a-5; `A` may also come from tensor memory (`[a-tmem]`) and the `.collector::a::{fill,use,lastuse}` suffix prints; the rest is refused by name), and the forms ROADMAP S12 holds (a commit multicast with a `ctaMask`, an `mbarrier` arrive with a count or a
 //! mask, an `expect_tx` multicast) are not built.
 //!
 //! # `Wgmma` (ROADMAP S3; runtime unverified, ptxas for `sm_90a` only)
@@ -136,7 +136,8 @@ use unpopped::ir::{BinaryOp, ReduceOp, ScalarExpr, UnaryOp};
 use unpopped::kernel::{
     AtomicOp, BarrierKind, Block, BufferRole, CacheHint, CallArg, CollectiveKind, KernelFn,
     LaunchStream, Major, MemoryOrder, Module, OperandLayout, ParamKind, Place, PtrBase, PtrExpr,
-    ShuffleMode, Stmt, Swizzle, TensorMapField, VoteKind, check_kernel, check_module,
+    ShuffleMode, Stmt, Swizzle, Tcgen05ATmem, Tcgen05CollectorOp, TensorMapField, VoteKind,
+    check_kernel, check_module,
 };
 use unpopped::kernel_interface::{KernelInterface, LaunchBounds, ParamsBlock, ParamsBlockField};
 use unpopped::types::{Ty, infer_ty_in};
@@ -1909,15 +1910,24 @@ impl Cx<'_> {
                         self.k.name
                     )));
                 }
-                if a_tmem.is_some() || collector_a.is_some() {
-                    return Err(refuse(format!(
-                        "kernel `{}`: `tcgen05.mma` with the `A` operand in tensor memory or a collector-buffer operation is not lowered by the CUDA backend yet",
-                        self.k.name
-                    )));
-                }
                 self.tcgen05_mma(
-                    *n, *ab, *acc, a, b, *d, d_col, scale_d, *a_layout, *b_layout, *m, *d_lane,
-                    *b_ty, *negate_a, *negate_b,
+                    *n,
+                    *ab,
+                    *acc,
+                    a,
+                    b,
+                    *d,
+                    d_col,
+                    scale_d,
+                    *a_layout,
+                    *b_layout,
+                    *m,
+                    *d_lane,
+                    *b_ty,
+                    *negate_a,
+                    *negate_b,
+                    a_tmem.as_ref(),
+                    *collector_a,
                 )?;
             }
             // ROADMAP S3: the `wgmma` statements, issued by a whole warpgroup (which the kernel arranges).
@@ -2301,6 +2311,8 @@ impl Cx<'_> {
         b_ty: Option<ElementKind>,
         negate_a: bool,
         negate_b: bool,
+        a_tmem: Option<&Tcgen05ATmem>,
+        collector_a: Option<Tcgen05CollectorOp>,
     ) -> Result<(), LowerError> {
         let name = self.k.name.clone();
         let not_built = |what: String| {
@@ -2360,7 +2372,11 @@ impl Cx<'_> {
                 other => Err(not_built(format!("the {which} layout {other:?}"))),
             }
         };
-        let a_hi = desc_hi(a_layout, "`A`")?;
+        // `A` from tensor memory is read by address, not through a descriptor (its layout is `RowMajor`, which the descriptor cannot read).
+        let a_hi = match a_tmem {
+            Some(_) => 0,
+            None => desc_hi(a_layout, "`A`")?,
+        };
         let b_hi = desc_hi(b_layout, "`B`")?;
         let smem_addr = |this: &mut Self, p: &Place, which: &str| -> Result<String, LowerError> {
             let Place::Alloc { alloc, .. } = p else {
@@ -2378,8 +2394,38 @@ impl Cx<'_> {
             let lv = this.place(p)?;
             Ok(format!("(unsigned int)__cvta_generic_to_shared(&{lv})"))
         };
-        let a_addr = smem_addr(self, a, "`A`")?;
+        let a_addr = match a_tmem {
+            Some(_) => String::new(),
+            None => smem_addr(self, a, "`A`")?,
+        };
+        let a_tmem_text = match a_tmem {
+            Some(t) => {
+                match self.k.allocs.get(t.alloc as usize) {
+                    Some(decl) if matches!(decl.space, MemorySpace::Tensor) => {}
+                    _ => {
+                        return Err(refuse(format!(
+                            "kernel `{name}`: `Tcgen05Mma` names an `A` allocation in tensor memory that is not a declared `Tensor` allocation"
+                        )));
+                    }
+                }
+                if !matches!(a_layout, OperandLayout::RowMajor) {
+                    return Err(not_built(format!(
+                        "`A` in tensor memory with the layout {a_layout:?}"
+                    )));
+                }
+                let acol = self.ex(&t.col)?;
+                Some((t.alloc, acol))
+            }
+            None => None,
+        };
         let b_addr = smem_addr(self, b, "`B`")?;
+        // `.collector::a::*` follows the kind; `Discard` is the instruction's default, so `None` and `Some(Discard)` print the same text.
+        let collector = match collector_a {
+            Some(Tcgen05CollectorOp::Fill) => ".collector::a::fill",
+            Some(Tcgen05CollectorOp::Use) => ".collector::a::use",
+            Some(Tcgen05CollectorOp::LastUse) => ".collector::a::lastuse",
+            Some(Tcgen05CollectorOp::Discard) | None => "",
+        };
         // Instruction descriptor (PTX ISA 9.5 Table 53, `.kind::f16`): dtype F32 = 1 at bit 4, atype/btype at 7 and 10 (F16 = 0, BF16 = 1),
         // negate A/B at 13/14, no transpose (K-major), N >> 3 at bit 17, M >> 4 at bit 24, dense, no saturate, K implied (16).
         let idesc: u32 = (1 << 4)
@@ -2397,16 +2443,28 @@ impl Cx<'_> {
         self.line(&format!(
             "unsigned int _t = *(volatile unsigned int*)&tm{d} + (unsigned int)({col});"
         ));
-        self.line(&format!(
-            "unsigned long long _ad = ((unsigned long long)(({a_addr}) >> 4) & 0x3FFFull) | {a_hi}ull;"
-        ));
+        if let Some((alloc, acol)) = &a_tmem_text {
+            self.line(&format!(
+                "unsigned int _ta = *(volatile unsigned int*)&tm{alloc} + (unsigned int)({acol});"
+            ));
+        } else {
+            self.line(&format!(
+                "unsigned long long _ad = ((unsigned long long)(({a_addr}) >> 4) & 0x3FFFull) | {a_hi}ull;"
+            ));
+        }
         self.line(&format!(
             "unsigned long long _bd = ((unsigned long long)(({b_addr}) >> 4) & 0x3FFFull) | {b_hi}ull;"
         ));
         self.line(&format!("unsigned int _id = {idesc}u;"));
-        self.line(&format!(
-            "asm volatile(\"{{ .reg .pred p; setp.ne.b32 p, %4, 0; tcgen05.mma.cta_group::1.kind::f16 [%0], %1, %2, %3, p; }}\" :: \"r\"(_t), \"l\"(_ad), \"l\"(_bd), \"r\"(_id), \"r\"((unsigned int)({sc})) : \"memory\");"
-        ));
+        if a_tmem_text.is_some() {
+            self.line(&format!(
+                "asm volatile(\"{{ .reg .pred p; setp.ne.b32 p, %4, 0; tcgen05.mma.cta_group::1.kind::f16{collector} [%0], [%1], %2, %3, p; }}\" :: \"r\"(_t), \"r\"(_ta), \"l\"(_bd), \"r\"(_id), \"r\"((unsigned int)({sc})) : \"memory\");"
+            ));
+        } else {
+            self.line(&format!(
+                "asm volatile(\"{{ .reg .pred p; setp.ne.b32 p, %4, 0; tcgen05.mma.cta_group::1.kind::f16{collector} [%0], %1, %2, %3, p; }}\" :: \"r\"(_t), \"l\"(_ad), \"l\"(_bd), \"r\"(_id), \"r\"((unsigned int)({sc})) : \"memory\");"
+            ));
+        }
         self.depth -= 1;
         self.line("}");
         Ok(())
