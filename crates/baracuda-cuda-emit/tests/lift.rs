@@ -11,6 +11,7 @@
 //! re-cover it.
 
 use baracuda_cuda_emit::Cuda;
+use baracuda_cuda_parse::{cuda_binary_fn, cuda_unary_fn};
 use unpopped::generate;
 use unpopped::lift::lift_elementwise;
 use unpopped_cpu_c::CpuC;
@@ -25,7 +26,7 @@ fn round_trip_reemits_to_cuda_and_cpuc() {
                long long i = blockIdx.x*blockDim.x + threadIdx.x;\n\
                long long step = gridDim.x*blockDim.x;\n\
                for (; i < n; i += step) { out[i] = in0[i] * in1[i]; }\n}";
-    let lifted = lift_elementwise(src, "lifted_mul", F32).unwrap();
+    let lifted = lift_elementwise(src, "lifted_mul", F32, cuda_unary_fn, cuda_binary_fn).unwrap();
     assert_eq!(lifted.n_inputs, 2);
     // Re-emit the SAME lifted IR to two different backends. `align = 4` yields the
     // Scalar (non-vectorized) schedule the CpuC v1 backend serves; F32 is inside
@@ -90,7 +91,7 @@ fn dump_lift_roundtrip() {
                long long i = blockIdx.x*blockDim.x + threadIdx.x;\n\
                long long step = gridDim.x*blockDim.x;\n\
                for (; i < n; i += step) { out[i] = in0[i] * in1[i] + in0[i]; }\n}";
-    let lifted = lift_elementwise(src, "lift_rt", F32).unwrap();
+    let lifted = lift_elementwise(src, "lift_rt", F32, cuda_unary_fn, cuda_binary_fn).unwrap();
     assert_eq!(lifted.n_inputs, 2);
 
     // Contiguous SCALAR cell: align = 4 forces Schedule::Scalar, so the

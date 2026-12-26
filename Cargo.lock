@@ -40,7 +40,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "baracuda"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-cublas",
  "baracuda-cudf",
@@ -67,7 +67,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-bench-stats"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "serde",
  "serde_json",
@@ -75,14 +75,14 @@ dependencies = [
 
 [[package]]
 name = "baracuda-build"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "bindgen",
 ]
 
 [[package]]
 name = "baracuda-core"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-types",
  "libloading 0.9.1",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cublas"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cublas-sys",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cublas-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -151,7 +151,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuda-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuda-vocab"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "serde",
  "serde_json",
@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cudf"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cudf-sys",
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cudf-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cudnn"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cudnn-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cufft"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cufft-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cufile"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cufile-sys",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cufile-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-types",
@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cupti"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cupti-sys",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cupti-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-types",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-curand"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-curand-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cusolver"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cusolver-sys",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cusolver-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cusparse"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cusparse-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cutensor"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cutensor-sys",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cutensor-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-types",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cutlass"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-cublas",
  "baracuda-cublas-sys",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cutlass-kernels-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-cutlass-sys",
  "baracuda-forge",
@@ -381,14 +381,14 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cutlass-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "fs2",
 ]
 
 [[package]]
 name = "baracuda-cuvs"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cuvs-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cvcuda"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cvcuda-sys",
@@ -423,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-cvcuda-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-types",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-driver"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-flashinfer"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-driver",
  "baracuda-flashinfer-sys",
@@ -472,14 +472,14 @@ dependencies = [
 
 [[package]]
 name = "baracuda-flashinfer-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-kernels-sys",
 ]
 
 [[package]]
 name = "baracuda-forge"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "fs2",
@@ -490,7 +490,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
- "walkdir",
+ "walkdir 3.1.1",
 ]
 
 [[package]]
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-kernels"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-cutlass",
  "baracuda-driver",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-kernels-bench"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-bench-stats",
  "baracuda-cublas",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-kernels-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-parse",
@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-kernels-types"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-driver",
  "baracuda-types",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-megatron"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-cublas",
  "baracuda-driver",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nccl"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nccl-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-npp"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-driver",
@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-npp-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -630,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvcomp"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-driver",
@@ -642,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvcomp-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-types",
@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvimagecodec"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvimagecodec-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvjitlink"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-driver",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvjitlink-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvjpeg"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvjpeg-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvml"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-nvml-sys",
@@ -724,7 +724,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvml-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvrtc"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-driver",
@@ -744,7 +744,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvrtc-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvshmem"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -765,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-nvshmem-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -775,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-optim"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-driver",
  "baracuda-forge",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-ozimmu"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-cublas",
  "baracuda-driver",
@@ -797,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-ozimmu-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-cublas-sys",
@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-runtime"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -819,14 +819,14 @@ dependencies = [
 
 [[package]]
 name = "baracuda-seam"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "fireline-announce",
 ]
 
 [[package]]
 name = "baracuda-tensorrt"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-core",
  "baracuda-cuda-sys",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-tensorrt-builder"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-cuda-sys",
  "baracuda-driver",
@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-tensorrt-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-core",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-transformer-engine"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-driver",
  "baracuda-transformer-engine-sys",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-transformer-engine-sys"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-build",
  "baracuda-cuda-sys",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-types"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-types-derive",
  "bytemuck",
@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "baracuda-types-derive"
-version = "0.1.0-alpha.311"
+version = "0.1.0-alpha.312"
 dependencies = [
  "baracuda-types",
  "proc-macro2",
@@ -946,9 +946,9 @@ checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
 
 [[package]]
 name = "cc"
-version = "1.12.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
+checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -1067,7 +1067,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tinytemplate",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -1138,34 +1138,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "equivalent"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
-
-[[package]]
 name = "find-msvc-tools"
-version = "0.1.16"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
+checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "fireline-announce"
-version = "0.30.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6335d05be56a671caadb251230be7a56a95fdff7a274836b5c70ed178d6fc57"
+checksum = "7a9559ecf34c934238feb0b53d11a54f49139a37d1272f52b30199fe6b35c4c8"
 
 [[package]]
 name = "fireline-grammar"
-version = "0.30.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b7891cf7bd2af77f7bf6298214a313983a1276092ee7b38186b704c2b332d3f"
+checksum = "6809d13f2cfa6c41a302cd6c753bccd00478aa90ff28bb444a111c31ccafe064"
 
 [[package]]
 name = "fireline-synth"
-version = "0.30.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6def27971502146d4d93980d9d20435d951cc954bb0d4fbca9917187a1647cdb"
+checksum = "0cb588a285e9d328b0858760bdcaaad1cbeb2815e4e33869fce9b1dd74dcbc0a"
 dependencies = [
  "fireline-grammar",
  "unpopped-vocab",
@@ -1173,9 +1167,9 @@ dependencies = [
 
 [[package]]
 name = "fishstringer-slang-emit"
-version = "0.35.0"
+version = "0.36.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8239c644bae386241f0079daa55459e4d7525511c4fc6ba1cbf5adfdf7a05817"
+checksum = "4cd9ac7458788894794ea339787a7d21748ecad609b9afb8fb351f99bc510c17"
 dependencies = [
  "kiss-vulkan-vocab",
  "unpopped",
@@ -1184,9 +1178,9 @@ dependencies = [
 
 [[package]]
 name = "fishstringer-slang-parse"
-version = "0.35.0"
+version = "0.36.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d9db6664c2950b313eba56ed75c265fd5002fa307ad0603424229af595ae32d"
+checksum = "a15ac384ec0bdee4caa8419a3c9a28266c18ac0af62a2cb94cac8adf03fde46f"
 dependencies = [
  "tree-sitter",
  "tree-sitter-slang",
@@ -1202,12 +1196,6 @@ checksum = "c2d1f04709a8ac06e8e8042875a3c466cc4832d3c1a18dbcb9dba3c6e83046bc"
 dependencies = [
  "half",
 ]
-
-[[package]]
-name = "foldhash"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "fs2"
@@ -1243,12 +1231,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hashbrown"
-version = "0.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
-
-[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1261,16 +1243,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17"
 dependencies = [
  "typenum",
-]
-
-[[package]]
-name = "indexmap"
-version = "2.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
-dependencies = [
- "equivalent",
- "hashbrown",
 ]
 
 [[package]]
@@ -1290,9 +1262,9 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "kiss-vulkan-vocab"
-version = "0.45.2"
+version = "0.53.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf2cbbbb2b471733bc23b2c9189344ddc1e3c801a10844cbd81ff608a785dc60"
+checksum = "f48809323fc798e62f8d6455be6548152818b21b06b944409bc0976df570f5c5"
 
 [[package]]
 name = "libc"
@@ -1516,8 +1488,6 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
- "foldhash",
- "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -1527,9 +1497,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures",
@@ -1572,18 +1542,18 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1602,13 +1572,12 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter"
-version = "0.27.2"
+version = "0.27.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37b2bed8f39a73439f3b0b7ed8f452be5d2911b5e9da69d352ef113bb7448fb8"
+checksum = "8221f172d73e6d0f86fda99359d832340b3d96fa9e7a16893dd3dba485621efc"
 dependencies = [
  "cc",
  "regex",
- "serde_json",
  "streaming-iterator",
  "tree-sitter-language",
 ]
@@ -1653,9 +1622,9 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "unpopped"
-version = "0.157.1"
+version = "0.166.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "053cac6ff85e1d777be2b023e2517e527b91ebba0364147daaba1469062af311"
+checksum = "e5d8d4813f4bf00e624a091724997b339ad14cbebc52f367c1669629d799bb62"
 dependencies = [
  "libm",
  "serde",
@@ -1665,9 +1634,9 @@ dependencies = [
 
 [[package]]
 name = "unpopped-convert"
-version = "0.157.1"
+version = "0.166.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7dfa847d7fda2ac4a07c50c69e43d34c00902aa8f03f1902995c634a96bb05f0"
+checksum = "c431db2fc6a134a04b3e8d8cef6abdb36be28e3780bbe3af84fed6e91b4dc477"
 dependencies = [
  "tree-sitter",
  "unpopped",
@@ -1676,9 +1645,9 @@ dependencies = [
 
 [[package]]
 name = "unpopped-cpu-c"
-version = "0.157.1"
+version = "0.166.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af5f37a1965acd82518d00f688d32bc2f6e7055f60f46668a78aee96e379db12"
+checksum = "cf2009caa7215e64d4bb3395438198e0349e313955afd968cc47945b8f944ef4"
 dependencies = [
  "unpopped",
  "unpopped-vocab",
@@ -1686,9 +1655,9 @@ dependencies = [
 
 [[package]]
 name = "unpopped-vocab"
-version = "0.157.1"
+version = "0.166.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d6b50a3e56ea03ec16342b53ec90db689fe117e91b1a8c137fd423309914667"
+checksum = "8e91c94972e9fdf16a795bb89b7ebefec12d58b28e102d4b9e77ebceeef590f1"
 dependencies = [
  "float8",
  "half",
@@ -1702,6 +1671,18 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "walkdir"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys",
 ]
 
 [[package]]
