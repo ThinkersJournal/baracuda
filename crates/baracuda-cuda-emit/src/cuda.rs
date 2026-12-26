@@ -168,6 +168,11 @@ impl Backend for Cuda {
     fn name(&self) -> &str {
         "cuda"
     }
+    /// E16: integer `Div`, `Shl` and `Shr` at `I32` / `I64` are spelled by the total rules
+    /// (`typed::int_arith`, `typed::int_shift`); a dtype without that spelling declines by name.
+    fn total_integer_ops(&self) -> bool {
+        true
+    }
     fn provider(&self) -> &str {
         // Baracuda genuinely provides the CUDA backend — the correct value, not a
         // compatibility dodge; keeps every CUDA contract + goldens byte-identical.
@@ -427,6 +432,19 @@ impl Backend for Cuda {
                     // only `Access::Reduction` pushes `post`), mirroring
                     // `plan::assert_int_op_admissibility`'s same `in_reduction`-as-
                     // `at_reduction_root` initial call.
+                    // E16: an elementwise I32 / I64 body of the total forms (`Div`, `ConstInt`, `Select`, a
+                    // comparison) is admitted by the plan gate under `total_integer_ops`; its spellers are
+                    // `typed::int_arith` / `cuda_binary` / `cuda_select`, so unpopped's float-era backstop,
+                    // which panics on exactly those nodes, is not asked about it.
+                    if !in_reduction
+                        && matches!(
+                            plan.dtype,
+                            ElementKind::I32 | ElementKind::I64 | ElementKind::U64
+                        )
+                        && has_total_int_node(e)
+                    {
+                        continue;
+                    }
                     assert_no_int_div_or_const(e, plan.dtype, in_reduction, in_reduction);
                 }
             }
@@ -709,10 +727,19 @@ fn cuda_lowering_with<'a>(
         if native_half && matches!(dtype, ElementKind::F16 | ElementKind::Bf16) {
             &typed::arith_half_native
         } else {
-            &typed::arith_default
+            match dtype {
+                // E16: wrapping `+ - *` and the total `/` at the integer compute dtypes.
+                ElementKind::I32 => &typed::arith_i32,
+                ElementKind::I64 => &typed::arith_i64,
+                ElementKind::U32 => &typed::arith_u32,
+                ElementKind::U64 => &typed::arith_u64,
+                _ => &typed::arith_default,
+            }
         };
     Lowering::builder(leaf, unary, binary)
         .arith(arith)
+        .const_int(&typed::const_int)
+        .int_op(&typed::int_op)
         .constant(constant)
         .reduced(reduced)
         .coord(coord)
@@ -8262,6 +8289,22 @@ fn body_has_minmax(e: &ScalarExpr) -> bool {
     }
 }
 
+/// Whether `e` holds a node only the total integer rules admit at an integer compute dtype: a
+/// `Div`, a `ConstInt`, a `Select` or a comparison (E16).
+fn has_total_int_node(e: &ScalarExpr) -> bool {
+    match e {
+        ScalarExpr::Div(..) | ScalarExpr::ConstInt(..) | ScalarExpr::Select(..) => true,
+        ScalarExpr::Binary(op, a, b) => {
+            op.is_cmp() || has_total_int_node(a) || has_total_int_node(b)
+        }
+        ScalarExpr::Add(a, b) | ScalarExpr::Sub(a, b) | ScalarExpr::Mul(a, b) => {
+            has_total_int_node(a) || has_total_int_node(b)
+        }
+        ScalarExpr::Unary(_, a) => has_total_int_node(a),
+        _ => false,
+    }
+}
+
 fn multi_body_is_bit_move(plan: &KernelPlan<'_>) -> bool {
     narrow_bit_casts(plan.dtype).is_some()
         && plan.output_bodies().iter().all(|b| is_bit_or_sign_move(b))
@@ -8498,6 +8541,23 @@ fn cuda_binary(
         // speller — legal for the bitwise/shift/logical vocabulary only
         // (binary_int backstop-panics on everything else, behind the plan
         // gate's validate-reject).
+        // E16: at I32 / I64 a shift count is read modulo the width (no architecture-defined
+        // result), spelled by `typed::int_shift`; the other widths keep the promoted C operator.
+        // E16: a comparison of two integers yields the compute type's 1/0, as the float ones do.
+        ElementKind::I32 | ElementKind::I64 if op.is_cmp() => {
+            let c = match op {
+                BinaryOp::CmpEq => "==",
+                BinaryOp::CmpNe => "!=",
+                BinaryOp::CmpLt => "<",
+                BinaryOp::CmpLe => "<=",
+                BinaryOp::CmpGt => ">",
+                _ => ">=",
+            };
+            format!("(({a} {c} {b}) ? 1 : 0)")
+        }
+        ElementKind::I32 | ElementKind::I64 if matches!(op, BinaryOp::Shl | BinaryOp::Shr) => {
+            return typed::int_shift(dtype, matches!(op, BinaryOp::Shl), a, b);
+        }
         ElementKind::I32 | ElementKind::I64 | ElementKind::I8 | ElementKind::U8 => {
             binary_int(op, a, b, dtype)
         }
@@ -8542,6 +8602,8 @@ fn cuda_select(
     dtype: ElementKind,
 ) -> Result<Spelling, LowerError> {
     Ok(Spelling::Spelled(match dtype {
+        // E16: an integer select tests the condition `!= 0` and moves the arm unconverted.
+        ElementKind::I32 | ElementKind::I64 => format!("(({c}) != 0 ? ({a}) : ({b}))"),
         ElementKind::F32 | ElementKind::F32Strict => select_f32(c, a, b),
         ElementKind::F64 => select_f64(c, a, b),
         ElementKind::F16 => {
@@ -8647,11 +8709,12 @@ fn assert_coord_lowerable(e: &ScalarExpr, plan: &KernelPlan<'_>) -> Result<(), L
         ScalarExpr::Cast(x, _) | ScalarExpr::Bitcast(x, _) => assert_coord_lowerable(x, plan)?,
         // Unpopped 0.26-0.32 nodes this emitter does not spell: a typed decline, not
         // a panic and not a silent drop (the hold on new emitter features, 2026-10-28).
-        ScalarExpr::ConstInt(..) | ScalarExpr::CoordInt(..) => {
+        // E16: a `ConstInt` reads no coordinate; `typed::const_int` spells it or declines by name.
+        ScalarExpr::ConstInt(..) => {}
+        ScalarExpr::CoordInt(..) => {
             return Err(Decline::UnsupportedOp {
                 op: DeclinedOp::Integer,
-                why: "cuda backend: integer-typed leaf (ConstInt / CoordInt) is not spelled \
-                      by this emitter"
+                why: "cuda backend: integer-typed leaf (CoordInt) is not spelled by this emitter"
                     .to_string(),
             }
             .into());
@@ -13970,6 +14033,72 @@ got:
         OpDef::elementwise(name, 2, &[dt], input(0).binary(bop, input(1)))
     }
 
+    fn total_int_div_op(dt: ElementKind) -> OpDef {
+        OpDef::elementwise("idiv", 2, &[dt], input(0) / input(1))
+    }
+
+    /// The integer remainder as the rules document compose it: `Select(b == 0, 0, a - (a / b) * b)`.
+    fn total_int_rem_op(dt: ElementKind) -> OpDef {
+        let zero = || unpopped::ir::konst_int(0, dt);
+        let is_zero = input(1).binary(BinaryOp::CmpEq, zero());
+        let rem = input(0) - (input(0) / input(1)) * input(1);
+        OpDef::elementwise("irem", 2, &[dt], is_zero.select(zero(), rem))
+    }
+
+    #[test]
+    fn integer_div_is_total_at_i32_and_i64() {
+        for (dt, align, guard) in [
+            (ElementKind::I32, 4, "(-2147483647 - 1)"),
+            (ElementKind::I64, 8, "(-9223372036854775807ll - 1)"),
+        ] {
+            let k =
+                unpopped::try_generate(&total_int_div_op(dt), &binary_scalar_key(dt, align), &Cuda)
+                    .unwrap_or_else(|e| panic!("{dt:?} Div must lower: {e:?}"));
+            assert!(
+                k.source.contains("b_ == 0 ? a_"),
+                "{dt:?} zero guard:\n{}",
+                k.source
+            );
+            assert!(
+                k.source.contains(&format!("a_ == {guard} && b_ == -1")),
+                "{dt:?} MIN / -1 guard:\n{}",
+                k.source
+            );
+        }
+    }
+
+    #[test]
+    fn integer_rem_composition_lowers_at_i32_and_i64() {
+        for (dt, align) in [(ElementKind::I32, 4), (ElementKind::I64, 8)] {
+            let r =
+                unpopped::try_generate(&total_int_rem_op(dt), &binary_scalar_key(dt, align), &Cuda);
+            assert!(
+                r.is_ok(),
+                "{dt:?} Rem composition must lower: {:?}",
+                r.err()
+            );
+        }
+    }
+
+    #[test]
+    fn u32_is_an_index_dtype_the_jit_refuses_and_u64_division_is_total() {
+        // U32 is the gather/scatter index dtype only: the JIT's dtype screen refuses it, so a `Div` at U32 never
+        // reaches the emitter. U64 is a supported dtype, so its division takes the same total spelling.
+        let s = unpopped::backend::Backend::supports_dtype(
+            &Cuda,
+            ElementKind::U32,
+            unpopped_vocab::TargetId::parse("cuda:sm89").unwrap(),
+        );
+        assert!(!s.is_supported(), "U32 must be refused by supports_dtype");
+        let k = unpopped::try_generate(
+            &total_int_div_op(ElementKind::U64),
+            &binary_scalar_key(ElementKind::U64, 8),
+            &Cuda,
+        )
+        .unwrap_or_else(|e| panic!("U64 Div: {e:?}"));
+        assert!(k.source.contains("b_ == 0ull ? a_"), "{}", k.source);
+    }
+
     #[test]
     fn bitwise_emission_goldens_i32_i64() {
         // One golden per bitwise/shift op at i32 AND i64: the exact raw C
@@ -13992,7 +14121,24 @@ got:
             );
             assert_eq!(ki.name, format!("baracuda_gen_{name}_i32_scalar"));
             assert!(ki.source.contains("const int* __restrict__ in0"), "{bop:?}");
-            let store = format!("out[i] = (in0[i] {c} in1[i]);");
+            // A shift reads its count modulo the width (E16); the bitwise ops stay the raw operator.
+            let (store, store_l) = match bop {
+                BinaryOp::Shl => (
+                    "out[i] = ((int)((unsigned int)(in0[i]) << ((unsigned int)(in1[i]) & 31u)));"
+                        .to_string(),
+                    "out[i] = ((long long)((unsigned long long)(in0[i]) << ((unsigned long long)(in1[i]) & 63ull)));"
+                        .to_string(),
+                ),
+                BinaryOp::Shr => (
+                    "out[i] = ((int)(in0[i]) >> ((unsigned int)(in1[i]) & 31u));".to_string(),
+                    "out[i] = ((long long)(in0[i]) >> ((unsigned long long)(in1[i]) & 63ull));"
+                        .to_string(),
+                ),
+                _ => {
+                    let s = format!("out[i] = (in0[i] {c} in1[i]);");
+                    (s.clone(), s)
+                }
+            };
             assert!(
                 ki.source.contains(&store),
                 "{bop:?} i32: missing `{store}` in:\n{}",
@@ -14008,7 +14154,10 @@ got:
                 kl.source.contains("const long long* __restrict__ in0"),
                 "{bop:?}"
             );
-            assert!(kl.source.contains(&store), "{bop:?} i64: missing `{store}`");
+            assert!(
+                kl.source.contains(&store_l),
+                "{bop:?} i64: missing `{store_l}`"
+            );
             // Header-light: int kernels need no includes (nvrtc headerless).
             assert!(
                 !ki.source.contains("#include"),
@@ -20001,18 +20150,19 @@ mod select_tests {
     fn int_dtype_select_is_refused_by_the_emitter_backstop() {
         use unpopped::backend::Backend;
         use unpopped::plan::{KernelPlan, Schedule};
+        // (E16: I32 / I64 select is spelled now; the narrow integer dtypes keep the float-only rule.)
         // build_plan never produces this plan (G1 rejects int select) — but
         // the backstop must hold INDEPENDENTLY (the 0a lesson: gate every
         // layer): a hand-built int-dtype select plan handed straight to
         // `Cuda::lower` must panic in `assert_no_int_div_or_const`'s Select
         // arm, never emit C that happens to compile.
-        let key = sel_key(ElementKind::I32, 4, 4);
+        let key = sel_key(ElementKind::I8, 4, 1);
         let body = input(0).select(input(1), input(2)).0;
         let plan = KernelPlan {
             op_name: "backstop",
             n_inputs: 3,
-            dtype: ElementKind::I32,
-            out_dtype: ElementKind::I32,
+            dtype: ElementKind::I8,
+            out_dtype: ElementKind::I8,
             schedule: Schedule::Scalar,
             key: &key,
             body: &body,
