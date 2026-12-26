@@ -11,8 +11,8 @@
 //! re-cover it.
 
 use baracuda_cuda_emit::Cuda;
-use unpopped::generate;
 use baracuda_cuda_parse::{cuda_binary_fn, cuda_unary_fn};
+use unpopped::generate;
 use unpopped::lift::lift_elementwise;
 use unpopped_cpu_c::CpuC;
 use unpopped_vocab::{ArchSku, ElementKind, OpCategory, OperandDesc, structure_key};

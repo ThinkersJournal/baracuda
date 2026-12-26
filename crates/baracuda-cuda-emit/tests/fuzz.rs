@@ -389,7 +389,13 @@ fn cuda_emit_lift_structural_round_trip() {
         }
         let key = scalar_key(n_inputs);
         let k = generate(&op, &key, &Cuda);
-        let lifted = match lift_elementwise(&k.source, "fuzz", &[ElementKind::F32], cuda_unary_fn, cuda_binary_fn) {
+        let lifted = match lift_elementwise(
+            &k.source,
+            "fuzz",
+            &[ElementKind::F32],
+            cuda_unary_fn,
+            cuda_binary_fn,
+        ) {
             Ok(l) => l,
             Err(e) => panic!(
                 "case {i}: liftable single-use IR did not lift back ({e:?})\nbody: {:?}\nsource:\n{}",
