@@ -539,15 +539,13 @@ impl Cx<'_> {
             s?.spelled().map_err(LowerError::from)
         };
         // The exact widening of a packed 4-bit local to `I32`: the local already holds the widened value.
-        if let ScalarExpr::Cast(inner, spec) = e {
-            if let ScalarExpr::Local(i) = &**inner {
-                if spec.to == ElementKind::I32
-                    && self.k.locals[*i as usize].lanes == 1
-                    && is_nibble(self.k.locals[*i as usize].elem)
-                {
-                    return Ok(self.local_name(*i));
-                }
-            }
+        if let ScalarExpr::Cast(inner, spec) = e
+            && let ScalarExpr::Local(i) = &**inner
+            && spec.to == ElementKind::I32
+            && self.k.locals[*i as usize].lanes == 1
+            && is_nibble(self.k.locals[*i as usize].elem)
+        {
+            return Ok(self.local_name(*i));
         }
         if half_ctype(t).is_some() && !matches!(e, ScalarExpr::Local(_)) {
             if let Some(text) = self.half_op(e) {
