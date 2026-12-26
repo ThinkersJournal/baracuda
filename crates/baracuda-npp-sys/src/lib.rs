@@ -347,7 +347,7 @@ fn installed_npp_names(name: &str, dirs: &[std::path::PathBuf]) -> Vec<String> {
             .filter_map(|p| p.parse().ok())
             .collect()
     };
-    found.sort_by(|a, b| key(b).cmp(&key(a)));
+    found.sort_by_key(|f| std::cmp::Reverse(key(f)));
     found
 }
 
