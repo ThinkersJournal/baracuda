@@ -1,8 +1,8 @@
 [package]
 name = "baracuda-hip-emit"
-# One-version exception (CireSnave): an emitter crate keeps the version of the Unpopped it works with. 0.157.1 is the
+# One-version exception (CireSnave): an emitter crate keeps the version of the Unpopped it works with. 0.166.9 is the
 # Unpopped line today; the PM allocates any later patch number.
-version = "0.157.1"
+version = "0.166.9"
 description = "HIP (AMD) backend for the neutral `unpopped` kernel generator: the `Hip` `Backend` (IR -> HIP C++ emitter), kernel-layer lowering stage 1. Sibling of `baracuda-cuda-emit`; declines NVIDIA-only statements by name."
 edition.workspace = true
 rust-version.workspace = true
