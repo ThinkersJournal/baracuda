@@ -16,6 +16,10 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.313 - 2026-12-26
+
+The emitter crates `baracuda-cuda-emit`, `baracuda-cuda-parse`, `baracuda-cuda-seam` and `baracuda-hip-emit` now carry version 0.166.9, the Unpopped version they build against (the one-version exception for emitter crates). The internal dependency pins in the workspace manifest follow; nothing else changes.
+
 ## 0.1.0-alpha.312 - 2026-12-25
 
 A multi-output elementwise op can now carry a runtime base offset (the input pointers and every output pointer are shifted at kernel entry), a gather (the index is resolved once and every output reads the same gathered address, with the op's out-of-range policy applied to each output), or a scatter (one destination index is resolved and every output is combined into its own destination at that address; out-of-range indices skip every output). Scatter covers Assign and the integer combines. Device tests cover offsets, Skip, ZeroFill and Clamp gathers, an integer scatter-add and an assigning scatter. A multi-output floating-point atomic-add scatter, and a multi-output op that combines an offset with a gather or scatter, are still refused by name.
