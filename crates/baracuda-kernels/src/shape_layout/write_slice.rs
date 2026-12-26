@@ -526,6 +526,7 @@ fn dispatch_kind(k: ElementKind) -> Option<(i32, bool)> {
         | ElementKind::U256
         | ElementKind::F8E3M4
         | ElementKind::F8UE4M3
+        | ElementKind::S1Z4M11
         | ElementKind::F8UE5M3
         | ElementKind::I2
         | ElementKind::U2 => {

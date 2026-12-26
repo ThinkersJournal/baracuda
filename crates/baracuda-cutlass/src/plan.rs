@@ -1266,6 +1266,7 @@ mod dispatch {
             | (_, ElementKind::F8E3M4)
             | (_, ElementKind::F8UE4M3)
             | (_, ElementKind::Complex64)
+            | (_, ElementKind::S1Z4M11)
             | (_, ElementKind::Complex128) => 3,
         }
     }
@@ -1342,6 +1343,7 @@ mod dispatch {
             | (_, ElementKind::F8E3M4)
             | (_, ElementKind::F8UE4M3)
             | (_, ElementKind::Complex64)
+            | (_, ElementKind::S1Z4M11)
             | (_, ElementKind::Complex128) => 0,
         }
     }
@@ -1440,6 +1442,7 @@ mod dispatch {
             | (_, ElementKind::F8E3M4)
             | (_, ElementKind::F8UE4M3)
             | (_, ElementKind::Complex64)
+            | (_, ElementKind::S1Z4M11)
             | (_, ElementKind::Complex128) => 3,
         }
     }
@@ -2109,6 +2112,7 @@ mod dispatch {
             | ElementKind::F8E3M4
             | ElementKind::F8UE4M3
             | ElementKind::Complex64
+            | ElementKind::S1Z4M11
             | ElementKind::Complex128 => 0,
         }
     }
@@ -2178,6 +2182,7 @@ mod dispatch {
             | ElementKind::F8E3M4
             | ElementKind::F8UE4M3
             | ElementKind::Complex64
+            | ElementKind::S1Z4M11
             | ElementKind::Complex128 => 0,
         }
     }
@@ -2244,6 +2249,7 @@ mod dispatch {
             | ElementKind::F8E3M4
             | ElementKind::F8UE4M3
             | ElementKind::Complex64
+            | ElementKind::S1Z4M11
             | ElementKind::Complex128 => 3,
         }
     }
@@ -2349,6 +2355,7 @@ mod dispatch {
             | ElementKind::F8E3M4
             | ElementKind::F8UE4M3
             | ElementKind::Complex64
+            | ElementKind::S1Z4M11
             | ElementKind::Complex128 => 3,
         }
     }
