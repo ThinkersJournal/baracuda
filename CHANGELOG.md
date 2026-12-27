@@ -16,6 +16,12 @@ on this line since alpha.81 (`baracuda-cuda-emit 0.11.0` ships with
 `0.0.1-alpha.81` and goes with `unpopped 0.11`); `baracuda-cuda-parse` joined
 at alpha.82.
 
+## 0.1.0-alpha.314 - 2026-12-26
+
+Integer division, remainder and shifts have one defined result on the device (ROADMAP E16). At `I32` and `I64` (division also at `U64`) a zero divisor and `MIN / -1` give the dividend, the remainder composed as `Select(b == 0, 0, a - (a / b) * b)` gives `0` there, and a shift count is read as unsigned bits modulo the width, so `Shl` and `Shr` no longer inherit the hardware's clamping for a count at or past the width. `Cuda` returns `true` from `Backend::total_integer_ops`, so the plan gate admits integer `Div`, integer `ConstInt` leaves, integer comparisons (the compute type's 1/0) and integer `Select` at `I32`/`I64`. Division spells as a lambda applied to the operands, so an operand's text is written once however deep the expression nests. `U32` stays an index dtype and is refused by the dtype screen. Verified by the host spelling tests and the device test `tests/total_int_ops.rs`, which runs the boundary vectors (divisors and dividends `0, 1, -1, MIN, MAX`; counts `0, 1, N-1, N, N+1, 255, -1`) against the rule written out on the host, with a seeded mutant for the zero guard and one for the shift mask; a kernel without the `MIN / -1` guard still returns `MIN` on the RTX 4070, so that guard has no mutant. The device test is tests-only and is not part of any release artifact.
+
+`baracuda-npp-sys` reads the NPP library file names from the CUDA install (`nppc64_133_0.dll` ships with CUDA 13.5: NPP numbers its files by its own release, not the CUDA major) and keeps the fixed names after them.
+
 ## 0.1.0-alpha.313 - 2026-12-26
 
 The emitter crates `baracuda-cuda-emit`, `baracuda-cuda-parse`, `baracuda-cuda-seam` and `baracuda-hip-emit` now carry version 0.166.9, the Unpopped version they build against (the one-version exception for emitter crates). The internal dependency pins in the workspace manifest follow; nothing else changes.
