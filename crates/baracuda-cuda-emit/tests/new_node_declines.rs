@@ -49,8 +49,16 @@ fn integer_and_packed_nodes_are_typed_declines_and_a_plain_body_still_emits() {
         ok.source
     );
 
+    // An integer constant is spelled at I32 now (the total integer rules, E16); the integer coordinate leaf is not.
+    let c = try_generate(
+        &op((input(0) + unpopped::ir::konst_int(7, ElementKind::I32)).0),
+        &key(),
+        &Cuda,
+    )
+    .unwrap_or_else(|e| panic!("an I32 constant should emit, got {e:?}"));
+    assert!(c.source.contains("(7)"), "{}", c.source);
     assert!(matches!(
-        declined(ScalarExpr::ConstInt(7, ElementKind::I32)),
+        declined(ScalarExpr::CoordInt(0, ElementKind::I32)),
         LowerError::InadmissiblePlan { .. } | LowerError::UnsupportedOp { .. }
     ));
     // Unpopped 0.34: an execution-id leaf is opaque like `Local`.

@@ -587,3 +587,188 @@ mod const_tests {
         assert!(matches!(const_default(1.0).unwrap(), Spelling::Spelled(s) if s == "1.0"));
     }
 }
+
+// ---- Total integer operations (ROADMAP E16, `docs/int-div-shift-semantics.md` in unpopped) ----
+//
+// At `I32` / `I64` / `U32` / `U64` a division, a shift and the wrapping arithmetic have ONE defined
+// result on every backend: a zero divisor and `MIN / -1` give the dividend, and a shift count is
+// read as unsigned bits modulo the width. C leaves each of those undefined, so they are spelled
+// here and nowhere else. Each guarded form is a C++ lambda applied to the operands, so an operand
+// text is written once however deep the expression nests (no re-inlined subexpressions).
+
+/// The C types and the width of a dtype the total rules cover.
+struct TotalInt {
+    /// The type itself (`int`).
+    ty: &'static str,
+    /// Its unsigned twin (`unsigned int`), which carries the wrapping arithmetic and the shifts.
+    uty: &'static str,
+    /// The width in bits: the shift count is taken modulo this.
+    bits: u32,
+    signed: bool,
+    /// The most negative value as a literal that is not itself out of range (`-2147483647 - 1`).
+    min: &'static str,
+    /// An unsigned literal suffix for a value of the unsigned twin.
+    usuffix: &'static str,
+}
+
+fn total_int(t: ElementKind) -> Option<TotalInt> {
+    Some(match t {
+        ElementKind::I32 => TotalInt {
+            ty: "int",
+            uty: "unsigned int",
+            bits: 32,
+            signed: true,
+            min: "(-2147483647 - 1)",
+            usuffix: "u",
+        },
+        ElementKind::I64 => TotalInt {
+            ty: "long long",
+            uty: "unsigned long long",
+            bits: 64,
+            signed: true,
+            min: "(-9223372036854775807ll - 1)",
+            usuffix: "ull",
+        },
+        ElementKind::U32 => TotalInt {
+            ty: "unsigned int",
+            uty: "unsigned int",
+            bits: 32,
+            signed: false,
+            min: "0u",
+            usuffix: "u",
+        },
+        ElementKind::U64 => TotalInt {
+            ty: "unsigned long long",
+            uty: "unsigned long long",
+            bits: 64,
+            signed: false,
+            min: "0ull",
+            usuffix: "ull",
+        },
+        _ => return None,
+    })
+}
+
+fn int_decline(t: ElementKind, what: &str) -> Result<Spelling, LowerError> {
+    decline(
+        DeclinedOp::Integer,
+        format!("cuda backend: {what} is spelled at I32 / I64 / U32 / U64 only, not {t:?}"),
+    )
+}
+
+/// The total `a / b` at `t`, and with `wrap` the two's-complement `a + b`, `a - b`, `a * b` (spelled through the
+/// unsigned twin). Without `wrap` the three are the plain infix the pinned elementwise kernels already use.
+pub(crate) fn int_arith(
+    t: ElementKind,
+    wrap: bool,
+    op: ArithOp,
+    a: String,
+    b: String,
+) -> Result<Spelling, LowerError> {
+    let Some(i) = total_int(t) else {
+        return int_decline(t, "integer arithmetic");
+    };
+    let (ty, uty) = (i.ty, i.uty);
+    Ok(Spelling::Spelled(match op {
+        // Two's complement wrap: through the unsigned twin, where overflow is defined.
+        ArithOp::Add | ArithOp::Sub | ArithOp::Mul if i.signed && wrap => {
+            format!("(({ty})(({uty})({a}) {} ({uty})({b})))", op.c_operator())
+        }
+        // The plain infix, byte for byte what `arith_default` spells (the pinned kernels).
+        ArithOp::Add | ArithOp::Sub | ArithOp::Mul => {
+            format!("({a} {} {b})", op.c_operator())
+        }
+        ArithOp::Div if i.signed => format!(
+            "[]({ty} a_, {ty} b_) -> {ty} {{ return b_ == 0 ? a_ : \
+             ((a_ == {min} && b_ == -1) ? a_ : a_ / b_); }}({a}, {b})",
+            min = i.min
+        ),
+        ArithOp::Div => format!(
+            "[]({ty} a_, {ty} b_) -> {ty} {{ return b_ == 0{u} ? a_ : a_ / b_; }}({a}, {b})",
+            u = i.usuffix
+        ),
+        _ => return int_decline(t, "this arithmetic"),
+    }))
+}
+
+/// `a << b` and `a >> b` with the count read as unsigned bits modulo the width; `>>` is
+/// arithmetic on a signed type and logical on an unsigned one.
+pub(crate) fn int_shift(
+    t: ElementKind,
+    left: bool,
+    a: String,
+    b: String,
+) -> Result<Spelling, LowerError> {
+    let Some(i) = total_int(t) else {
+        return int_decline(t, "a total shift");
+    };
+    let (ty, uty, mask) = (i.ty, i.uty, i.bits - 1);
+    let count = format!("(({uty})({b}) & {mask}{})", i.usuffix);
+    Ok(Spelling::Spelled(if left {
+        format!("(({ty})(({uty})({a}) << {count}))")
+    } else {
+        format!("(({ty})({a}) >> {count})")
+    }))
+}
+
+/// `Backend::const_int`: an exact integer constant at an integer type. The most negative value
+/// is spelled `-(max) - 1`, since the literal `2147483648` is not an `int`.
+pub(crate) fn const_int(v: i128, t: ElementKind) -> Result<Spelling, LowerError> {
+    let Some((lo, hi)) = int_range(t) else {
+        return int_decline(t, "an integer constant");
+    };
+    if v < lo || v > hi {
+        return decline(
+            DeclinedOp::Integer,
+            format!("cuda backend: the constant {v} does not fit {t:?} ({lo}..={hi})"),
+        );
+    }
+    Ok(Spelling::Spelled(match t {
+        ElementKind::I32 if v == lo => "(-2147483647 - 1)".to_string(),
+        ElementKind::I64 if v == lo => "(-9223372036854775807ll - 1)".to_string(),
+        ElementKind::I32 => format!("({v})"),
+        ElementKind::I64 => format!("({v}ll)"),
+        ElementKind::U32 => format!("{v}u"),
+        ElementKind::U64 => format!("{v}ull"),
+        ElementKind::I8 => format!("((signed char)({v}))"),
+        ElementKind::I16 => format!("((short)({v}))"),
+        ElementKind::U8 => format!("((unsigned char){v})"),
+        _ => format!("((unsigned short){v})"),
+    }))
+}
+
+macro_rules! int_arith_fn {
+    ($name:ident, $t:expr) => {
+        pub(crate) fn $name(op: ArithOp, a: String, b: String) -> Result<Spelling, LowerError> {
+            int_arith($t, false, op, a, b)
+        }
+    };
+}
+int_arith_fn!(arith_i32, ElementKind::I32);
+int_arith_fn!(arith_i64, ElementKind::I64);
+int_arith_fn!(arith_u32, ElementKind::U32);
+int_arith_fn!(arith_u64, ElementKind::U64);
+
+/// `Backend::int_op`: an integer operation whose operands are not the compute dtype. The
+/// operations the total rules cover are spelled; the rest decline by name until they are adopted.
+pub(crate) fn int_op(
+    op: unpopped::backend::IntOp,
+    t: ElementKind,
+    mut operands: Vec<String>,
+) -> Result<Spelling, LowerError> {
+    use unpopped::backend::IntOp;
+    if operands.len() != 2 {
+        return int_decline(t, "an integer operation other than a binary one");
+    }
+    let b = operands.pop().unwrap_or_default();
+    let a = operands.pop().unwrap_or_default();
+    match op {
+        IntOp::Add => int_arith(t, true, ArithOp::Add, a, b),
+        IntOp::Sub => int_arith(t, true, ArithOp::Sub, a, b),
+        IntOp::Mul => int_arith(t, true, ArithOp::Mul, a, b),
+        IntOp::Div => int_arith(t, true, ArithOp::Div, a, b),
+        IntOp::Shl => int_shift(t, true, a, b),
+        IntOp::Shr => int_shift(t, false, a, b),
+        _ => int_decline(t, "this integer operation"),
+    }
+}

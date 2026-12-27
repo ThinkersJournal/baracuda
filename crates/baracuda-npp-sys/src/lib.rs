@@ -304,15 +304,108 @@ pub type PFN_nppiSumGetBufferHostSize_32f_C1R =
 
 // ---- loaders --------------------------------------------------------------
 
+/// The directories an NPP DLL may sit in: `CUDA_PATH` and every `CUDA_PATH_V*` with `bin\x64` and `bin`,
+/// then the `PATH` entries.
+fn npp_search_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    for (key, val) in std::env::vars_os() {
+        let key = key.to_string_lossy().to_ascii_uppercase();
+        if key == "CUDA_PATH" || key.starts_with("CUDA_PATH_V") {
+            let root = std::path::PathBuf::from(val);
+            dirs.push(root.join("bin").join("x64"));
+            dirs.push(root.join("bin"));
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    dirs
+}
+
+/// The Windows file names `{name}64_<suffix>.dll` found in `dirs`, newest suffix first. NPP names its
+/// DLLs after its own release (`nppc64_133_0.dll` ships with CUDA 13.5), not after the CUDA major, so
+/// the suffix is read from what is installed rather than guessed.
+fn installed_npp_names(name: &str, dirs: &[std::path::PathBuf]) -> Vec<String> {
+    let prefix = format!("{name}64_");
+    let mut found: Vec<String> = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let file = entry.file_name().to_string_lossy().to_string();
+            let lower = file.to_ascii_lowercase();
+            if lower.starts_with(&prefix) && lower.ends_with(".dll") && !found.contains(&file) {
+                found.push(file);
+            }
+        }
+    }
+    // The suffix is digits and underscores; compare as numbers so `_133_0` sorts above `_13_0`.
+    let key = |f: &String| -> Vec<u32> {
+        f[prefix.len()..f.len() - 4]
+            .split('_')
+            .filter_map(|p| p.parse().ok())
+            .collect()
+    };
+    found.sort_by_key(|f| std::cmp::Reverse(key(f)));
+    found
+}
+
+/// Candidates for one NPP library: the names installed here first, then the fixed major-version names.
+fn npp_candidates(name: &str) -> Vec<String> {
+    let mut out = installed_npp_names(name, &npp_search_dirs());
+    for fixed in platform::versioned_library_candidates(name, &["13", "12", "11"]) {
+        if !out.contains(&fixed) {
+            out.push(fixed);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::*;
+
+    #[test]
+    fn installed_suffix_is_read_from_the_directory_and_sorted_newest_first() {
+        let dir = std::env::temp_dir().join(format!("baracuda-npp-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [
+            "nppc64_133_0.dll",
+            "nppc64_13_0.dll",
+            "nppial64_133_0.dll",
+            "notes.txt",
+        ] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        let got = installed_npp_names("nppc", std::slice::from_ref(&dir));
+        let other = installed_npp_names("nppial", std::slice::from_ref(&dir));
+        let none = installed_npp_names("nppif", std::slice::from_ref(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, ["nppc64_133_0.dll", "nppc64_13_0.dll"]);
+        assert_eq!(other, ["nppial64_133_0.dll"]);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn fixed_names_stay_after_the_installed_ones() {
+        let c = npp_candidates("nppc");
+        assert!(
+            c.iter()
+                .any(|n| n.starts_with("nppc") || n.contains("nppc"))
+        );
+    }
+}
+
 /// Load `nppc` — the NPP core shared library (also home to
 /// `nppGetLibVersion`).
 fn nppc_candidates() -> Vec<String> {
-    platform::versioned_library_candidates("nppc", &["13", "12", "11"])
+    npp_candidates("nppc")
 }
 
 /// Load `npps` — the NPP signal-processing library.
 fn npps_candidates() -> Vec<String> {
-    platform::versioned_library_candidates("npps", &["13", "12", "11"])
+    npp_candidates("npps")
 }
 
 macro_rules! npp_fns {
@@ -372,19 +465,19 @@ npp_fns!(Npps(npps_candidates()) {
 });
 
 fn nppial_candidates() -> Vec<String> {
-    platform::versioned_library_candidates("nppial", &["13", "12", "11"])
+    npp_candidates("nppial")
 }
 fn nppig_candidates() -> Vec<String> {
-    platform::versioned_library_candidates("nppig", &["13", "12", "11"])
+    npp_candidates("nppig")
 }
 fn nppicc_candidates() -> Vec<String> {
-    platform::versioned_library_candidates("nppicc", &["13", "12", "11"])
+    npp_candidates("nppicc")
 }
 fn nppif_candidates() -> Vec<String> {
-    platform::versioned_library_candidates("nppif", &["13", "12", "11"])
+    npp_candidates("nppif")
 }
 fn nppist_candidates() -> Vec<String> {
-    platform::versioned_library_candidates("nppist", &["13", "12", "11"])
+    npp_candidates("nppist")
 }
 
 npp_fns!(Nppial(nppial_candidates()) {
