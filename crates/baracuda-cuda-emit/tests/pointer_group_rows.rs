@@ -303,3 +303,60 @@ fn the_emitted_spellings_compile_for_sm90() {
             .unwrap_or_else(|e| panic!("{}: {e}\n{}", k.name, l.source));
     }
 }
+
+/// `peer_kernel` with a store and a load through the cluster pointer (local 1).
+fn peer_access_kernel(value: ScalarExpr) -> KernelFn {
+    let mut k = peer_kernel(MemorySpace::Shared, MemorySpace::ClusterShared);
+    k.locals.push(LocalDecl::scalar(U32));
+    k.body.0.push(Stmt::Store {
+        place: Place::Ptr {
+            local: 1,
+            offset: u(0),
+        },
+        value,
+    });
+    k.body.0.push(Stmt::Load {
+        local: 2,
+        place: Place::Ptr {
+            local: 1,
+            offset: u(0),
+        },
+    });
+    k
+}
+
+#[test]
+fn accesses_through_a_cluster_pointer_print_the_cluster_state_space() {
+    let src = lowered(&peer_access_kernel(u(7)));
+    assert!(src.contains("cvta.to.shared::cluster.u64 %0, %1;"), "{src}");
+    assert!(src.contains("st.shared::cluster.b32 [%0], %1;"), "{src}");
+    assert!(src.contains("ld.shared::cluster.b32 %0, [%1];"), "{src}");
+    assert!(
+        src.contains(".shared::cluster loads and stores need sm_90"),
+        "{src}"
+    );
+    // The mapping itself keeps the generic form: the pointer local is a generic pointer.
+    assert!(src.contains("mapa.u64"), "{src}");
+}
+
+#[test]
+fn a_packed_store_through_a_cluster_pointer_prints_one_vector_store() {
+    for (n, spelled) in [
+        (2, "st.shared::cluster.v2.b32 [%0], {%1, %2};"),
+        (4, "st.shared::cluster.v4.b32 [%0], {%1, %2, %3, %4};"),
+    ] {
+        let src = lowered(&peer_access_kernel(ScalarExpr::Pack(
+            (0..n).map(u).collect(),
+        )));
+        assert!(src.contains(spelled), "{src}");
+        assert!(src.contains(&format!("% {}u) __trap();", n * 4)), "{src}");
+    }
+}
+
+#[test]
+fn a_lane_count_without_a_shared_vector_form_is_declined_by_name() {
+    let why = declined(&peer_access_kernel(ScalarExpr::Pack(
+        (0..8).map(u).collect(),
+    )));
+    assert!(why.contains("8-lane store"), "{why}");
+}

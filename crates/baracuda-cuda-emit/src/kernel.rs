@@ -204,6 +204,30 @@ fn half_ctype(t: ElementKind) -> Option<&'static str> {
     }
 }
 
+/// The register form of an element `ld/st.shared::cluster` is printed for: bit width, C type, inline-asm constraint.
+struct ClusterWord {
+    bits: u32,
+    ctype: &'static str,
+    constraint: char,
+}
+
+fn cluster_word(elem: ElementKind) -> Option<ClusterWord> {
+    let (bits, ctype, constraint) = match elem {
+        ElementKind::F32 => (32, "float", 'f'),
+        ElementKind::F64 => (64, "double", 'd'),
+        ElementKind::I32 => (32, "int", 'r'),
+        ElementKind::U32 => (32, "unsigned int", 'r'),
+        ElementKind::I64 => (64, "long long", 'l'),
+        ElementKind::U64 => (64, "unsigned long long", 'l'),
+        _ => return None,
+    };
+    Some(ClusterWord {
+        bits,
+        ctype,
+        constraint,
+    })
+}
+
 /// A packed 4-bit integer element (`U4`, `I4`). It is only read from a buffer and widened to `I32` exactly (the low nibble of byte
 /// `i / 2` holds element `i` for even `i`, the high nibble for odd `i`); every other use of one is declined by name.
 fn is_nibble(t: ElementKind) -> bool {
@@ -426,6 +450,8 @@ struct Cx<'a> {
     tcgen05_used: bool,
     /// The kernel maps a pointer into another block's `Shared` memory with `mapa` (needs sm_90).
     mapa_used: bool,
+    /// The kernel loads or stores with `.shared::cluster` (needs sm_90).
+    cluster_shared_used: bool,
     /// The kernel uses a `wgmma` statement (needs sm_90a; ROADMAP S3).
     wgmma_used: bool,
     /// The `D` fragments of the kernel's `Wgmma` statements: (allocation, elements).
@@ -770,6 +796,41 @@ impl Cx<'_> {
                 variant_name(&format!("{other:?}"))
             ))),
         }
+    }
+
+    /// The pointee kind of an indexed access through a `ClusterShared` pointer local, if `place` is one.
+    fn cluster_pointee(&self, place: &Place) -> Option<ElementKind> {
+        let Place::Ptr { local, .. } = place else {
+            return None;
+        };
+        let d = &self.k.locals[*local as usize];
+        (d.pointer == Some(MemorySpace::ClusterShared) && d.array.is_none()).then_some(d.elem)
+    }
+
+    /// `place` as an access spelled `ld/st.shared::cluster`: the pointer local and the register form of `elem`. Narrower
+    /// element kinds keep the generic dereference.
+    fn cluster_access(&self, place: &Place, elem: ElementKind) -> Option<(u32, ClusterWord)> {
+        let Place::Ptr { local, .. } = place else {
+            return None;
+        };
+        (self.cluster_pointee(place)? == elem)
+            .then(|| cluster_word(elem))
+            .flatten()
+            .map(|w| (*local, w))
+    }
+
+    /// The `.shared::cluster` window address of `place`, from its generic pointer (`cvta.to`, sm_90).
+    fn cluster_address(&mut self, place: &Place, ptr: u32) -> Result<String, LowerError> {
+        let lv = self.place(place)?;
+        debug_assert!(lv.starts_with(&format!("l{ptr}[")));
+        let sa = self.tmp("ca");
+        self.line(&format!("unsigned long long {sa};"));
+        self.line(&format!(
+            "asm volatile(\"cvta.to.shared::cluster.u64 %0, %1;\" : \"=l\"({sa}) : \"l\"((unsigned long long)&{lv}));"
+        ));
+        self.cluster_shared_used = true;
+        self.flagged = true;
+        Ok(sa)
     }
 
     /// `bar.sync id, count` (`Named`) and `bar.arrive id, count` (`NamedArrive`) on a `Block`: `count` threads, whole warps, arrive at
@@ -1489,6 +1550,30 @@ impl Cx<'_> {
                 self.depth -= 1;
                 self.line("}");
             }
+            Stmt::Load { local, place }
+                if self
+                    .cluster_access(place, self.k.locals[*local as usize].elem)
+                    .is_some() =>
+            {
+                let elem = self.k.locals[*local as usize].elem;
+                let t = self.local_ctype(*local)?;
+                self.line(&format!("{t} l{local};"));
+                self.line("{");
+                self.depth += 1;
+                let (ptr, a) = self
+                    .cluster_access(place, elem)
+                    .expect("the guard found one");
+                let sa = self.cluster_address(place, ptr)?;
+                let v = self.tmp("cv");
+                self.line(&format!("{} {v};", a.ctype));
+                self.line(&format!(
+                    "asm volatile(\"ld.shared::cluster.b{} %0, [%1];\" : \"={}\"({v}) : \"l\"({sa}) : \"memory\");",
+                    a.bits, a.constraint
+                ));
+                self.line(&format!("l{local} = ({t}){v};"));
+                self.depth -= 1;
+                self.line("}");
+            }
             Stmt::Load { local, place } => {
                 let t = self.local_ctype(*local)?;
                 self.line(&format!("{t} l{local};"));
@@ -1496,6 +1581,61 @@ impl Cx<'_> {
                 self.depth += 1;
                 let lv = self.place(place)?;
                 self.line(&format!("l{local} = ({t})({lv});"));
+                self.depth -= 1;
+                self.line("}");
+            }
+            Stmt::Store { place, value }
+                if self.cluster_pointee(place).and_then(cluster_word).is_some() =>
+            {
+                let elem = self.cluster_pointee(place).expect("the guard found one");
+                let a = cluster_word(elem).expect("the guard found one");
+                let lanes: &[ScalarExpr] = match value {
+                    ScalarExpr::Pack(lanes) => lanes,
+                    one => std::slice::from_ref(one),
+                };
+                // `st.shared` has `.v2`, and `.v4` for 32-bit types only (`.v8` and `.v4.b64` are global).
+                if !matches!((lanes.len(), a.bits), (1 | 2, _) | (4, 32)) {
+                    return Err(refuse(format!(
+                        "kernel `{}`: a {}-lane store of {elem:?} to cluster shared memory is not lowered (1 or 2 lanes, or 4 lanes of 32 bits)",
+                        self.k.name,
+                        lanes.len()
+                    )));
+                }
+                self.line("{");
+                self.depth += 1;
+                let mut regs = Vec::with_capacity(lanes.len());
+                for lane in lanes {
+                    let v = self.ex(lane)?;
+                    let r = self.tmp("cv");
+                    self.line(&format!("{0} {r} = ({0})({v});", a.ctype));
+                    regs.push(r);
+                }
+                let (ptr, _) = self
+                    .cluster_access(place, elem)
+                    .expect("the guard found one");
+                let sa = self.cluster_address(place, ptr)?;
+                let bytes = lanes.len() as u32 * a.bits / 8;
+                if lanes.len() > 1 {
+                    self.line(&format!("if ({sa} % {bytes}u) __trap();"));
+                }
+                let width = match lanes.len() {
+                    1 => String::new(),
+                    n => format!(".v{n}"),
+                };
+                let slots: Vec<String> = (1..=lanes.len()).map(|i| format!("%{i}")).collect();
+                let list = if lanes.len() == 1 {
+                    slots[0].clone()
+                } else {
+                    format!("{{{}}}", slots.join(", "))
+                };
+                let inputs: String = regs
+                    .iter()
+                    .map(|r| format!(", \"{}\"({r})", a.constraint))
+                    .collect();
+                self.line(&format!(
+                    "asm volatile(\"st.shared::cluster{width}.b{} [%0], {list};\" :: \"l\"({sa}){inputs} : \"memory\");",
+                    a.bits
+                ));
                 self.depth -= 1;
                 self.line("}");
             }
@@ -3789,6 +3929,7 @@ fn lower_checked(
         async_used: false,
         tcgen05_used: false,
         mapa_used: false,
+        cluster_shared_used: false,
         wgmma_used: false,
         wgmma_d: Vec::new(),
         mbar_used: false,
@@ -3963,6 +4104,9 @@ fn lower_checked(
     }
     if cluster.is_some() {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \"a thread block cluster launch needs sm_90\"\n#endif\n");
+    }
+    if cx.cluster_shared_used {
+        notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \".shared::cluster loads and stores need sm_90\"\n#endif\n");
     }
     if cx.mapa_used {
         notes.push_str("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 900\n#error \"mapa (a pointer into another block's shared memory) needs sm_90\"\n#endif\n");
