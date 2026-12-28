@@ -119,6 +119,62 @@ pub const CATALOG: &[Entry] = &[
     },
 ];
 
+/// Every `cuda:` token the maintainer supports, whichever component serves it
+/// (`spec/namespaces/cuda.md`'s token set, vendored in `kiss-cuda-seed.tsv`), in
+/// §5 canonical order. It is wider than [`CATALOG`]: the dispatch set above is the
+/// four tokens `baracuda-cutlass` has kernels for; the rest (`cuda:sm61` among them)
+/// are served by the NVRTC path only and have no `ArchSku` variant, because
+/// `TargetId` (not `ArchSku`) is the architecture identity. This is the one place
+/// those tokens are named; [`TokenClass`] and admission read them through
+/// [`token_class`], [`token_sm_number`] and [`token_admits`].
+pub const TOKEN_SET: &[&str] = &[
+    "cuda:sm61",
+    "cuda:sm70",
+    "cuda:sm75",
+    "cuda:sm80",
+    "cuda:sm86",
+    "cuda:sm89",
+    "cuda:sm90",
+    "cuda:sm90a",
+    "cuda:sm100",
+    "cuda:sm100a",
+    "cuda:sm120",
+    "cuda:sm120a",
+    "cuda:sm121",
+];
+
+/// The `sm_number` of a [`TOKEN_SET`] token, parsed from its text (`cuda:sm100a` →
+/// 100); `None` for anything that is not a `cuda:sm<digits>[a]` token.
+pub fn token_sm_number(token: &str) -> Option<u32> {
+    let rest = token.strip_prefix("cuda:sm")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() || !matches!(&rest[digits.len()..], "" | "a") {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// The [`TokenClass`] of a `cuda:sm<digits>[a]` token: a trailing `a` is
+/// [`TokenClass::Exclusive`], none is [`TokenClass::Base`]; `None` if malformed.
+pub fn token_class(token: &str) -> Option<TokenClass> {
+    token_sm_number(token)?;
+    Some(if token.ends_with('a') {
+        TokenClass::Exclusive
+    } else {
+        TokenClass::Base
+    })
+}
+
+/// §3 admission for any [`TOKEN_SET`] token: `≤` for a base token, `==` for an
+/// `a` token (never widened). `None` if `token` is malformed.
+pub fn token_admits(token: &str, device_sm: u32) -> Option<bool> {
+    let sm = token_sm_number(token)?;
+    Some(match token_class(token)? {
+        TokenClass::Base => sm <= device_sm,
+        TokenClass::Exclusive => sm == device_sm,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +270,55 @@ mod tests {
         assert_ne!(sm90.class(), sm90a.class());
         assert!(sm90.admits(100)); // base rides `≤` — runs up-arch on Blackwell
         assert!(!sm90a.admits(100)); // `a` rides `==` — does not
+    }
+    /// The token set is exactly the seed's token block (membership and order), so a
+    /// token added to or dropped from one side alone reds here. `cuda:sm61` is in it.
+    #[test]
+    fn token_set_is_the_pinned_seed_token_block() {
+        let seed = include_str!("../kiss-cuda-seed.tsv");
+        let rows: Vec<&str> = seed
+            .lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .filter(|t| t.starts_with("cuda:"))
+            .collect();
+        assert_eq!(rows.len(), 13, "the seed's token block has 13 rows");
+        assert_eq!(TOKEN_SET, rows.as_slice());
+        assert!(TOKEN_SET.contains(&"cuda:sm61"));
+    }
+
+    /// The four dispatch members are a subset of the token set, with the same
+    /// number and class on both paths.
+    #[test]
+    fn dispatch_members_are_in_the_token_set_and_agree() {
+        for e in CATALOG {
+            let t = e.token();
+            assert!(TOKEN_SET.contains(&t.as_str()), "{t}");
+            assert_eq!(token_sm_number(&t), Some(e.sm_number()));
+            assert_eq!(token_class(&t), Some(e.class()));
+        }
+    }
+
+    /// sm61 is a base token: a Pascal device (61) and anything newer admit it, a
+    /// Volta-less older part (60) does not; `sm90a` stays exact-match.
+    #[test]
+    fn sm61_admits_forward_and_a_tokens_stay_exact() {
+        assert_eq!(token_admits("cuda:sm61", 61), Some(true));
+        assert_eq!(token_admits("cuda:sm61", 89), Some(true));
+        assert_eq!(token_admits("cuda:sm61", 60), Some(false));
+        assert_eq!(token_admits("cuda:sm100a", 100), Some(true));
+        assert_eq!(token_admits("cuda:sm100a", 120), Some(false));
+        assert_eq!(token_class("cuda:sm120a"), Some(TokenClass::Exclusive));
+        for bad in [
+            "cuda:sm",
+            "cuda:smx",
+            "cuda:sm61b",
+            "vulkan:sm61",
+            "cuda:sm61aa",
+        ] {
+            assert_eq!(token_sm_number(bad), None, "{bad}");
+        }
+        for t in TOKEN_SET {
+            assert!(token_sm_number(t).is_some(), "{t}");
+        }
     }
 }
