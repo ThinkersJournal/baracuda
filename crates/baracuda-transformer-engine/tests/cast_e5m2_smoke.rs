@@ -67,30 +67,22 @@ fn e5m2_roundtrip_bf16_within_dynamic_range() {
     let scale = recipe.scale_host(&stream).expect("scale");
     assert!(scale.is_finite() && scale > 0.0);
 
-    // E5M2 with 2 mantissa bits — 25% worst case at granular edges,
-    // typical ~10-15%. Allow up to 5% of cells at the loose budget.
-    let mut bad = 0usize;
+    // E5M2 has 2 mantissa bits, so rounding to nearest is within 12.5%
+    // of the input. Every cell must meet that; truncation would not.
     let mut worst = 0.0f32;
     for (a, b) in got.iter().zip(host_x.iter()) {
         let g = a.to_f32();
         let r = b.to_f32();
         let denom = r.abs().max(1e-4);
         let rel = (g - r).abs() / denom;
+        assert!(
+            rel <= 0.125,
+            "E5M2 roundtrip: {r} came back as {g} (rel err {rel:.4}, scale={scale})",
+        );
         worst = worst.max(rel);
-        if rel > 0.25 {
-            bad += 1;
-        }
     }
-    let bad_frac = (bad as f32) / (N_ELEMS as f32);
-    assert!(
-        bad_frac < 0.05,
-        "E5M2 roundtrip: {}/{} cells exceeded 25% relative error (worst {:.4}); \
-         scale={}, max_repr=57344.0",
-        bad,
-        N_ELEMS,
-        worst,
-        scale,
-    );
+    // Guards against a vacuous pass: a lossy cast must show some error.
+    assert!(worst > 0.0, "E5M2 roundtrip returned the input exactly");
 }
 
 #[test]
@@ -127,14 +119,12 @@ fn e5m2_wider_dynamic_range_than_e4m3() {
     let mut got = vec![0.0f32; 128];
     y.copy_to_host(&mut got).expect("D2H");
 
-    // The value 1000.0 should round-trip to within ~12% (E5M2 mantissa
-    // granularity at this magnitude — 2^9 = 512 to 2^10 = 1024 bucket,
-    // ulp = 2^(10-2) = 256).
+    // 1000.0 must round-trip within E5M2's nearest-rounding bound, 12.5%.
     for v in &got {
         assert!(v.is_finite(), "non-finite {}", v);
         let rel = ((*v) - 1000.0).abs() / 1000.0;
         assert!(
-            rel < 0.30,
+            rel <= 0.125,
             "E5M2 roundtrip of 1000.0 too far: got {} (rel err {})",
             v,
             rel,

@@ -80,33 +80,22 @@ fn e4m3_roundtrip_f16_within_dynamic_range() {
         scale,
     );
 
-    // Per-element relative error budget for E4M3 at well-conditioned
-    // inputs: 3 bits of mantissa = ~12.5% worst case, but typical
-    // is far better (most values aren't at granular edges). We use
-    // 8% as the cell-level cap with up to 2% of cells allowed at
-    // the loose budget (the granular-edge ones).
-    let mut bad = 0usize;
+    // E4M3 has 3 mantissa bits, so rounding to nearest is within 6.25%
+    // of the input. Every cell must meet that; truncation would not.
     let mut worst = 0.0f32;
     for (a, b) in got.iter().zip(host_x.iter()) {
         let g = a.to_f32();
         let r = b.to_f32();
         let denom = r.abs().max(1e-6);
         let rel = (g - r).abs() / denom;
+        assert!(
+            rel <= 0.0625,
+            "E4M3 roundtrip: {r} came back as {g} (rel err {rel:.4}, scale={scale})",
+        );
         worst = worst.max(rel);
-        if rel > 0.08 {
-            bad += 1;
-        }
     }
-    let bad_frac = (bad as f32) / (N_ELEMS as f32);
-    assert!(
-        bad_frac < 0.02,
-        "E4M3 roundtrip: {}/{} cells exceeded 8% relative error (worst {:.4}); \
-         scale={}, max_repr=448.0",
-        bad,
-        N_ELEMS,
-        worst,
-        scale,
-    );
+    // Guards against a vacuous pass: a lossy cast must show some error.
+    assert!(worst > 0.0, "E4M3 roundtrip returned the input exactly");
 }
 
 #[test]
