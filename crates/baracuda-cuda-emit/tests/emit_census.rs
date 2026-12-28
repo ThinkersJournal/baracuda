@@ -248,7 +248,7 @@ fn outcome(body: &ScalarExpr, n_inputs: u8) -> (Outcome, String) {
     };
     let mut op = lift(SRC).expect("the template lifts").op;
     op.body = body.clone();
-    op.n_inputs = n_inputs.into();
+    op.n_inputs = n_inputs;
     let a = OperandDesc::new(1, &[1 << 16], &[1], ElementKind::F32, 4);
     let cat = if n_inputs == 1 {
         OpCategory::UnaryElementwise
